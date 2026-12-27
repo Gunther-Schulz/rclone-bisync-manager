@@ -11,7 +11,8 @@ from rclone_bisync_manager.subprocess_executor import (
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.resync_backup import (
-    copy_down, list_files, on_both_sides, option_args, settle,
+    copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, option_args,
+    save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
 from rclone_bisync_manager.sync_state_store import get_sync_state_store
@@ -425,7 +426,8 @@ def resync(key, remote_path, local_path, context):
         tell_once(key, f"Resync of {key}: waiting", msg)
         raise SyncError(msg)
     safety = resync_safety_args(key, local_path, context, stamp)
-    copies = None if context.dry_run else keep_remote_versions(key, remote_path, local_path, context, stamp)
+    if not context.dry_run:
+        copies, hidden, local_backup = keep_versions(key, remote_path, local_path, context, stamp)
     rclone_args = ['rclone', 'bisync', remote_path, local_path, '--resync']
     rclone_args.extend(get_rclone_args('resync', context))
     rclone_args.extend(safety)
@@ -445,12 +447,14 @@ def resync(key, remote_path, local_path, context):
     return sync_result, result.returncode
 
 
-def keep_remote_versions(key, remote_path, local_path, context, stamp):
-    """Look at both sides, then copy down every remote file the resync may replace. Returns the folder, or None when the job
-    sets its own backup_dir1. Raises when it cannot be done: then there is no resync."""
+def keep_versions(key, remote_path, local_path, context, stamp):
+    """Look at both sides, then save what the resync may replace and rclone will not back up: the
+    remote's versions, and local files hidden by a filter. Raises when that cannot be done: then there
+    is no resync. Returns (folder of the remote's versions or None, saved hidden local files, their folder)."""
     options = _resync_options(context)
 
     def run(args):
+        drop_unneeded(hidden, local_path, local_backup)
         return run_rclone_command(args, context)
 
     try:
@@ -463,19 +467,25 @@ def keep_remote_versions(key, remote_path, local_path, context, stamp):
     if not context.force_resync and expects_files(key, context) and bool(remote_files) != bool(local_files):
         refuse_missing_side(key, local_path if remote_files else remote_path)
 
-    if _configured(context, "backup_dir1") is not None:
-        return None
     root = backup_folder(key, local_path, context)
-    folder = os.path.join(root, "remote-pending")
+    names = [] if _configured(context, "backup_dir1") is not None else on_both_sides(remote_files, local_files)
+    folder = os.path.join(root, "remote-pending") if root else None
+    local_backup = _configured(context, "backup_dir2") or os.path.join(root, stamp)
     try:
-        copy_down(remote_path, local_path, on_both_sides(remote_files, local_files), options,
-                  folder, os.path.join(root, f"{stamp}-remote-earlier"), run)
+        if hides_one_side(options):
+            everything = list_files(remote_path, without_filters(options), None, run)
+            names += on_both_sides(missing_from(everything, remote_files), local_files)
+        if names and not folder:
+            raise SyncError("every local folder for them lies inside a synced folder")
+        copy_down(remote_path, local_path, names, options,
+                  folder, os.path.join(root or "", f"{stamp}-remote-earlier"), run)
+        hidden = save_hidden_local(missing_from(remote_files, local_files), local_path, str(local_backup))
     except (SyncError, OSError) as e:
-        msg = (f"Not started, nothing was changed: the remote's versions of files that differ on both "
-               f"sides have to be saved first, and that failed ({e}). The next run tries again.")
+        msg = (f"Not started, nothing was changed: the versions it may replace have to be saved first, "
+               f"and that failed ({e}). The next run tries again.")
         tell_once(key, f"Resync of {key}: waiting", msg)
         raise SyncError(msg)
-    return folder
+    return folder if names else None, hidden, str(local_backup)
 
 
 def _some(names):

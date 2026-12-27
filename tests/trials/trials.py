@@ -358,6 +358,18 @@ def filter_removed(w):
 
 
 @case
+def filter_hides_one(w):
+    for n in ("lbig.dat", "rbig.dat"):
+        w.put(w.remote, n, n + " first", 1, 500_000)
+    w.seed()
+    w.want("lbig.dat grown locally", w.put(w.local, "lbig.dat", "grown", 100, 2_000_000))
+    w.want("rbig.dat grown on the remote", w.put(w.remote, "rbig.dat", "grown there", 100, 2_000_000))
+    w.job["rclone_options"] = {"max_size": "1M"}
+    w.sync()
+    w.expect(w.state()["resync"] == "COMPLETED", "the resync ran")
+
+
+@case
 def filters_file(w):
     w.cfg["exclusion_rules_file"] = f"{ROOT}/filters"
     with open(f"{ROOT}/filters", "w") as f:

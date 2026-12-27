@@ -35,6 +35,7 @@ remote's change being the OLDER of the two unless said otherwise.
 | home-job (added before the repairs) | first-local-older, the job is the whole home folder, so every place for a backup lies inside it | no resync, told what to set | KEPT with the repair |
 | filter-added | synced; both changed; an `exclude` for other files is added; sync twice | both versions kept; excluded files stay on both sides | LOST silent, by the forced resync |
 | filter-removed | synced with `*.txt2` excluded, such a file differs on both sides; the exclude is removed; sync | both versions kept | LOST silent |
+| filter-hides-one (added after filter-reload-midrun lost a file once its resync was no longer forgotten) | a file grows over 1M on each side, then `max_size: 1M` is set; sync | both grown versions exist and are named: the resync takes the hidden file for missing and writes the old one over it | LOST without a repair |
 | filters-file | synced; both changed; the filters file is changed while the daemon runs, no reload; two runs | both versions kept | LOST silent |
 | filter-reload-midrun | daemon syncs a big file; meanwhile a file grows over 1M and `max_size: 1M` is set and reloaded; one more run | the resync that is owed is not forgotten; the remote's copy is not deleted | CHECK: the running sync overwrites the note, the remote's copy is deleted |
 | manual-resync | synced; both changed; `sync --resync` | both versions kept | LOST silent |

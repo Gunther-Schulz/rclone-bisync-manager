@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from rclone_bisync_manager.exceptions import SyncError
-from rclone_bisync_manager.resync_backup import copy_down, list_files, on_both_sides, settle
+from rclone_bisync_manager.resync_backup import (
+    copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, save_hidden_local, settle,
+)
 
 
 def recorder(calls, returncode=0, stdout="[]"):
@@ -64,3 +66,21 @@ def test_settle_keeps_only_versions_that_lost(tmp_path):
     assert settle(str(pending), str(final), str(local)) == ["d/lost"]
     assert (final / "d" / "lost").read_text() == "remote" and not (final / "won").exists()
     assert not pending.exists()
+
+
+def test_a_local_file_hidden_by_a_filter_is_saved_and_dropped_when_untouched(tmp_path):
+    local, folder = tmp_path / "job", tmp_path / "b"
+    (local / "d").mkdir(parents=True)
+    (local / "d" / "big").write_text("big")
+    (local / "same").write_text("same")
+    names = missing_from(["d/big", "same", "only-remote", "seen"], ["seen"])
+    saved = save_hidden_local(names, str(local), str(folder))
+    assert saved == ["d/big", "same"]
+    (local / "d" / "big").write_text("old")
+    drop_unneeded(saved, str(local), str(folder))
+    assert (folder / "d" / "big").read_text() == "big" and not (folder / "same").exists()
+
+
+def test_only_filters_on_size_age_and_the_like_can_hide_one_side():
+    assert hides_one_side({"max_size": "1M"}) and hides_one_side({"min-age": "1d"})
+    assert not hides_one_side({"exclude": ["*.tmp"], "max_delete": 5})

@@ -10,6 +10,7 @@ instead, which every remote can do: only files that exist on both sides and diff
 import filecmp
 import json
 import os
+import shutil
 import tempfile
 import unicodedata
 
@@ -74,6 +75,42 @@ def list_files(path, options, filters_file, run):
     return [entry['Path'] for entry in json.loads(result.stdout or "[]")]
 
 
+def hides_one_side(options):
+    """Is there a filter that can hide a file on one side and show it on the other? Names are the same
+    on both sides; size, age, hash and metadata are not."""
+    return any(_name(k).startswith(('min-', 'max-size', 'max-age', 'hash-filter', 'metadata-')) for k in options)
+
+
+def without_filters(options):
+    return {k: v for k, v in options.items() if not _is_filter(k)}
+
+
+def missing_from(names, others):
+    others = {_same_name(n) for n in others}
+    return [n for n in names if _same_name(n) not in others]
+
+
+def save_hidden_local(names, local_path, folder):
+    """Copy local files that a filter hides from rclone while the remote's file of that name is visible.
+    A resync takes them for missing and writes over them, without its own backup."""
+    saved = []
+    for name in names:
+        local, copy = os.path.join(local_path, name), os.path.join(folder, name)
+        if os.path.isfile(local) and not os.path.islink(local):
+            os.makedirs(os.path.dirname(copy), exist_ok=True)
+            shutil.copy2(local, copy)
+            saved.append(name)
+    return saved
+
+
+def drop_unneeded(names, local_path, folder):
+    """Remove the copies of save_hidden_local whose file is still in place."""
+    for name in names:
+        local, copy = os.path.join(local_path, name), os.path.join(folder, name)
+        if os.path.isfile(local) and filecmp.cmp(local, copy, shallow=False):
+            os.unlink(copy)
+
+
 def _same_name(name):
     # Some storages change the spelling of a name (accents, capitals) and rclone still pairs the files.
     return unicodedata.normalize('NFC', name).casefold()
@@ -94,7 +131,7 @@ def copy_down(remote_path, local_path, names, options, folder, earlier, run):
         return
     if any("\n" in n or "\r" in n for n in names):
         raise SyncError("a file name contains a line break")
-    kept = {k: v for k, v in options.items() if _name(k) not in NOT_FOR_COPY and not _is_filter(k)}
+    kept = {k: v for k, v in without_filters(options).items() if _name(k) not in NOT_FOR_COPY}
     with tempfile.NamedTemporaryFile('w', encoding='utf-8', errors='surrogateescape', suffix='.txt') as f:
         f.write("\n".join(names) + "\n")
         f.flush()
