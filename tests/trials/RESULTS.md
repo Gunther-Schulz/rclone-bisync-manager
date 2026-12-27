@@ -1,0 +1,36 @@
+# Results, 2026-12-27: version 0.4.0b6, rclone 1.76.1, Python 3.15, Fedora 45
+
+32 cases, each with the settings plain and example (see CASES.md), run once after the corrections.
+Both sides were folders on one disk; the network cases used rclone's own SFTP and WebDAV servers.
+Drives were "unmounted" by putting an empty folder in their place.
+
+**13 cases lose a file in at least one setting. In every one of them the loss goes through a resync.**
+
+| What is lost | Cases (p = plain, e = example) | Cause |
+|---|---|---|
+| The remote's version, where both sides differ and the remote's is older (or equally old) | filter-added pe, filter-removed pe, filters-file p, first-remote-older pe, first-same-time pe, manual-resync pe, net-drop-midrun pe, state-broken pe, kill-first e | A resync keeps one version. Only the local side gets a backup folder. The notice even says "No local file was replaced." |
+| Changes and new files made on the other side while a drive was away | local-unmounted p, remote-unmounted p, unmounted-owed pe | The empty folder is taken for the job's folder and refilled by an automatic resync. When the drive is back, its old state counts as the newest change: old versions overwrite new ones, new files are deleted. |
+| The older local version, for a job on the base folder itself | first-base-job pe | No backup folder is possible inside the job. The notice says so, but does not name the file. |
+
+With `backup_dir1` set by hand (setting backup1) the 8 plain cases of the first row keep everything,
+one of them over SFTP. It does not help in the other two rows.
+
+**Nothing lost, but wrong**
+- `sync` exits 0 after a failed bisync (mass-delete, disk-full-*, kill-bisync and others).
+- No desktop notice when a job stands still for another reason than exit 7: rclone's delete guard
+  (mass-delete) and a lock left by a power cut (kill-bisync, plain: stuck for good). Both are
+  reported as "Syntax or usage error (check the rclone options in your config)".
+- filters-file, example: the changed filter never leads to a resync unless the daemon is reloaded,
+  because rclone calls that error retryable; the job stands still, with one notice after three runs.
+- filter-reload-midrun: a resync that becomes due while a sync runs is forgotten when that sync ends.
+  No file was lost here; rclone queued a wrong delete but had the file again at the end.
+- dry-run-option: `dry_run` inside `rclone_options` is dropped without a word and the job syncs for real.
+- two-runtime-dirs: with another runtime folder a second daemon starts; rclone's lock kept them apart.
+- local-missing, plain: a deleted local folder is made anew and refilled without asking.
+- Interrupted transfers leave `*.partial` files, and a later resync copies them to the other side (kill-first, example).
+
+**Wrong guesses:** a loss was expected, and did not happen, in plain stop-bisync, kill-bisync,
+disk-full-state, sync-then-daemon, two-runtime-dirs and net-drop, and as a deleted copy in filter-reload-midrun.
+first-same-time was expected to be safe and is not.
+
+**Not tried:** real cloud remotes, other rclone versions, cpulimit, a real desktop, a drive that is only half there.
