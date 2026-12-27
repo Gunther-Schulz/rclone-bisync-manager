@@ -270,7 +270,7 @@ If a job needs repairing, a resync is almost always the thing you want (`Resync 
 - **Global** – Apply to all jobs unless overridden.
 - **Per job** – Merge with or override global options.
 - **Disallowed keys** (reserved by the manager): `resync`, `bisync`, `log-file`. Do not put these in option dicts.
-- `workdir` is the folder in which every job gets a folder for rclone's listings; without it that is `~/.cache/rclone-bisync-manager/listings/`. If you run `rclone bisync` by hand on a job's folders, pass that job's folder as `--workdir`, so that both use the same listings and the same lock.
+- `workdir` is the folder in which every job gets a folder for rclone's listings; without it that is `~/.cache/rclone/bisync/`. If you run `rclone bisync` by hand on a job's folders, stop the daemon first: the two do not see each other's lock. The manager goes on from what that run did.
 - Names can be written with `_` or `-` (`max_size`, `max-size`); it is the same option. Twice in one block is an error.
 - Use `null` for flags that take no value (e.g. `recover: null`). See [rclone documentation](https://rclone.org/flags/).
 

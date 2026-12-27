@@ -10,9 +10,9 @@ from rclone_bisync_manager import sync
 
 def context(tmp_path):
     return SimpleNamespace(
-        job_key="j", rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None, dry_run=False, force_bisync=False,
+        local_base_path="/b", rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None, dry_run=False, force_bisync=False,
         redirect_rclone_log_output=True, rclone_log_file_path=str(tmp_path / "state" / "logs" / "rclone.log"),
-        max_cpu_usage_percent=100, job=SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={}))
+        max_cpu_usage_percent=100, job=SimpleNamespace(local="l", rclone_remote="r", remote="p", rclone_options={}, bisync_options={}, resync_options={}))
 
 
 def test_the_folder_of_the_rclone_log_is_there_before_rclone_runs(tmp_path):

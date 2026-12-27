@@ -98,11 +98,18 @@ def save_hidden_local(names, local_path, folder):
     return saved
 
 
+def _equal(local, copy):
+    try:
+        return os.path.isfile(local) and filecmp.cmp(local, copy, shallow=False)
+    except OSError:
+        return False    # one of them cannot be read: the copy stays
+
+
 def drop_unneeded(names, local_path, folder):
     """Remove the copies of save_hidden_local whose file is still in place."""
     for name in names:
         local, copy = os.path.join(local_path, name), os.path.join(folder, name)
-        if os.path.isfile(local) and filecmp.cmp(local, copy, shallow=False):
+        if _equal(local, copy):
             os.unlink(copy)
 
 
@@ -175,7 +182,7 @@ def settle(folder, final, local_path):
     Returns the names of the remote files that were replaced."""
     for name in files_in(folder):
         copy, local = os.path.join(folder, name), os.path.join(local_path, name)
-        if os.path.isfile(local) and filecmp.cmp(copy, local, shallow=False):
+        if _equal(local, copy):
             os.unlink(copy)
     for root, _dirs, _names in os.walk(folder, topdown=False):
         if not os.listdir(root):

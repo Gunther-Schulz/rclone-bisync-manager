@@ -38,7 +38,7 @@ def twins(w, a, b, workdir=None):
     if os.path.exists(p1):
         w.want("p1, moved to the other job", open(p1, "rb").read()); os.rename(p1, f"{w.local}/p1")
     w.cli("sync", "two"); w.cli("sync", "job"); w.cli("sync"); print("  NOTES:", w.read(NOTE))
-    print("  LIST", rc.listings(w), glob.glob("/t/two/*/*"))
+    print("  LIST", rc.listings(w), glob.glob("/t/two/*/*/*"))
     w.expect("p1" in w.names(w.local) and "p1" in w.names(w.remote) and "p1" not in w.names(f"{w.base}/{b}"), "the moved file arrives")
     w.expect(len(w.names(w.local)) == 9 and len(w.names(f"{w.base}/{b}")) == 7 and "failed" not in w.read(NOTE), "both jobs run")
 @case
@@ -58,12 +58,12 @@ def update_two(w, moved=False, workdir=None):
     for i in range(1, 9): w.put(f"{w.remote_root}/b", f"p{i}", f"p{i}", i)
     w.seed(); w.cli("sync"); rc.new(w); n = len(w.read(NOTE))
     w.both_changed("f02"); os.remove(f"{w.local}/f03"); w.cli("sync"); w.cli("sync"); told = w.read(NOTE)[n:]
-    print("  NOTES:", told, "\n  LIST", *rc.listings(w), *glob.glob("/t/two/*/*"), sep="\n  ")
+    print("  NOTES:", told, "\n  LIST", *rc.listings(w), *glob.glob("/t/two/*/*/*"), sep="\n  ")
     w.expect("f03" not in w.names(w.remote), "a deletion is carried over"); w.expect("Resync of job" not in told and "Resync of two" not in told, "no resync by the update")
     os.remove(f"{w.base}/b/p1"); w.put(w.remote, "later", "later", 300); w.cli("sync")
     w.expect("p1" not in w.names(f"{w.remote_root}/b") and "later" in w.names(w.local), "goes on")
-    for d in glob.glob(f"{w.env['XDG_CACHE_HOME']}/rclone-bisync-manager/listings/*"):
-        if not d.endswith("leer"): w.expect(len({n.split(".path")[0] for n in os.listdir(d)}) == 1, f"only its own listing is left in {d}")
+    for d in glob.glob(f"{w.env['XDG_CACHE_HOME']}/rclone/bisync/rclone-bisync-manager/*"):
+        if "..t_base_e." not in " ".join(os.listdir(d)): w.expect(len({n.split(".path")[0] for n in os.listdir(d)}) == 1, f"only its own listing is left in {d}")
 @case
 def update_two_jobs(w): update_two(w)
 @case

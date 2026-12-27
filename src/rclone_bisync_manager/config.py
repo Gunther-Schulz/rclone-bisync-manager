@@ -19,10 +19,6 @@ def get_state_dir() -> str:
     return os.path.join(_xdg_base('XDG_STATE_HOME', '~/.local/state'), 'rclone-bisync-manager')
 
 
-def get_cache_dir() -> str:
-    return os.path.join(_xdg_base('XDG_CACHE_HOME', '~/.cache'), 'rclone-bisync-manager')
-
-
 # rclone's options can be written with - or with _. Reading the config turns every name into the form with _
 # (one_spelling), so all code after it compares plain names. Only what goes to rclone gets its - back.
 
@@ -324,7 +320,8 @@ class Config:
         return self._log_state.hash_warnings
 
     def _init_file_paths(self):
-        self.cache_dir = get_cache_dir()
+        self.cache_dir = os.path.join(
+            _xdg_base('XDG_CACHE_HOME', '~/.cache'), 'rclone-bisync-manager')
         self.rclone_test_file_name = "RCLONE_TEST"
 
     def _init_logging_paths(self):

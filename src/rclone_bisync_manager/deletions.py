@@ -4,12 +4,11 @@ A deletion below --max-delete is carried out without a word. That is right for o
 for a drive that is only partly there, and only the user can tell which of the two it was."""
 
 import glob
+import hashlib
 import json
 import os
 import re
 import shutil
-
-from rclone_bisync_manager.config import get_cache_dir
 
 MANY = 50           # files; from here on a run is worth a notice in a job of any size
 AT_LEAST = 3
@@ -18,36 +17,58 @@ DEFAULT_MAX_DELETE = 50     # per cent, rclone's own
 _LINE = re.compile(r'^- +(-?\d+) (\S+) (\S+) (\S+) (".*")$')
 
 
-def listings_folder(key, options):
-    """rclone's --workdir for this job alone. In rclone's shared folder the names of the listings would have to tell
-    whose they are, and rclone writes some different names alike. A `workdir` in the config holds the jobs' folders."""
-    name = key.replace('%', '%25').replace('/', '%2F')
-    if name.startswith('.'):
-        name = '%2E' + name[1:]
-    return os.path.join(str(options.get('workdir') or os.path.join(get_cache_dir(), 'listings')), name)
+LISTING_FILES = '.path[12].lst*'
 
 
 def _shared_folder(options):
-    """Where the listings of all jobs lay before each had a folder of its own."""
-    cache = options.get('cache_dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
-        os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone')
-    return str(options.get('workdir') or os.environ.get('RCLONE_WORKDIR') or os.path.join(cache, 'bisync'))
+    """Where rclone keeps the listings of everything. (It takes no notice of --cache-dir here.)"""
+    return str(options.get('workdir') or os.environ.get('RCLONE_WORKDIR') or os.path.join(
+        os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone', 'bisync'))
 
 
-def make_listings_folder(key, options, take_over):
-    """Make the job's folder when it is not there. `take_over`: the job was synced by a version that used the shared
+def listings_folder(local_path, remote_path, options):
+    """rclone's --workdir for this pair of folders alone. In the shared folder the names of the listings would have to
+    tell whose they are, and rclone writes some different names alike. It goes by the folders and not by the job's
+    name, so that a renamed job finds its listing; and it lies in rclone's folder, so that the loss of the manager's
+    own files leaves it."""
+    pair = f"{os.path.abspath(local_path)}\n{remote_path.rstrip('/')}"
+    name = hashlib.sha256(os.fsencode(pair)).hexdigest()[:24]
+    return os.path.join(_shared_folder(options), 'rclone-bisync-manager', name)
+
+
+def _copy_listings(files, folder):
+    for f in sorted(files):     # .path2.lst after .path1.lst: by its time take_newer_listing sees whether all are there
+        if not os.access(f, os.R_OK):
+            continue            # another user's
+        new = os.path.join(folder, 'copy.tmp')
+        shutil.copy2(f, new)
+        os.replace(new, os.path.join(folder, os.path.basename(f)))
+
+
+def make_listings_folder(folder, options, take_over):
+    """Make the folder when it is not there. `take_over`: the job was synced by a version that used the shared
     folder. All listings are copied then: rclone picks the job's own by its name, and tidy_listings drops the rest."""
-    folder = listings_folder(key, options)
     if os.path.isdir(folder):
-        return folder
+        _take_newer_listing(folder, options)
+        return
     new = folder + '.new'
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(new)
     if take_over:
-        for f in glob.glob(os.path.join(glob.escape(_shared_folder(options)), '*.path[12].lst*')):
-            shutil.copy2(f, new)
+        _copy_listings(glob.glob(os.path.join(glob.escape(_shared_folder(options)), '*' + LISTING_FILES)), new)
     os.rename(new, folder)
-    return folder
+
+
+def _take_newer_listing(folder, options):
+    """An older version of the manager, or rclone by hand, may have synced the folders since. Its listing lies in the
+    shared folder under the same name. With the older one a file restored meanwhile would count as deleted."""
+    own = max(_listings(folder, ('.path2.lst', '.path2.lst-err')), key=os.path.getmtime, default=None)
+    if not own:
+        return
+    base = os.path.join(_shared_folder(options), os.path.basename(own).rpartition('.path2.lst')[0])
+    theirs = base + '.path2.lst'
+    if os.path.exists(theirs) and os.path.getmtime(theirs) > os.path.getmtime(own):
+        _copy_listings([base + '.path1.lst', theirs], folder)
 
 
 def _listings(folder, endings=('.path2.lst',)):
@@ -82,7 +103,7 @@ def tidy_listings(folder):
     if not newest:
         return None
     own = newest[:-len('.path2.lst')]
-    for f in glob.glob(os.path.join(glob.escape(folder), '*.path[12].lst*')):
+    for f in glob.glob(os.path.join(glob.escape(folder), '*' + LISTING_FILES)):
         if not f.startswith((own + '.path1.', own + '.path2.')):
             os.unlink(f)
     return bool(read_listing(newest))
@@ -96,8 +117,8 @@ def _stamp(path):
 class Watch:
     """Made before a bisync; `result()` after it. The listing the run has written anew is the job's own."""
 
-    def __init__(self, key, local_path, options):
-        self.folder = listings_folder(key, options)
+    def __init__(self, folder, local_path, options):
+        self.folder, self.local_path = folder, local_path
         self.earlier = {p: (_stamp(p), read_listing(p)) for p in _listings(self.folder)}
         self.gone_locally = {n for _, files in self.earlier.values() for n in files
                              if not os.path.lexists(os.path.join(local_path, n))}

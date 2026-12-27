@@ -78,7 +78,7 @@ def make_context(tmp_path, store):
     job = SimpleNamespace(local="job1", rclone_remote="r", remote="job1",
                           rclone_options={}, bisync_options={}, resync_options={})
     return SimpleNamespace(
-        job_key="j1", job=job, local_base_path=str(tmp_path), dry_run=False,
+        job_key="j1", job=job, job_paths=[], local_base_path=str(tmp_path), dry_run=False,
         force_bisync=False, force_resync=False, state_store=store,
         rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None,
         log_state=SimpleNamespace(last_log_position=0, hash_warnings={}),

@@ -152,14 +152,16 @@ def last_words(output):
 
 def _listings_folder(context):
     # A resync writes the listings the bisync reads, so one folder for both, whichever options name one.
-    return listings_folder(context.job_key, options_for('bisync', context, context.job))
+    return listings_folder(os.path.join(context.local_base_path, context.job.local),
+                           f"{context.job.rclone_remote}:{context.job.remote}",
+                           options_for('bisync', context, context.job))
 
 
 def prepare_listings(key, context):
     state = (context.state_store or get_sync_state_store()).sync_state
     try:
         # had_files is recorded since jobs have folders of their own.
-        make_listings_folder(key, options_for('bisync', context, context.job),
+        make_listings_folder(_listings_folder(context), options_for('bisync', context, context.job),
                              take_over=key in state.sync_status and key not in state.had_files)
     except OSError as e:
         raise SyncError(f"The folder for rclone's listings of {key} could not be made ({e}). Nothing was synced.")
@@ -459,7 +461,7 @@ def bisync(key, remote_path, local_path, context):
 
 def watch_deletions(local_path, context):
     try:
-        return Watch(context.job_key, local_path, options_for('bisync', context, context.job))
+        return Watch(_listings_folder(context), local_path, options_for('bisync', context, context.job))
     except OSError as e:
         log_error(f"Deletions of this run are not counted: {e}")
         return None
@@ -496,17 +498,6 @@ def run_output(result, context, start):
     return "\n".join(parts)
 
 
-def _configured_job_paths(context):
-    """Local paths of every configured job; the resynced job's own when no config is loaded."""
-    from rclone_bisync_manager.config import get_config
-
-    try:
-        c = get_config()
-        return [os.path.join(str(c.local_base_path), job.local) for job in c.sync_jobs.values()]
-    except Exception:
-        return []
-
-
 def _configured(context, name):
     """The value a resync option has in the config; None when not set."""
     return options_for('resync', context, context.job).get(name)
@@ -527,7 +518,7 @@ def backup_folder(key, local_path, context, job_paths=None):
     from rclone_bisync_manager.config import get_state_dir
 
     paths = [os.path.realpath(p) for p in
-             [local_path] + list(job_paths if job_paths is not None else _configured_job_paths(context))]
+             [local_path] + list(context.job_paths if job_paths is None else job_paths)]
     for root in (os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME),      # may not be writable
                  os.path.join(get_state_dir(), "backups")):
         backup = os.path.realpath(os.path.join(root, key))

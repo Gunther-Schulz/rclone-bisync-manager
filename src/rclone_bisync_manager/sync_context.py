@@ -1,8 +1,8 @@
 """Sync run context: job + global options + log state. Callers build from config and pass into perform_sync_operations."""
 
 import os
-from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
 
 from rclone_bisync_manager.config import SyncJobConfig, options_for
 from rclone_bisync_manager.sync_state_store import SyncStateStore, get_sync_state_store
@@ -53,6 +53,8 @@ class SyncContext:
     max_cpu_usage_percent: int
     log_state: LogState
     state_store: Optional[SyncStateStore] = None
+    # Local folders of all jobs, as they were when the run began: a reload must not move its backup folder.
+    job_paths: List[str] = field(default_factory=list)
 
 
 def build_sync_context(
@@ -97,4 +99,5 @@ def build_sync_context(
             hash_warnings=getattr(config_obj, "hash_warnings", {}),
         ),
         state_store=_store,
+        job_paths=[os.path.join(str(c.local_base_path), j.local) for j in c.sync_jobs.values()],
     )

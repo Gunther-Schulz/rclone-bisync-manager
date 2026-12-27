@@ -20,8 +20,8 @@ def run(w, how, *a):
     if how == "daemon": w.ask()
     else: w.sync(*a)
 def listings(w):
-    # rclone's shared folder (0.4.0b5) and the jobs' own
-    c = w.env['XDG_CACHE_HOME']; return [p for d in ("rclone/bisync", "rclone-bisync-manager/listings/*") for p in glob.glob(f"{c}/{d}/*")]
+    # rclone's shared folder (0.4.0b5) and those of the pairs
+    c = w.env['XDG_CACHE_HOME']; return [p for d in ("rclone/bisync", "rclone/bisync/rclone-bisync-manager/*") for p in glob.glob(f"{c}/{d}/*") if os.path.isfile(p)]
 def dlog(w):
     p = f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log"; return w.read(p)
 

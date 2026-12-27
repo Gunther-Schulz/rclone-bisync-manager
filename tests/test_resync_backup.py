@@ -116,6 +116,15 @@ def test_a_local_file_hidden_by_a_filter_is_saved_and_dropped_when_untouched(tmp
     assert (folder / "d" / "big").read_text() == "big" and not (folder / "same").exists()
 
 
+def test_a_replaced_file_that_cannot_be_read_is_kept(tmp_path):
+    (tmp_path / "pending").mkdir()
+    (tmp_path / "local").mkdir()
+    for place in ("pending", "local"):
+        (tmp_path / place / "f").write_text("x")
+    (tmp_path / "pending" / "f").chmod(0)
+    assert settle(str(tmp_path / "pending"), str(tmp_path / "final"), str(tmp_path / "local")) == ["f"]
+
+
 def test_a_copy_without_filters_keeps_the_other_options():
     options = {"filters_file": "/f", "exclude_from": "/x", "ignore_case": None, "ignore_case_sync": None,
                "metadata_filter": "- a", "metadata_set": "a=b", "min_age": "1d", "bwlimit": "1M"}

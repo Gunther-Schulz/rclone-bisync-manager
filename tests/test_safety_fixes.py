@@ -12,6 +12,8 @@ from rclone_bisync_manager.sync import (
 
 
 class FakeJob:
+    local, rclone_remote, remote = "l", "r", "p"
+
     def __init__(self, rclone_options=None, bisync_options=None, resync_options=None):
         self.rclone_options = rclone_options or {}
         self.bisync_options = bisync_options or {}
@@ -19,6 +21,8 @@ class FakeJob:
 
 
 class FakeContext:
+    local_base_path = "/base"
+
     def __init__(self, job=None, rclone_options=None, bisync_options=None,
                  resync_options=None, dry_run=False, force_bisync=False):
         self.job_key = "j1"
