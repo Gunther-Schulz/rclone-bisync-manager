@@ -1,3 +1,26 @@
+# After a sixth reader's finds, 2026-12-27 (28a4885 read, nothing repaired)
+
+A sixth reader went through 28a4885 with the listing folder as its subject and found silent losses by the new folders.
+Its cases are in `reader5_cases.py`, run on three versions. "Restored" there means: a file is deleted, that is synced, and
+the file is put back with its old time; a run that still uses an older listing deletes it.
+
+| | 28a4885 (folder per pair) | 96b755f (names guessed) | 0.4.0b5, plain |
+|---|---|---|---|
+| back to 0.4.0b5, or rclone by hand, before the first good run after the update, two jobs (rb-dry, rb-refused, rb-refused-daemon, dry-then-hand; rb-emptied in example only) | **LOST** | KEPT | KEPT |
+| rclone by hand after the update (hand-stale) | **LOST** | KEPT | KEPT |
+| rclone by hand that fails midway (hand-failed) | **LOST** | plain KEPT, example LOST | KEPT |
+| job renamed at the update, drive away (rename-at-update-away) | **LOST** | KEPT | LOST |
+| one place under two remote names (remote-name-back-alias, two-spellings) | **LOST** | KEPT | KEPT |
+| `copy_links` added and removed (option-back, option-back-updated) | KEPT | **LOST** | LOST |
+| remote, base folder or `workdir` changed and changed back (remote-name-back-sftp, base-moved-back, workdir-back) | **LOST** | **LOST** | LOST |
+| two jobs swap names, or a job points elsewhere and back, drive away (names-swapped-away, pair-back-away) | **LOST** | **LOST** | LOST |
+| both caches gone, drive away (caches-gone-away) | **LOST** | **LOST** | LOST |
+
+LOST is silent in plain; in example the log names the files. The fifth reader's cases on 96b755f: no loss in 36 runs; CHECK
+are unreadable-local, and up-killed in plain (a lock left by the kill, told). Told but not started: a second job on the same
+two folders with other filters (second-filter-job, split-jobs; 96b755f starts it with an alias remote only), and a job
+pointed at a new empty folder (both versions).
+
 # After a fifth reader's finds, 2026-12-27 (branch `review`, commit 28a4885)
 
 No name of a listing is guessed any more. Since 335b96a every job has a folder of its own for rclone's listings
