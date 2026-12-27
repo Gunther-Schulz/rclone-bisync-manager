@@ -1,0 +1,8 @@
+# What reader_cases.py needs beside the image rbm-trials: version 0.4.0b5 and two builds of cpulimit.
+#   mkdir CTX && git archive v0.4.0b5 --prefix=old/ | tar -x -C CTX && docker build -f tests/trials/Dockerfile.old CTX
+FROM debian:stable AS deb
+RUN apt-get update -q && apt-get install -yq cpulimit
+COPY old /src
+RUN python3 -m venv /oldvenv && /oldvenv/bin/pip install -q --no-deps /src && /oldvenv/bin/pip install -q croniter pydantic python_daemon PyYAML psutil
+COPY --from=deb /usr/bin/cpulimit /opt/cpulimit-debian
+RUN dnf -y -q install cpulimit && cp $(command -v cpulimit) /opt/cpulimit-fedora

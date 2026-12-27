@@ -18,8 +18,8 @@ def get_state_dir() -> str:
     return os.path.join(_xdg_base('XDG_STATE_HOME', '~/.local/state'), 'rclone-bisync-manager')
 
 
-# Filters that can hide a file on one side only: names are the same on both, size and age are not.
-CROSSING_FILTERS = ('min-', 'max-size', 'max-age', 'hash-filter', 'metadata-')
+# Filters that can hide a file on one side only: names are the same on both; size, age and a marker file are not.
+CROSSING_FILTERS = ('min-', 'max-size', 'max-age', 'hash-filter', 'metadata-', 'exclude-if-present')
 
 
 def crossing_filters(*option_groups) -> list:
@@ -350,7 +350,7 @@ class Config:
                                      job.rclone_options, job.bisync_options, job.resync_options)
             if found:
                 log_message(
-                    f"Job {key} filters by {', '.join(found)}. A file that crosses such a limit counts as "
+                    f"Job {key} filters by {', '.join(found)}. A file that crosses such a limit (or has the marker file on one side only) counts as "
                     f"deleted for rclone: it can be deleted on the other side, or be overwritten by the other "
                     f"side's version. Filter by name (exclude) where you can.", logging.WARNING)
 

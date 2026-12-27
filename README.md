@@ -254,7 +254,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 
 ### What it does not protect you from
 
-- **Size and age filters** (`max_size`, `min_age` and the like). A file that crosses the limit on one side counts as deleted for rclone: it can be deleted on the other side, or be overwritten by the other side's version, without a backup. The manager warns about such filters when it reads the config. Filter by name (`exclude`) where you can.
+- **Size and age filters** (`max_size`, `min_age` and the like, also `exclude_if_present` with the marker on one side only). A file that crosses the limit on one side counts as deleted for rclone: it can be deleted on the other side, or be overwritten by the other side's version, without a backup. The manager warns about such filters when it reads the config. Filter by name (`exclude`) where you can.
 - **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
 - **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
 - **A lost `sync_state.json` while a drive is away.** The job then counts as new, and the empty folder is filled from the other side.

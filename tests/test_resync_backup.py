@@ -50,6 +50,30 @@ def test_a_job_that_compares_checksums_is_copied_by_checksum_too():
     assert ["--checksum" in c for c in calls] == [False, True]
 
 
+def test_a_name_in_an_old_encoding_is_asked_for_by_pattern():
+    seen = {}
+
+    def run(args):
+        for flag in ("--files-from-raw", "--include-from"):
+            if flag in args:
+                seen[flag] = open(args[args.index(flag) + 1], encoding="utf-8").read()
+        return SimpleNamespace(returncode=0, stdout="")
+
+    copy_down("r:x", "/l", ["a", "d/caf\ufffd [1].txt"], {}, "/b", "/e", run)
+    assert seen == {"--files-from-raw": "a\n", "--include-from": "/d/caf??\\[1\\].txt\n"}
+
+
+def test_filters_file_among_the_options_is_used_for_the_listing():
+    calls = []
+    list_files("r:x", {"filters_file": "/f"}, None, recorder(calls))
+    assert "--filters-file" not in calls[0] and calls[0][calls[0].index("--filter-from") + 1] == "/f"
+
+
+def test_a_listing_that_is_no_json_is_an_error():
+    with pytest.raises(SyncError):
+        list_files("r:x", {}, None, recorder([], stdout="[]\nProcess 7 detected"))
+
+
 def test_a_failed_copy_stops_the_resync():
     with pytest.raises(SyncError):
         copy_down("r:x", "/l", ["a"], {}, "/b", "/e", recorder([], returncode=1))

@@ -10,6 +10,7 @@ instead, which every remote can do: only files that exist on both sides and diff
 import filecmp
 import json
 import os
+import re
 import shutil
 import tempfile
 import unicodedata
@@ -30,11 +31,12 @@ NOT_FOR_COPY = {
     'ignore-existing', 'ignore-times', 'ignore-size', 'ignore-checksum', 'size-only', 'checksum', 'update',
     'max-delete', 'max-delete-size', 'delete-before', 'delete-during', 'delete-after', 'track-renames',
     'track-renames-strategy', 'max-transfer', 'max-duration', 'cutoff-mode', 'error-on-no-transfer',
-    'name-transform', 'no-check-dest', 'no-traverse', 'immutable', 'progress',
+    'no-update-dir-modtime', 'name-transform', 'no-check-dest', 'no-traverse', 'immutable', 'progress',
 }
 FILTERS = ('exclude', 'include', 'filter', 'files-from', 'min-size', 'max-size', 'min-age', 'max-age',
            'hash-filter', 'metadata-exclude', 'metadata-include', 'metadata-filter')
 OK_CODES = (0, 9)
+BAD_BYTE = "\ufffd"
 
 
 def _name(key):
@@ -65,7 +67,11 @@ def option_args(options):
 def list_files(path, options, filters_file, run):
     """Names of the files bisync would see under path. A folder that does not exist has none."""
     args = ['rclone', 'lsjson', path, '--recursive', '--files-only', '--no-modtime', '--no-mimetype']
-    args += option_args({k: v for k, v in options.items() if _name(k) not in NOT_FOR_COPY})
+    for key, value in options.items():
+        if _name(key) == 'filters-file':       # bisync's own name for it
+            args += ['--filter-from', str(value)]
+        elif _name(key) not in NOT_FOR_COPY:
+            args += option_args({key: value})
     if filters_file and os.path.exists(filters_file):
         args += ['--filter-from', str(filters_file)]
     result = run(args)
@@ -73,7 +79,10 @@ def list_files(path, options, filters_file, run):
         return []
     if result.returncode not in OK_CODES:
         raise SyncError(f"could not list {path} (rclone exit {result.returncode})")
-    return [entry['Path'] for entry in json.loads(result.stdout or "[]")]
+    try:
+        return [entry['Path'] for entry in json.loads(result.stdout or "[]")]
+    except ValueError as e:
+        raise SyncError(f"could not read rclone's list of {path} ({e})")
 
 
 def hides_one_side(options):
@@ -132,10 +141,32 @@ def copy_down(remote_path, local_path, names, options, folder, earlier, run):
     if any("\n" in n or "\r" in n for n in names):
         raise SyncError("a file name contains a line break")
     kept = {k: v for k, v in without_filters(options).items() if _name(k) not in NOT_FOR_COPY}
-    with tempfile.NamedTemporaryFile('w', encoding='utf-8', errors='surrogateescape', suffix='.txt') as f:
-        f.write("\n".join(names) + "\n")
+    # A name in an old encoding comes out of the listing with a mark in place of the odd byte. rclone finds
+    # no file of that name and says nothing, so such files are asked for by pattern.
+    odd = [n for n in names if BAD_BYTE in n]
+    plain = [n for n in names if BAD_BYTE not in n]
+    for flag, lines in (('--files-from-raw', plain), ('--include-from', [_pattern(n) for n in odd])):
+        if lines:
+            _copy(flag, lines, remote_path, local_path, options, kept, folder, earlier, run)
+
+
+def _pattern(name):
+    """An rclone filter for just this name, with ? for what the listing could not show."""
+    escaped = re.sub(r'([*?\[\]{}\\])', r'\\\1', name)
+    return '/' + escaped.replace(BAD_BYTE, '?').replace(' ', '?')
+
+
+def printable(name):
+    return os.fsencode(name).decode('utf-8', 'replace')
+
+
+def _copy(flag, lines, remote_path, local_path, options, kept, folder, earlier, run):
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.txt') as f:
+        f.write("\n".join(lines) + "\n")
         f.flush()
-        args = ['rclone', 'copy', remote_path, folder, '--files-from-raw', f.name,
+        # Without --no-update-dir-modtime rclone wants to set the time of every subfolder, also of those it
+        # did not make because nothing in them differs, and fails.
+        args = ['rclone', 'copy', remote_path, folder, flag, f.name, '--no-update-dir-modtime',
                 '--compare-dest', local_path, '--backup-dir', earlier] + option_args(kept)
         # Equal size and time count as equal here. Where the job compares checksums, a resync also
         # replaces files that differ in nothing else.

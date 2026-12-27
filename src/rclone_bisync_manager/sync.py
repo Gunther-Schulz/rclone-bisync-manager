@@ -13,7 +13,7 @@ from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch
 from rclone_bisync_manager.resync_backup import (
     copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, option_args,
-    save_hidden_local, settle, without_filters,
+    printable, save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
 from rclone_bisync_manager.sync_state_store import STATE_LOCK, get_sync_state_store
@@ -532,7 +532,7 @@ def keep_versions(key, remote_path, local_path, context, stamp):
 
 
 def _some(names):
-    return ", ".join(names[:5]) + (" ..." if len(names) > 5 else "")
+    return ", ".join(map(printable, names[:5])) + (" ..." if len(names) > 5 else "")
 
 
 def report_resync(key, local_path, context, sync_result, safety, copies, stamp, reason=None):
@@ -540,7 +540,7 @@ def report_resync(key, local_path, context, sync_result, safety, copies, stamp, 
     parts = [reason] if reason and sync_result != "COMPLETED" else []
     backup, replaced = list_backed_up_files(safety)
     for rel in replaced:
-        log_message(f"Resync of {key} replaced local file {rel}; previous version in {backup}",
+        log_message(f"Resync of {key} replaced local file {printable(rel)}; previous version in {backup}",
                     logging.WARNING)
     if replaced:
         parts.append(f"{len(replaced)} local file(s) replaced; previous versions kept in {backup}: "
@@ -552,7 +552,7 @@ def report_resync(key, local_path, context, sync_result, safety, copies, stamp, 
         final = os.path.join(os.path.dirname(copies), f"{stamp}-remote")
         remote_replaced = settle(copies, final, local_path)
         for rel in remote_replaced:
-            log_message(f"Resync of {key} replaced remote file {rel}; previous version in {final}",
+            log_message(f"Resync of {key} replaced remote file {printable(rel)}; previous version in {final}",
                         logging.WARNING)
         if remote_replaced:
             parts.append(f"{len(remote_replaced)} remote file(s) replaced; previous versions kept in "
