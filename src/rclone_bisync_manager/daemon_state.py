@@ -20,6 +20,11 @@ class DaemonRuntimeState:
         # one that a waiting run was approved with. Both under sync_lock.
         self.previews = {}
         self.approved = {}
+        # job_key -> (id, the sides that were empty when the user was asked, None: not known): the last look;
+        # and those sides for a waiting resync. A side that is empty later on is a drive that went away.
+        self.looks = {}
+        self.looking = set()
+        self.may_be_empty = {}
         self.sync_lock = Lock()
         self.currently_syncing = None
         self.current_sync_start_time = None

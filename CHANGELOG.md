@@ -54,9 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Two daemons, or none, could run** when two were started in the same moment (seen about once in 100 starts on a busy computer).
 - **A second backup target for a folder that is already synced starts.** The first job's record was taken for its own; so was that of a job whose name differs only in emoji, `+`, `#` or Hindi and Thai vowel signs.
 - **`daemon stop` during a transfer is not told or recorded as a failed sync** any more.
-- **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Resync + Sync Now" in the tray).
+- **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Fill it from ..." in the window).
 - **A resync or sync asked for while the job was running was answered OK and dropped.** It comes right after now; a resync also replaces a waiting run.
 - **A program that connected to the daemon and said nothing blocked all requests.**
+- **A drive that went away between the question about a resync and its run** was not noticed: the files were written below the mount point. The resync looks again when it starts, and stops.
 - **After a crash of the daemon the tray stayed on "not running"**, also when it ran again, and did not offer to start it.
 - **"Last sync" was the last attempt, failed or not.** The last good run is shown apart from it.
 - **A job taken out of the config kept the icon red**, and a schedule taken out left its next run in the status.

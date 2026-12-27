@@ -1,6 +1,8 @@
 """What kind of trouble a job is in, read from the manager's own words for it (sync.py). The tray chooses
 the short title and the buttons by it. tests/test_reasons.py holds the words and the kinds together."""
 
+import re
+
 KINDS = (
     ("deletions", "than max_delete allows"),
     ("lock", "rclone's lock says that another run"),
@@ -16,6 +18,14 @@ def kind_of(message):
     return next((kind for kind, words in KINDS if words in (message or "")), "other")
 
 
+def gone(message):
+    """For kind `deletions`: (number, of how many, "local" or "remote" or None), or None if the message has no numbers."""
+    found = re.search(r"(\d+) of (\d+)\)", message or "")
+    side = "local" if "deleted on this computer" in (message or "") else "remote" if "deleted on the remote" in (
+        message or "") else None
+    return (int(found[1]), int(found[2]), side) if found else None
+
+
 def local_side_is_empty(message, local_path):
     """For kind `empty`: is it the folder on this computer? Else it is the other side."""
-    return "The local folder is empty" in message or f"{local_path} is empty or missing" in message
+    return message.startswith("No drive is mounted at ") or "The local folder is empty" in message or f"{local_path} is empty or missing" in message

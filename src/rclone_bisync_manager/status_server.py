@@ -1,5 +1,6 @@
 import os
 import socket
+from queue import Queue
 import json
 import threading
 import time
@@ -203,7 +204,7 @@ def generate_status_report(state=None, config=None):
             sp.CONFIG_INVALID: getattr(s, "config_invalid", False),
             sp.CONFIG_ERROR_MESSAGE: getattr(s, "config_error_message", None),
             sp.CURRENTLY_SYNCING: getattr(s, "currently_syncing", None),
-            sp.QUEUED_PATHS: list(getattr(s, "queued_paths", [])),
+            sp.QUEUED_PATHS: _in_turn(s),
             sp.CONFIG_CHANGED_ON_DISK: getattr(c, "config_changed_on_disk", False),
             sp.CONFIG_FILE_LOCATION: str(getattr(c, "config_file", "") or ""),
             sp.LOG_FILE_LOCATION: str(c_config.log_file_path) if c_config else None,
@@ -236,7 +237,7 @@ def generate_status_report(state=None, config=None):
                         sp.LOCAL: local,
                         sp.REMOTE: f"{value.rclone_remote}:{value.remote}",
                         sp.JOB_ERROR: _job_error(error, local),
-                        sp.BACKUPS: _backups(key, str(c_config.local_base_path)),
+                        sp.BACKUPS: LATER.get(("backups", key), lambda k=key, b=str(c_config.local_base_path): _backups(k, b)),
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),
                         sp.RESYNC_STATUS: standardize_status(job_state["resync_status"]),
                         sp.HASH_WARNINGS: hash_warnings.get(key, False)
@@ -276,8 +277,45 @@ def _job_error(error, local):
     message = str(error.get("message") or "")
     kind, here = kind_of(message), local_side_is_empty(message, local)
     return {"kind": kind, "side": "local" if here else "remote", "message": message,
-            "missing_drive": missing_drive(local) if kind == "empty" and here else None,
+            "missing_drive": LATER.get(("drive", local), lambda: missing_drive(local)) if kind == "empty" and here else None,
             "timestamp": error.get("timestamp")}
+
+
+class _Later:
+    """Looks at the synced folders happen on a thread of their own, and the status takes what the last look said:
+    a network drive that hangs must not take the status, and with it `daemon stop`, along."""
+
+    def __init__(self):
+        self.known, self.asked, self.queue, self.thread = {}, set(), Queue(), None
+
+    def get(self, name, look):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._work, daemon=True)
+            self.thread.start()
+        if name not in self.asked:
+            self.asked.add(name)
+            self.queue.put((name, look))
+        return self.known.get(name)
+
+    def _work(self):
+        while True:
+            name, look = self.queue.get()
+            try:
+                self.known[name] = look()
+            except Exception as e:
+                log_message(f"Status: could not look at {name}: {e}")
+            self.asked.discard(name)
+
+
+LATER = _Later()
+
+
+def _in_turn(state):
+    """The waiting jobs, the next one first."""
+    waiting = getattr(state, "queued_paths", None) or ()
+    queue = getattr(state, "sync_queue", None)
+    order = [item[0] for item in list(queue.queue)] if queue is not None else []
+    return [k for k in order if k in waiting] + [k for k in waiting if k not in order]
 
 
 def _backups(key, base):

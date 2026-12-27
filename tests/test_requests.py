@@ -104,3 +104,47 @@ def test_a_silent_client_keeps_nobody_waiting(state, tmp_path_factory, monkeypat
     state.running = False
     t.join(3)
     silent.close()
+
+
+def test_a_resync_knows_which_sides_were_empty_when_the_user_was_asked(state):
+    state.looks["photos"] = ("l", {"local"})
+    assert not df.request_sync("photos", resync=True, looked="old")[0] and not waiting(state)
+    assert df.request_sync("photos", resync=True, looked="l")[0] and state.may_be_empty == {"photos": {"local"}}
+    df.request_sync("photos", resync=True)      # an older tray, which looks at nothing
+    assert not state.may_be_empty
+
+
+def test_only_a_few_looks_at_a_time(state, monkeypatch):
+    monkeypatch.setattr(df, "build_sync_context", lambda key, config: SimpleNamespace(
+        local_base_path="/b", job=SimpleNamespace(local=key, remote=key, rclone_remote="nas")))
+    monkeypatch.setattr(df, "options_for", lambda *a: {"backup_dir1": "x", "backup_dir2": "y"})
+    state.looking.add("photos")
+    with pytest.raises(ValueError, match="being compared already"):
+        df.preview_job("photos")
+    monkeypatch.setattr(df, "look", lambda key, config: ({"local"}, "no record"))
+    found = df.preview_job("music")
+    assert found["problem"] == "no record" and state.looks["music"] == (found["look"], {"local"})
+    assert state.looking == {"photos"}
+
+
+def test_the_status_has_the_queue_in_its_order(state):
+    from rclone_bisync_manager.status_server import _in_turn
+    keys = [f"job{i}" for i in range(9, 0, -1)]
+    df._daemon_config._config.sync_jobs.update(dict.fromkeys(keys))
+    for k in keys:
+        df.request_sync(k)
+    assert _in_turn(state) == keys
+
+
+def test_a_folder_that_hangs_does_not_hold_the_status():
+    from rclone_bisync_manager.status_server import _Later
+    later, free = _Later(), threading.Event()
+    start = time.monotonic()
+    assert later.get("a", free.wait) is None and later.get("a", free.wait) is None and later.queue.qsize() <= 1
+    assert time.monotonic() - start < 1
+    free.set()
+    for _ in range(100):
+        if later.known.get("a"):
+            break
+        time.sleep(.02)
+    assert later.get("a", free.wait) is True

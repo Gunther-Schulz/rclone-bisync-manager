@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 from rclone_bisync_manager.status_server import start_status_server
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.subprocess_executor import terminate_current_child
@@ -125,6 +126,8 @@ def _run_main_loop(state, status_thread):
     if queue_cleanup_count > 0:
         log_message(f"Cleaned up {queue_cleanup_count} excess jobs from sync queue during shutdown")
 
+    if state.queued_paths:
+        log_message(f"Not run any more: {', '.join(item[0] for item in list(state.sync_queue.queue))}")
     state.queued_paths.clear()
     state.shutdown_complete = True
     log_message('Daemon shutdown complete.')
@@ -243,13 +246,14 @@ def process_sync_queue():
         key = None
         force_bisync = False
         force_resync = False
-        approved = None
+        approved = may_be_empty = None
         with state.sync_lock:
             if state.currently_syncing is None:
                 key, force_bisync, force_resync = state.sync_queue.get_nowait()
                 state.currently_syncing = key
                 state.queued_paths.discard(key)
                 approved = state.approved.pop(key, None)
+                may_be_empty = state.may_be_empty.pop(key, None)
                 state.current_sync_start_time = datetime.now()
             else:
                 break
@@ -267,7 +271,7 @@ def process_sync_queue():
                     force_bisync_override=force_bisync,
                     force_resync_override=force_resync,
                 )
-                ctx.approved = approved
+                ctx.approved, ctx.may_be_empty = approved, may_be_empty
                 perform_sync_operations(key, context=ctx)
                 _daemon_config._last_log_position = ctx.log_state.last_log_position
             except Exception as e:
@@ -311,6 +315,7 @@ def check_scheduled_tasks():
 
 
 MAX_QUEUE_SIZE = 50
+MAX_LOOKS = 3
 
 
 def add_to_sync_queue(key, force_bisync=False, resync=False):
@@ -334,10 +339,10 @@ def add_to_sync_queue(key, force_bisync=False, resync=False):
         state.queued_paths.add(key)
 
 
-def request_sync(key, force_bisync=False, resync=False, approved=None):
+def request_sync(key, force_bisync=False, resync=False, approved=None, looked=None):
     """A run somebody asked for (tray, `add-sync`). Never dropped without saying so: asked for while the job
     runs, it runs once more afterwards. A resync replaces what waits, forced or not; force is never added to
-    a waiting resync. Returns (accepted, what happens, in words)."""
+    a waiting resync. `looked`: the look at both sides that the user was asked with. Returns (accepted, what happens, in words)."""
     state = state_module.daemon_state
     config = getattr(_daemon_config, "_config", None)
     if state is None or state.shutting_down:
@@ -356,6 +361,11 @@ def request_sync(key, force_bisync=False, resync=False, approved=None):
         shown = state.previews.get(key) if approved else None
         if approved and (shown is None or shown.id != approved):
             return False, "This was looked up too long ago. Look at the deletions again."
+        look_id, empty = state.looks.get(key, (None, None))
+        if resync and looked and looked != look_id:
+            return False, "This was looked up too long ago. Ask for it again."
+        if resync:
+            state.may_be_empty.pop(key, None)
         kind = "resync" if resync else "run"
         if key in state.queued_paths:
             queue = state.sync_queue.queue
@@ -364,6 +374,8 @@ def request_sync(key, force_bisync=False, resync=False, approved=None):
                 _, had_force, had_resync = queue[place]
                 if resync:
                     queue[place] = (key, False, True)
+                    if looked:
+                        state.may_be_empty[key] = empty or set()
                     state.approved.pop(key, None)
                     return True, f"{key} was waiting already; it is a resync now."
                 if had_resync:
@@ -379,6 +391,8 @@ def request_sync(key, force_bisync=False, resync=False, approved=None):
             return False, f"{MAX_QUEUE_SIZE} runs are waiting already. Try again later."
         state.sync_queue.put_nowait((key, force_bisync and not resync and not shown, resync))
         state.queued_paths.add(key)
+        if resync and looked:
+            state.may_be_empty[key] = empty or set()
         if shown and not resync:
             state.approved[key] = shown
         if state.currently_syncing == key:
@@ -401,16 +415,29 @@ def preview_job(key):
         "local": local, "remote": f"{ctx.job.rclone_remote}:{ctx.job.remote}",
         "mounted_at": mounted_at(local), "missing_drive": missing_drive(local),
         "resync_mode": options.get("resync_mode") or RESYNC_DEFAULT_MODE,
-        "backup": options.get("backup_dir2") or backup_folder(key, local, ctx),
+        "backup": (options.get("backup_dir2") if options.get("backup_dir1") else None) or backup_folder(key, local, ctx),
     }
-    if state.currently_syncing == key:
-        return {**answer, "problem": f"{key} is syncing at the moment"}
-    try:
-        found = look(key, config)
-    except Exception as e:
-        return {**answer, "problem": str(e)}
+    empty, found = None, f"{key} is syncing at the moment"
+    if state.currently_syncing != key:
+        # Few at a time: each keeps a place at the status socket, and STOP and STATUS need theirs.
+        with state.sync_lock:
+            if key in state.looking or len(state.looking) >= MAX_LOOKS:
+                raise ValueError(f"{', '.join(sorted(state.looking))}: being compared already. Wait for that.")
+            state.looking.add(key)
+        try:
+            empty, found = look(key, config)
+        except Exception as e:
+            found = str(e)
+        finally:
+            with state.sync_lock:
+                state.looking.discard(key)
+    answer["look"] = uuid.uuid4().hex
     with state.sync_lock:
-        state.previews[key] = found
+        state.looks[key] = (answer["look"], empty)
+        if not isinstance(found, str):
+            state.previews[key] = found
+    if isinstance(found, str):
+        return {**answer, "problem": found}
     return {**answer, "id": found.id, "total": found.total,
             "here": found.here[:NAMES], "here_count": len(found.here),
             "there": found.there[:NAMES], "there_count": len(found.there)}
@@ -462,7 +489,7 @@ def _answer_add_sync(conn):
         if not isinstance(job, str):
             accepted, message = False, "missing job_key"
         else:
-            accepted, message = request_sync(job, force, resync, asked.get('approved'))
+            accepted, message = request_sync(job, force, resync, asked.get('approved'), asked.get('looked'))
             log_message(f"Asked for {job} (force: {force}, resync: {resync}, approved deletions: "
                         f"{bool(asked.get('approved'))}): {message}")
         if plain:

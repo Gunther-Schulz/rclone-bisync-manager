@@ -8,23 +8,26 @@ import uuid
 from rclone_bisync_manager.config import options_for
 from rclone_bisync_manager.deletions import listing_file, read_folders, read_listing
 from rclone_bisync_manager.exceptions import SyncError
-from rclone_bisync_manager.resync_backup import list_files, missing_from
+from rclone_bisync_manager.resync_backup import list_files
 
 NAMES = 1000        # so many names at most go to the tray; the numbers are always the whole
 
 
 class Missing:
-    """The files of a job's last run that are gone now, here (on this computer) and there (the other side)."""
+    """The files of a job's last run that are gone now, here (on this computer) and there (the other side). Each
+    side is held against its own list of then, letter by letter: Readme and readme can be two files."""
 
-    def __init__(self, key, remote, local, options, run):
+    def __init__(self, key, remote, local, options, now_here, now_there):
         path = listing_file(remote, local, options, ('.path2.lst', '.path2.lst-err'))
         if not path:
             raise SyncError(f"rclone has no record of the last run of {key}, so what is missing cannot be told")
         self.id = uuid.uuid4().hex
-        before = list(read_listing(path))
-        now_here, now_there = list_files(local, options, run), list_files(remote, options, run)
-        self.total = len(before)
-        self.here, self.there = missing_from(before, now_here), missing_from(before, now_there)
+        try:
+            here, there = list(read_listing(path)), list(read_listing(path.replace(".path2.lst", ".path1.lst")))
+        except OSError as e:
+            raise SyncError(f"rclone's record of the last run of {key} cannot be read ({e})")
+        self.total = len(here)
+        self.here, self.there = _gone(here, now_here), _gone(there, now_there)
         self.folders = read_folders(path)
         self._share = max(self._part(self.here, now_here), self._part(self.there, now_there))
 
@@ -41,7 +44,17 @@ class Missing:
 
     def beyond(self, shown):
         """Files that are gone now and were not when the user was asked."""
-        return missing_from(self.here, shown.here) + missing_from(self.there, shown.there)
+        return _gone(self.here, shown.here) + _gone(self.there, shown.there)
+
+
+def _gone(names, now):
+    now = set(now)
+    return [n for n in names if n not in now]
+
+
+def both_sides(remote, local, options, run):
+    """The names of the files here and there."""
+    return list_files(local, options, run), list_files(remote, options, run)
 
 
 def run_quietly(args):
@@ -53,23 +66,29 @@ def run_quietly(args):
 
 
 def look(key, config):
-    """Missing for a job of the loaded config."""
+    """(which sides are empty, Missing or the reason why there is none) for a job of the loaded config."""
     job = config.sync_jobs[key]
-    return Missing(key, f"{job.rclone_remote}:{job.remote}", os.path.join(config.local_base_path, job.local),
-                   options_for('bisync', config, job), run_quietly)
+    remote, local = f"{job.rclone_remote}:{job.remote}", os.path.join(config.local_base_path, job.local)
+    options = options_for('bisync', config, job)
+    here, there = both_sides(remote, local, options, run_quietly)
+    empty = {side for side, files in (("local", here), ("remote", there)) if not files}
+    try:
+        return empty, Missing(key, remote, local, options, here, there)
+    except SyncError as e:
+        return empty, str(e)
 
 
 def missing_drive(path, fstab="/etc/fstab"):
     """The mount point above `path` that has no drive mounted, as far as this computer can tell: one in
     fstab, or a place where desktops mount drives. None when nothing says that a drive belongs there."""
-    path = os.path.normpath(path)
+    path = os.path.realpath(path)       # a link may lead to the drive
     above = [path]
     while above[-1] != os.path.dirname(above[-1]):
         above.append(os.path.dirname(above[-1]))
     try:
         with open(fstab, encoding="utf-8", errors="replace") as f:
             lines = [line.split() for line in f if not line.lstrip().startswith("#")]
-        points = {os.path.normpath(p[1].replace("\\040", " ")) for p in lines if len(p) > 1 and p[1].startswith("/")}
+        points = {os.path.realpath(p[1].replace("\\040", " ")) for p in lines if len(p) > 1 and p[1].startswith("/")}
     except OSError:
         points = set()
     for folder in above[:-1]:

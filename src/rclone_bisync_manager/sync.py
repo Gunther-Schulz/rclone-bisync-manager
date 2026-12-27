@@ -132,7 +132,9 @@ def explain(output):
     text = output or ""
     if "too many deletes" in text:
         found = re.search(r"too many deletes \(([^)]*)\)", text)
-        return (f"More files were deleted on one side than max_delete allows{f' ({found[1]})' if found else ''}, "
+        side = re.search(r"too many deletes .*? on Path([12])", text)
+        where = {"1": "on the remote", "2": "on this computer"}[side[1]] if side else "on one side"
+        return (f"More files were deleted {where} than max_delete allows{f' ({found[1]})' if found else ''}, "
                 f"so nothing was deleted on the other side and the job stands still. If the deletion is right, "
                 f"say so in the window of the tray program, or run `sync JOB --force-bisync` once. If not, put the "
                 f"files back, or do a resync: it copies them back from the other side.")
@@ -210,6 +212,13 @@ def remember_files(key, local_path, context):
     known = has_files_now(local_path, options_for('bisync', context, context.job))
     store = context.state_store or get_sync_state_store()
     store.sync_state.had_files[key] = has_files(local_path) if known is None else known
+
+
+def _must_have_files(key, side, context):
+    """Is an empty side a drive that is away? Not where the user asked for a resync, knowing that it is empty."""
+    if context.force_resync and (getattr(context, "may_be_empty", None) is None or side in context.may_be_empty):
+        return False
+    return expects_files(key, context)
 
 
 def refuse_missing_side(key, path):
@@ -344,7 +353,15 @@ def _perform(key, context):
                 log_error(reason)
             raise SyncError(f"Access check failed for {key}. " + " ".join(problems))
 
-    if not os.path.isdir(local_path) and not context.force_resync and expects_files(key, context):
+    if context.force_resync:
+        from rclone_bisync_manager.preview import missing_drive
+        drive = missing_drive(local_path)
+        if drive:       # it may have gone since the resync was asked for
+            msg = (f"No drive is mounted at {drive}, so {local_path} is not the real folder, but this job had files "
+                   f"there. Nothing was changed. Mount the drive, then ask for the resync again if it is still needed.")
+            tell_once(key, f"Resync of {key}: waiting", msg)
+            raise SyncError(msg)
+    if not os.path.isdir(local_path) and _must_have_files(key, "local", context):
         refuse_missing_side(key, local_path)
     ensure_local_directory(local_path)
 
@@ -465,10 +482,11 @@ def _perform(key, context):
 def check_approved(key, remote_path, local_path, context):
     """The user has said yes to certain deletions. Stop when more is missing now; else let just these pass:
     max_delete is set to their share, so rclone itself still stops a drive that goes away in this moment."""
-    from rclone_bisync_manager.preview import Missing
+    from rclone_bisync_manager.preview import Missing, both_sides
 
-    now = Missing(key, remote_path, local_path, options_for('bisync', context, context.job),
-                  lambda args: run_rclone_command(args, context))
+    options = options_for('bisync', context, context.job)
+    now = Missing(key, remote_path, local_path, options,
+                  *both_sides(remote_path, local_path, options, lambda args: run_rclone_command(args, context)))
     more = now.beyond(context.approved)
     if more:
         msg = (f"Nothing was deleted: {len(more)} more file(s) are missing now than when you were asked "
@@ -683,7 +701,7 @@ def keep_versions(key, remote_path, local_path, context, stamp):
         msg = f"Not started, nothing was changed: {e}. The next run tries again."
         tell_once(key, f"Resync of {key}: waiting", msg)
         raise SyncError(msg)
-    if not context.force_resync and expects_files(key, context) and bool(remote_files) != bool(local_files):
+    if bool(remote_files) != bool(local_files) and _must_have_files(key, "local" if remote_files else "remote", context):
         refuse_missing_side(key, local_path if remote_files else remote_path)
 
     root = backup_folder(key, local_path, context)
@@ -735,9 +753,14 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
         parts.append(f"The remote's versions of files that differ are kept in {copies}.")
     elif _configured(context, "backup_dir1") is not None:
         parts.append(f"Replaced remote files, if any, were moved to {_configured(context, 'backup_dir1')}.")
-    title, body = f"Resync of {key}: {sync_result}", " ".join(parts) or "No file was replaced."
+    title, body = f"Resync of {key}: {sync_result}", " ".join(parts)
     if sync_result == "COMPLETED":
-        notify_user(title, body)
+        body = " ".join(["Both sides are the same now. What was missing on one of them was copied from the other.",
+                         body or "No file was replaced."])
+        if parts or context.force_resync:
+            notify_user(title, body)
+        else:       # a first sync, which nobody has to be told of: with many jobs that is a flood
+            log_message(f"{title}. {body}")
     else:
         tell_once(key, title, body)
 

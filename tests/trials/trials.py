@@ -718,7 +718,7 @@ def deleted_too_many(w):
     w.want("f08 as changed locally", w.put(w.local, "f08", "f08 local edit!", 200))
     w.daemon()
     w.ask()
-    w.expect(len(w.names(w.remote)) == 11, "nothing is deleted unasked")
+    w.expect(set(gone) <= set(w.names(w.remote)), "nothing is deleted unasked")
     e = w.status()["sync_jobs"]["job"]["error"]
     w.expect(e and e["kind"] == "deletions", "the status says why")
     return gone, tray(w, "request_preview('job')")
@@ -781,6 +781,41 @@ def drive_gone_after_yes(w):
     tray(w, f"request_run('job', approved='{p['id']}')")
     w.idle()
     w.expect(len(w.names(w.remote)) == 11, "nothing is deleted")
+    w.stop()
+
+
+@case
+def drive_gone_after_resync_yes(w):
+    """The local folder is emptied between the question about a resync and the run."""
+    _, p = deleted_too_many(w)
+    for n in w.names(w.local):
+        os.remove(f"{w.local}/{n}")
+    w.wanted.clear()
+    tray(w, f"request_run('job', resync=True, looked='{p['look']}')")
+    w.idle()
+    w.expect(not w.names(w.local) and len(w.names(w.remote)) == 11, "nothing is written into the empty folder")
+    e = w.status()["sync_jobs"]["job"]["error"]
+    w.expect(e and e["kind"] == "empty" and e["side"] == "local", "the status says why")
+    p = tray(w, "request_preview('job')")
+    tray(w, f"request_run('job', resync=True, looked='{p['look']}')")
+    w.idle()
+    w.expect(len(w.names(w.local)) == 11, "asked again, with the folder known to be empty, it is filled")
+    w.stop()
+
+
+@case
+def approved_then_same_name_in_capitals(w):
+    for n in ("Readme", "readme"):
+        w.put(w.local, n, n, 1)
+    os.makedirs(w.remote, exist_ok=True)
+    _, p = deleted_too_many(w)
+    os.remove(f"{w.local}/readme")
+    p = tray(w, "request_preview('job')")
+    os.remove(f"{w.local}/Readme")
+    w.wanted.clear()
+    tray(w, f"request_run('job', approved='{p['id']}')")
+    w.idle()
+    w.expect({"Readme", "readme"} <= set(w.names(w.remote)), "a file that was not shown is not deleted")
     w.stop()
 
 

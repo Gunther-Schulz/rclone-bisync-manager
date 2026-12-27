@@ -55,6 +55,8 @@ class SyncContext:
     state_store: Optional[SyncStateStore] = None
     # Deletions the user has seen and approved (preview.Missing), and the max_delete that lets just them pass.
     approved: Any = None
+    # For a resync the user was asked about: the sides that were empty then ("local", "remote"). None: not asked.
+    may_be_empty: Optional[set] = None
     approved_percent: Optional[int] = None
 
 

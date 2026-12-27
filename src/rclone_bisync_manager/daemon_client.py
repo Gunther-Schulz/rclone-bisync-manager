@@ -151,10 +151,11 @@ def request_preview(job_key, timeout=660):
     return _ask_json(get_status_socket_path(), f"PREVIEW {job_key}".encode(), timeout)
 
 
-def request_run(job_key, force_bisync=False, resync=False, approved=None, timeout=10):
+def request_run(job_key, force_bisync=False, resync=False, approved=None, looked=None, timeout=10):
     """Ask for a run. Returns {status: success|error, message: what happens now, in words}."""
     return _ask_json(get_add_sync_socket_path(), json.dumps({
-        "job_key": job_key, "force_bisync": force_bisync, "resync": resync, "approved": approved, "explain": True,
+        "job_key": job_key, "force_bisync": force_bisync, "resync": resync, "approved": approved, "looked": looked,
+        "explain": True,
     }).encode(), timeout)
 
 
