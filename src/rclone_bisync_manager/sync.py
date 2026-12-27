@@ -92,14 +92,25 @@ def notify_user(title, body):
 # What the user was last told about a job that stands still, so a schedule of every few minutes does not
 # repeat it each time. Cleared when the job runs again. Per process.
 TOLD = {}
+# Jobs whose present run has told the user something already.
+SAID = set()
 
 
 def tell_once(key, title, body):
-    if TOLD.get(key) == (title, body):
+    SAID.add(key)
+    # Numbers aside: rclone's words hold times, ports and process ids that differ at every run.
+    same = re.sub(r"\d+", "#", f"{title} {body}")
+    if TOLD.get(key) == same:
         log_message(f"{title} -- {body}", logging.WARNING)
         return
-    TOLD[key] = (title, body)
+    TOLD[key] = same
     notify_user(title, body)
+
+
+def tell_failure(key, error):
+    """The last resort for a run that ended in an exception nobody has explained to the user yet."""
+    if key not in SAID:
+        tell_once(key, f"Sync of {key}: failed", str(error))
 
 
 def explain(output):
@@ -129,9 +140,15 @@ def last_words(output):
     return lines[-1] if lines else "it gave no reason"
 
 
+def _job_options(context):
+    return {**context.rclone_options, **context.bisync_options,
+            **context.job.rclone_options, **context.job.bisync_options}
+
+
 def expects_files(key, context):
     """Has this job been synced before, with files in it? A bisync result is only ever recorded after a
-    first resync that worked. Unknown (state of an older version) counts as yes."""
+    first resync that worked. What the state does not know (written by an older version, or lost) rclone's
+    listing of the last run does; without one, a job that was synced counts as one with files."""
     state = (context.state_store or get_sync_state_store()).sync_state
     known = state.had_files.get(key)
     if known is None:
@@ -152,11 +169,6 @@ def refuse_missing_side(key, path):
     """Stop before an empty or missing side is taken for the job's real folder. A resync would refill
     it, and once the real one is back its old files would count as the newest changes: they overwrite
     what changed meanwhile, and what is new on the other side is deleted."""
-def _job_options(context):
-    return {**context.rclone_options, **context.bisync_options,
-            **context.job.rclone_options, **context.job.bisync_options}
-
-
     msg = (f"{path} is empty or missing, but this job had files there. Is a drive not mounted? Nothing "
            f"was changed; the job goes on by itself once the files are back. If the folder is meant to be "
            f"empty and should be filled from the other side: choose 'Resync + Sync Now' in the tray, or "
@@ -197,6 +209,31 @@ def resolve_access_check(context):
 
 def perform_sync_operations(key, context=None):
     """Run resync/bisync for one job. Requires context (from build_sync_context); force flags come from context.force_bisync/context.force_resync. Returns whether the job was synced; raises when it could not start or its resync failed. Caller should set config_obj._last_log_position = context.log_state.last_log_position after return."""
+    SAID.discard(key)
+    try:
+        return _perform(key, context)
+    except Exception as e:
+        tell_failure(key, e)
+        _record_failure(key, context, str(e))
+        raise
+
+
+def _record_failure(key, context, message):
+    """A run that never reached rclone leaves the last good result standing; show the failure instead."""
+    if context is None or context.dry_run:
+        return
+    store = context.state_store or get_sync_state_store()
+    try:
+        with STATE_LOCK:
+            if key in store.sync_state.sync_status:
+                store.sync_state.sync_status[key] = "FAILED"
+            store.update_sync_error(os.path.join(context.local_base_path, context.job.local), "Sync", -1, message)
+            store.save()
+    except OSError as e:
+        log_error(f"Could not save the state of {key}: {e}")
+
+
+def _perform(key, context):
     from rclone_bisync_manager.exceptions import ValidationError
 
     if context is None:
@@ -204,6 +241,10 @@ def perform_sync_operations(key, context=None):
     value = context.job
     local_path = os.path.join(context.local_base_path, value.local)
     remote_path = f"{value.rclone_remote}:{value.remote}"
+
+    if not os.path.isdir(context.local_base_path):
+        raise SyncError(f"{context.local_base_path} (local_base_path) is not there. Is a drive not mounted? "
+                        f"Nothing was changed; the job goes on by itself once it is back.")
 
     check_enabled, marker_file = resolve_access_check(context)
     if check_enabled:
@@ -369,8 +410,6 @@ def bisync(key, remote_path, local_path, context):
 
 
 def watch_deletions(local_path, context):
-    options = {**context.rclone_options, **context.bisync_options,
-               **context.job.rclone_options, **context.job.bisync_options}
     try:
         return Watch(local_path, _job_options(context))
     except OSError as e:
@@ -430,6 +469,13 @@ def _configured(context, name):
     return {str(k).replace('-', '_'): v for k, v in _resync_options(context).items()}.get(name)
 
 
+def _writable(folder):
+    """Can the folder be made, or be written to when it is there?"""
+    while not os.path.exists(folder):
+        folder = os.path.dirname(folder)
+    return os.access(folder, os.W_OK | os.X_OK)
+
+
 def backup_folder(key, local_path, context, job_paths=None):
     """The job's folder for files a resync replaces: under local_base_path but outside every job's
     path. rclone refuses a backup dir inside the job it resyncs, and one inside any job's tree would
@@ -439,7 +485,7 @@ def backup_folder(key, local_path, context, job_paths=None):
 
     paths = [os.path.realpath(p) for p in
              [local_path] + list(job_paths if job_paths is not None else _configured_job_paths(context))]
-    for root in (os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME),
+    for root in (os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME),      # may not be writable
                  os.path.join(get_state_dir(), "backups")):
         backup = os.path.realpath(os.path.join(root, key))
         if _writable(backup) and not any(os.path.commonpath([backup, p]) == p for p in paths):
@@ -469,13 +515,6 @@ def list_backed_up_files(args):
         for name in files:
             found.append(os.path.relpath(os.path.join(root, name), backup))
     return backup, sorted(found)
-def _writable(folder):
-    """Can the folder be made, or be written to when it is there?"""
-    while not os.path.exists(folder):
-        folder = os.path.dirname(folder)
-    return os.access(folder, os.W_OK | os.X_OK)
-
-
 
 
 def resync(key, remote_path, local_path, context):
@@ -502,7 +541,8 @@ def resync(key, remote_path, local_path, context):
 
     log_start = get_log_file_position(context)
     result = run_rclone_command(rclone_args, context)
-    reason = explain(run_output(result, context, log_start))
+    said = run_output(result, context, log_start)
+    reason = explain(said)
     sync_result = handle_rclone_exit_code(
         result.returncode, local_path, "Resync", store=context.state_store or get_sync_state_store(),
         reason=reason,
@@ -511,7 +551,8 @@ def resync(key, remote_path, local_path, context):
 
     if not context.dry_run:
         drop_unneeded(hidden, local_path, local_backup)
-        report_resync(key, local_path, context, sync_result, safety, copies, stamp, reason)
+        report_resync(key, local_path, context, sync_result, safety, copies, stamp,
+                      reason or f"rclone stopped with exit {result.returncode}: {last_words(said)}.")
     return sync_result, result.returncode
 
 
@@ -561,7 +602,7 @@ def _some(names):
 
 def report_resync(key, local_path, context, sync_result, safety, copies, stamp, reason=None):
     """Tell the user which files a resync replaced, on both sides, and where the old versions are."""
-    parts = [reason] if reason and sync_result != "COMPLETED" else []
+    parts = [reason] if sync_result != "COMPLETED" else []
     backup, replaced = list_backed_up_files(safety)
     for rel in replaced:
         log_message(f"Resync of {key} replaced local file {printable(rel)}; previous version in {backup}",
@@ -649,6 +690,13 @@ def get_rclone_args(operation_type, context):
 
 def run_rclone_command(rclone_args, context):
     """Execute rclone command using subprocess executor module."""
+    import rclone_bisync_manager.daemon_state as daemon_module
+
+    daemon = daemon_module.daemon_state
+    if daemon is not None and daemon.shutting_down:
+        # A run is several rclone calls. Only the one under way is stopped at shutdown; do not start the next.
+        SAID.add(context.job_key)
+        raise SyncError("the daemon is shutting down")
     result = execute_rclone_command(
         rclone_args=rclone_args,
         cpulimit_percent=context.max_cpu_usage_percent,

@@ -13,7 +13,7 @@ from rclone_bisync_manager.subprocess_executor import terminate_current_child
 # How long a sync in flight gets to finish on its own before shutdown stops rclone.
 SHUTDOWN_SYNC_GRACE_SECONDS = 20
 from rclone_bisync_manager.utils import check_and_create_lock_file, handle_filter_changes
-from rclone_bisync_manager.sync import perform_sync_operations
+from rclone_bisync_manager.sync import SAID, perform_sync_operations, tell_failure, tell_once
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.config import signal_handler
 from rclone_bisync_manager import status_protocol as sp
@@ -71,7 +71,13 @@ def _run_main_loop(state, status_thread):
 
         if not state.in_limbo and not state.config_invalid:
             # Scheduling only; the worker thread runs the syncs.
-            check_scheduled_tasks()
+            try:
+                check_scheduled_tasks()
+            except OSError as e:
+                # The run is queued and scheduled by then; only its next time could not be saved.
+                log_error(f"Could not save the schedule: {e}")
+                tell_once("(daemon)", "Bisync: the state cannot be saved",
+                          f"{e}. Jobs may fail until this is repaired. Is the disk full?")
 
         time.sleep(1)
         if state.shutting_down:
@@ -247,6 +253,7 @@ def process_sync_queue():
         if key is not None and key not in _daemon_config._config.sync_jobs:
             log_message(f"Skipping queued job '{key}': no longer in config.")
         elif key is not None and key in _daemon_config._config.sync_jobs and not state.shutting_down:
+            SAID.discard(key)
             try:
                 # A reload sets the new config a moment before it marks the owed resyncs.
                 handle_filter_changes()
@@ -260,6 +267,7 @@ def process_sync_queue():
                 _daemon_config._last_log_position = ctx.log_state.last_log_position
             except Exception as e:
                 log_error(f"Sync failed for job '{key}': {e}\n{traceback.format_exc()}")
+                tell_failure(key, e)
                 # Continue processing other jobs instead of stopping
         if key is not None:
             with state.sync_lock:

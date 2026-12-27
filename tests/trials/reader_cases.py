@@ -175,8 +175,12 @@ def base_missing(w):
     r = subprocess.call(["rclone-bisync-manager", "daemon", "start"], env=w.env, stdout=open("/t/daemon.out", "w"), stderr=subprocess.STDOUT)
     time.sleep(4); print("  daemon start exit", r, "| daemons:", len(w.daemons()), "| status:", w.status())
     w.expect(r != 0 or w.daemons(), "`daemon start` fails visibly or the daemon lives")
-    w.expect(w.read("/t/notify.log") != n, "told that nothing syncs")
-    os.rename("/t/baseaway", w.base); time.sleep(3); print("  drive is back | daemons:", len(w.daemons()))
+    for _ in range(3): w.ask()
+    t = w.read("/t/notify.log")[len(n):]; print("  told:", t)
+    w.expect(t.count("\n") == 1 and "not mounted" in t, "told once that nothing syncs")
+    w.expect(not os.path.exists(w.base), "no folder made in place of the drive")
+    os.rename("/t/baseaway", w.base); w.put(w.remote, "later", "later", 300); w.ask()
+    w.expect("later" in w.names(w.local), "goes on once the drive is back"); w.stop()
 
 @case
 def base_missing_reload(w):
@@ -185,7 +189,7 @@ def base_missing_reload(w):
     os.rename("/t/baseaway", w.base); w.put(w.remote, "later", "later", 300)
     for _ in range(3): w.ask(wait=False); time.sleep(5)
     s = w.status(); print("  limbo:", s["in_limbo"], "queued:", s["queued_paths"], "exit of add-sync:", subprocess.call(["rclone-bisync-manager", "add-sync", "job"], env=w.env))
-    w.expect("later" in w.names(w.local), "goes on once the drive is back"); w.expect(w.read("/t/notify.log") != n, "told")
+    w.expect("later" in w.names(w.local), "goes on once the drive is back")
     subprocess.run(["rclone-bisync-manager", "daemon", "stop"], env=w.env, capture_output=True)
 
 @case

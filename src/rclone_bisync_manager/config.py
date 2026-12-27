@@ -3,8 +3,9 @@ import logging
 import os
 import hashlib
 from croniter import croniter
+from pathlib import Path
 from typing import Dict, Any, Optional
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator, DirectoryPath
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.env_helpers import env_dir
 
@@ -79,7 +80,18 @@ class SyncJobConfig(OptionsValidatorMixin):
 
 class ConfigSchema(OptionsValidatorMixin):
     # Base path for local files to be synced
-    local_base_path: DirectoryPath
+    local_base_path: Path
+
+    @field_validator('local_base_path')
+    @classmethod
+    def validate_base(cls, v):
+        # Missing is no error: the drive may not be mounted yet. Refusing the config then kept the daemon
+        # from starting, or from running again once the drive was back. Each job checks it before a run.
+        if v.exists() and not v.is_dir():
+            raise ValueError(f"{v} is not a directory")
+        if not v.exists():
+            log_message(f"local_base_path {v} is not there. No job runs until it is.", logging.WARNING)
+        return v
 
     # Path to exclusion rules file (optional)
     exclusion_rules_file: Optional[str] = None

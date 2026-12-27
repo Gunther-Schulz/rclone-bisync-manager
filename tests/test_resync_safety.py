@@ -147,10 +147,10 @@ def test_configured_resync_mode_and_backup_dir_are_respected(tmp_path):
 
 def test_backup_lies_outside_a_job_at_the_base_path(tmp_path, monkeypatch):
     """A job whose local path IS the base would contain the usual backup dir, and rclone refuses that."""
-    monkeypatch.setenv("XDG_STATE_HOME", "/state")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path.parent / "state"))
     ctx = make_context(tmp_path, FakeStore())
     args = resync_safety_args("j1", str(tmp_path), ctx, stamp="x")
-    assert args[args.index("--backup-dir2") + 1] == "/state/rclone-bisync-manager/backups/j1/x"
+    assert args[args.index("--backup-dir2") + 1] == str(tmp_path.parent / "state/rclone-bisync-manager/backups/j1/x")
 
 
 def test_no_resync_without_any_place_for_a_backup(tmp_path, monkeypatch):
@@ -223,11 +223,11 @@ def test_hyphenated_option_keys_count_as_configured(tmp_path):
 
 def test_no_backup_dir_inside_another_jobs_tree(tmp_path, monkeypatch):
     """A job at the base path (`local: "."`) would sync every other job's backups up as data."""
-    monkeypatch.setenv("XDG_STATE_HOME", "/state")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path.parent / "state"))
     ctx = make_context(tmp_path, FakeStore())
     args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx, stamp="x",
                               job_paths=[os.path.join(str(tmp_path), "job1"), str(tmp_path)])
-    assert args[args.index("--backup-dir2") + 1].startswith("/state/")
+    assert args[args.index("--backup-dir2") + 1].startswith(str(tmp_path.parent / "state") + "/")
 
 
 def test_configured_backup_dir_is_reported_not_denied(tmp_path, monkeypatch):
@@ -343,3 +343,37 @@ def test_filters_changed_during_a_run_leave_the_resync_owed(tmp_path, monkeypatc
     monkeypatch.setattr(sync, "bisync", lambda *a, **k: ("COMPLETED", 0, ""))
     perform_sync_operations("j1", context=make_context(tmp_path, store))
     assert store.sync_state.resync_status["j1"] == "COMPLETED"
+
+
+# --- failures outside rclone --------------------------------------------------------------------
+
+def test_a_run_that_never_reaches_rclone_is_told_and_recorded(tmp_path, monkeypatch):
+    sync.TOLD.clear()
+    notes, store = [], FakeStore()
+    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    ctx = make_context(tmp_path, store)
+    ctx.local_base_path = str(tmp_path / "not-mounted")
+    for _ in range(2):
+        with pytest.raises(sync.SyncError):
+            perform_sync_operations("j1", context=ctx)
+    assert len(notes) == 1 and "not mounted" in notes[0]
+    assert store.sync_state.sync_status["j1"] == "FAILED" and store.sync_errors
+    assert not (tmp_path / "not-mounted").exists()
+
+
+def test_the_same_trouble_with_another_time_is_told_once(monkeypatch):
+    sync.TOLD.clear()
+    notes = []
+    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    sync.tell_once("k", "t", "2026/12/27 10:00:00 dial tcp 1.2.3.4:4001: refused")
+    sync.tell_once("k", "t", "2026/12/27 10:05:00 dial tcp 1.2.3.4:4977: refused")
+    sync.tell_once("k", "t", "something else")
+    assert len(notes) == 2
+
+
+def test_no_further_rclone_call_while_the_daemon_shuts_down(tmp_path, monkeypatch):
+    import rclone_bisync_manager.daemon_state as daemon_module
+    monkeypatch.setattr(daemon_module, "daemon_state", SimpleNamespace(shutting_down=True))
+    monkeypatch.setattr(sync, "execute_rclone_command", lambda **k: pytest.fail("rclone was started"))
+    with pytest.raises(sync.SyncError):
+        sync.run_rclone_command(["rclone"], make_context(tmp_path, FakeStore()))

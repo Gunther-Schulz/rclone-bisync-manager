@@ -2,6 +2,7 @@
 #   mkdir CTX && git archive v0.4.0b5 --prefix=old/ | tar -x -C CTX && docker build -f tests/trials/Dockerfile.old CTX
 FROM debian:stable AS deb
 RUN apt-get update -q && apt-get install -yq cpulimit
+FROM rbm-trials:latest
 COPY old /src
 RUN python3 -m venv /oldvenv && /oldvenv/bin/pip install -q --no-deps /src && /oldvenv/bin/pip install -q croniter pydantic python_daemon PyYAML psutil
 COPY --from=deb /usr/bin/cpulimit /opt/cpulimit-debian
