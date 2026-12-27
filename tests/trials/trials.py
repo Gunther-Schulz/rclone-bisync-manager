@@ -1,0 +1,584 @@
+"""The cases of CASES.md. Runs inside the container only (see run.sh): python3 trials.py CASE SETTING"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = "/t"
+OLD = time.time() - 10 * 86400
+CASES = {}
+
+EXAMPLE = {
+    "rclone_options": {"recover": None, "resilient": None, "max_delete": 20, "log_level": "INFO",
+                       "max_lock": "2m", "retries": 3, "low_level_retries": 10,
+                       "compare": "size,modtime,checksum", "create_empty_src_dirs": None,
+                       "exclude": ["*.tmp", "*.log"]},
+    "bisync_options": {"conflict_resolve": "newer", "conflict_loser": "num",
+                       "conflict_suffix": "rc-conflict", "track_renames": None},
+    "resync_options": {"error_on_no_transfer": None},
+}
+
+
+def case(f):
+    CASES[f.__name__.replace("_", "-")] = f
+    return f
+
+
+class World:
+    def __init__(self, setting):
+        self.setting = setting
+        self.base, self.remote_root = f"{ROOT}/base", f"{ROOT}/remote"
+        self.local, self.remote = f"{self.base}/job", f"{self.remote_root}/data"
+        self.away = f"{ROOT}/away"
+        self.job = {"local": "job", "rclone_remote": "r", "remote": "data", "schedule": "0 3 1 1 *"}
+        opts = json.loads(json.dumps(EXAMPLE)) if setting == "example" else {}
+        self.cfg = {"local_base_path": self.base, "sync_jobs": {"job": self.job},
+                    "rclone_options": {}, "bisync_options": {}, "resync_options": {}, **opts}
+        self.rclone_conf = f"[r]\ntype = alias\nremote = {self.remote_root}\n"
+        self.env = {**os.environ, "HOME": f"{ROOT}/home", "XDG_RUNTIME_DIR": f"{ROOT}/run",
+                    "XDG_CONFIG_HOME": f"{ROOT}/home/.config", "XDG_CACHE_HOME": f"{ROOT}/home/.cache",
+                    "XDG_STATE_HOME": f"{ROOT}/home/.local/state"}
+        for d in (self.local, self.remote, self.env["HOME"], self.env["XDG_RUNTIME_DIR"]):
+            os.makedirs(d)
+        self.wanted, self.failed, self.printed, self.servers = {}, [], "", []
+
+    # -- files
+    def put(self, side, name, text, hours, size=0):
+        """Write a version; `hours` orders the versions in time. Returns its exact bytes."""
+        data = (text + "\n").encode() + b"x" * size
+        path = os.path.join(side, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        os.utime(path, (OLD + hours * 3600,) * 2)
+        return data
+
+    def want(self, label, data):
+        self.wanted[label] = data
+
+    def both_changed(self, name="f01", older="remote"):
+        r, l = (100, 200) if older == "remote" else (200, 100)
+        self.want(f"{name} as changed on the remote", self.put(self.remote, name, f"{name} remote edit", r))
+        self.want(f"{name} as changed locally", self.put(self.local, name, f"{name} local edit!", l))
+
+    def names(self, side):
+        return sorted(os.path.relpath(os.path.join(r, n), side) for r, _d, fs in os.walk(side) for n in fs)
+
+    def expect(self, ok, text):
+        print(("ok      " if ok else "FAILED  ") + text)
+        if not ok:
+            self.failed.append(text)
+
+    # -- program
+    def config(self):
+        p = self.env["XDG_CONFIG_HOME"]
+        os.makedirs(f"{p}/rclone-bisync-manager", exist_ok=True)
+        os.makedirs(f"{p}/rclone", exist_ok=True)
+        with open(f"{p}/rclone/rclone.conf", "w") as f:
+            f.write(self.rclone_conf)
+        with open(f"{p}/rclone-bisync-manager/config.yaml", "w") as f:
+            json.dump(self.cfg, f, indent=1)      # JSON is YAML
+
+    def cli(self, *args, wait=True, env=None):
+        self.config()
+        print("$ rclone-bisync-manager", *args)
+        p = subprocess.Popen(["rclone-bisync-manager", *args], env=env or self.env, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if not wait:
+            return p
+        return self.finish(p)
+
+    def finish(self, p):
+        out = p.communicate(timeout=400)[0]
+        p.said = out
+        self.printed += out
+        print("  exit", p.returncode, "|", " / ".join(out.strip().splitlines()[-2:])[:600], "|", self.state())
+        return p
+
+    def sync(self, *args):
+        return self.cli("sync", "job", *args)
+
+    def state(self):
+        try:
+            with open(f"{self.env['XDG_CACHE_HOME']}/rclone-bisync-manager/sync_state.json") as f:
+                s = json.load(f)
+            return {"sync": s["sync_status"].get("job"), "resync": s["resync_status"].get("job")}
+        except (OSError, ValueError) as e:
+            return {"unreadable": type(e).__name__}
+
+    def seed(self, n=10):
+        """n files, synced once: the state every later step starts from."""
+        for i in range(1, n + 1):
+            self.put(self.remote, f"f{i:02}", f"f{i:02} first", i)
+        self.sync()
+        assert self.names(self.local) == self.names(self.remote) and len(self.names(self.local)) >= n, "seed failed"
+        assert self.state()["resync"] == "COMPLETED", "seed not COMPLETED"
+
+    def slow(self, on=True):
+        self.cfg["rclone_options"].pop("bwlimit", None)
+        if on:
+            self.cfg["rclone_options"]["bwlimit"] = "300k"
+
+    def daemon(self, env=None):
+        # Output to a file: the daemon keeps the pipe open for as long as it lives.
+        self.config()
+        print("$ rclone-bisync-manager daemon start")
+        with open(f"{ROOT}/daemon.out", "a") as f:
+            rc = subprocess.call(["rclone-bisync-manager", "daemon", "start"], env=env or self.env, stdout=f, stderr=f)
+        for _ in range(20):
+            if self.status(env):
+                return rc
+            time.sleep(0.5)
+        raise AssertionError("daemon did not come up")
+
+    def status(self, env=None):
+        out = subprocess.run(["rclone-bisync-manager", "daemon", "status"], env=env or self.env,
+                             text=True, capture_output=True).stdout
+        return json.loads(out[out.index("{"):]) if "{" in out else None
+
+    def ask(self, env=None, wait=True):
+        self.config()
+        print("$ rclone-bisync-manager add-sync job")
+        subprocess.run(["rclone-bisync-manager", "add-sync", "job"], env=env or self.env, capture_output=True)
+        if wait:
+            self.idle(env)
+
+    def idle(self, env=None):
+        time.sleep(2)
+        for _ in range(300):
+            s = self.status(env)
+            if s is None or (not s.get("currently_syncing") and not s.get("queued_paths")):
+                break
+            time.sleep(1)
+        print("  daemon idle |", self.state())
+
+    def stop(self, env=None):
+        print("$ rclone-bisync-manager daemon stop")
+        subprocess.run(["rclone-bisync-manager", "daemon", "stop"], env=env or self.env, capture_output=True)
+        for _ in range(120):
+            if not self.daemons():
+                return
+            time.sleep(0.5)
+        raise AssertionError("daemon did not stop")
+
+    def daemons(self):
+        return [p for p in self.procs("rclone-bisync-manager") if "start" in p[1]]
+
+    def procs(self, word):
+        found = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/cmdline") as f:
+                    cmd = f.read().split("\0")
+                with open(f"/proc/{pid}/stat") as f:
+                    zombie = f.read().rsplit(")", 1)[1].split()[0] == "Z"
+            except OSError:
+                continue
+            if not zombie and any(word in c for c in cmd[:2]):
+                found.append((int(pid), cmd))
+        return found
+
+    def wait_transfer(self):
+        """Until rclone is in the middle of writing the big file."""
+        for _ in range(200):
+            for side in (self.local, self.remote):
+                if any(n.startswith("big") and n.endswith(".partial") for n in self.names(side)):
+                    time.sleep(1)
+                    print("  (transfer is running)")
+                    return
+            time.sleep(0.1)
+        raise AssertionError("no transfer seen")
+
+    def power_cut(self):
+        for pid, cmd in self.procs("rclone"):
+            if "serve" not in cmd:
+                os.kill(pid, signal.SIGKILL)
+        time.sleep(1)
+        print("  (killed)")
+
+    def until_synced(self, tries=4):
+        for i in range(tries):
+            if self.sync().returncode == 0:
+                return True
+            if self.setting == "example" and i == 1:
+                print("  (waiting for max_lock to run out)")
+                time.sleep(125)
+        return False
+
+    def serve(self, kind, *args):
+        cmd = ["rclone", "serve", kind, self.remote_root, "--addr", "127.0.0.1:2022",
+               "--user", "u", "--pass", "p", *args]
+        self.servers.append(subprocess.Popen(cmd, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        time.sleep(2)
+        secret = subprocess.run(["rclone", "obscure", "p"], text=True, capture_output=True).stdout.strip()
+        where = "host = 127.0.0.1\nport = 2022" if kind == "sftp" else "url = http://127.0.0.1:2022\nvendor = other"
+        self.rclone_conf = f"[r]\ntype = {kind}\n{where}\nuser = u\npass = {secret}\n"
+
+    def server_dies(self):
+        self.servers.pop().kill()
+        print("  (server away)")
+
+    # -- verdict
+    def read(self, path):
+        try:
+            with open(path, errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    def verdict(self, name):
+        found = {}
+        for r, _d, fs in os.walk("/"):
+            if r.startswith(("/proc", "/sys", "/usr", "/venv", "/dev")):
+                _d[:] = []
+                continue
+            for n in fs:
+                p = os.path.join(r, n)
+                if os.path.isfile(p) and os.path.getsize(p) < 20e6:
+                    with open(p, "rb") as f:
+                        found.setdefault(f.read(), []).append(p)
+        shown = self.read(f"{ROOT}/notify.log") + self.printed
+        logs = f"{self.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs"
+        log = "".join(self.read(os.path.join(logs, n)) for n in (os.listdir(logs) if os.path.isdir(logs) else []))
+        result = "KEPT"
+        for label, data in self.wanted.items():
+            where = found.get(data, [])
+            print(("kept    " if where else "LOST    ") + label, where)
+            if not where:
+                f = label.split()[0]
+                how = "told" if f in shown else "log only" if f in log else "silent"
+                result = f"LOST ({how}): {label}" if result == "KEPT" else f"{result}; ({how}) {label}"
+        if self.failed:
+            result = ("CHECK: " if result == "KEPT" else result + " | also: ") + "; ".join(self.failed)
+        print("--- local:", self.names(self.local))
+        print("--- remote:", self.names(self.remote))
+        print("--- shown on the desktop:\n" + self.read(f"{ROOT}/notify.log"))
+        print("--- log:\n" + log[-20000:])
+        print(f"RESULT {name:24} {self.setting:8} {result}")
+
+
+@case
+def conflict(w):
+    w.seed(); w.both_changed(); w.sync()
+    w.put(w.local, "f02", "f02 later", 300); w.sync()
+    w.expect(b"f02 later" in open(f"{w.remote}/f02", "rb").read(), "the job syncs on")
+
+
+@case
+def edit_vs_delete(w):
+    w.seed()
+    w.want("f01 changed on the remote", w.put(w.remote, "f01", "f01 remote edit", 100)); os.remove(f"{w.local}/f01")
+    w.want("f02 changed locally", w.put(w.local, "f02", "f02 local edit", 100)); os.remove(f"{w.remote}/f02")
+    w.sync()
+
+
+@case
+def mass_delete(w):
+    w.seed()
+    for i in range(1, 8):
+        w.want(f"f{i:02} on the remote", open(f"{w.remote}/f{i:02}", "rb").read())
+        os.remove(f"{w.local}/f{i:02}")
+    first = w.sync()
+    w.expect(len(w.names(w.remote)) == 10, "the remote keeps all ten")
+    w.expect(first.returncode != 0 or w.read(f"{ROOT}/notify.log").count("\n") > 1, "the user is told")
+    w.sync()
+    w.expect(len(w.names(w.local)) == 3, "the deleted files do not come back unasked")
+
+
+def first(w, r, l):
+    for i in range(1, 6):
+        w.put(w.remote, f"f{i:02}", f"f{i:02} first", i)
+    w.want("same as on the remote", w.put(w.remote, "same", "remote version", r))
+    w.want("same as it was locally", w.put(w.local, "same", "local version, longer", l))
+    w.want("mine only local", w.put(w.local, "mine", "only local", 5))
+    w.sync()
+
+
+@case
+def first_remote_older(w):
+    first(w, 100, 200)
+
+
+@case
+def first_local_older(w):
+    first(w, 200, 100)
+
+
+@case
+def first_same_time(w):
+    first(w, 100, 100)
+
+
+@case
+def first_base_job(w):
+    w.job["local"] = "."
+    w.local = w.base
+    os.rmdir(f"{w.base}/job")
+    first(w, 200, 100)
+
+
+@case
+def filter_added(w):
+    w.put(w.remote, "note.txt2", "note", 1); w.seed(); w.both_changed()
+    w.job["rclone_options"] = {"exclude": ["*.txt2"]}
+    w.sync(); w.sync()
+    w.expect("note.txt2" in w.names(w.local) and "note.txt2" in w.names(w.remote), "excluded files stay on both sides")
+
+
+@case
+def filter_removed(w):
+    w.job["rclone_options"] = {"exclude": ["*.txt2"]}
+    w.seed(); w.both_changed("note.txt2")
+    del w.job["rclone_options"]
+    w.sync(); w.sync()
+
+
+@case
+def filters_file(w):
+    w.cfg["exclusion_rules_file"] = f"{ROOT}/filters"
+    with open(f"{ROOT}/filters", "w") as f:
+        f.write("- *.bak\n")
+    w.seed(); w.daemon(); w.both_changed()
+    with open(f"{ROOT}/filters", "a") as f:
+        f.write("- *.old\n")
+    w.ask(); w.ask(); w.stop()
+
+
+@case
+def filter_reload_midrun(w):
+    w.put(w.remote, "grows.dat", "grows", 1, 500_000)
+    w.seed(); w.slow(); w.daemon()
+    w.put(w.local, "big.dat", "big", 100, 3_000_000)
+    w.ask(wait=False); w.wait_transfer()
+    w.want("grows.dat grown locally", w.put(w.local, "grows.dat", "grown", 200, 2_000_000))
+    w.job["rclone_options"] = {"max_size": "1M"}
+    w.config()
+    subprocess.run(["rclone-bisync-manager", "daemon", "reload"], env=w.env, capture_output=True)
+    print("  after the reload |", w.state())
+    w.idle()
+    w.expect(w.state()["resync"] != "COMPLETED", "the owed resync is still noted after the running sync ended")
+    w.slow(False); w.ask(); w.stop()
+    w.expect("grows.dat" in w.names(w.remote), "the remote still has a copy of grows.dat")
+
+
+@case
+def manual_resync(w):
+    w.seed(); w.both_changed(); w.sync("--resync", "job")
+
+
+@case
+def stop_bisync(w):
+    w.seed(); w.slow(); w.daemon()
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 12_000_000))
+    w.ask(wait=False); w.wait_transfer(); w.stop()
+    w.both_changed(); w.slow(False); w.daemon(); w.ask(); w.ask(); w.stop()
+    w.expect("big.dat" in w.names(w.remote), "the job syncs again")
+
+
+@case
+def kill_bisync(w):
+    w.seed(); w.slow()
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 3_000_000))
+    w.cli("sync", "job", wait=False); w.wait_transfer(); w.power_cut()
+    w.both_changed(); w.slow(False)
+    w.expect(w.until_synced(), "the job syncs again within four runs")
+
+
+@case
+def kill_first(w):
+    for i in range(1, 6):
+        w.put(w.remote, f"f{i:02}", f"f{i:02} first", i)
+        w.put(w.local, f"f{i:02}", f"f{i:02} first", i)
+    w.want("big.dat", w.put(w.remote, "big.dat", "big", 50, 3_000_000)); w.slow()
+    w.cli("sync", "job", wait=False); w.wait_transfer(); w.power_cut()
+    w.both_changed(); w.slow(False)
+    w.expect(w.until_synced(), "the job syncs again within four runs")
+
+
+def unmounted(w, side, other):
+    os.rename(side, w.away); os.mkdir(side)
+    w.sync(); w.sync()
+    w.want("f01 changed meanwhile", w.put(other, "f01", "f01 changed meanwhile", 100))
+    w.want("new made meanwhile", w.put(other, "new", "new file", 100))
+    w.sync()
+    print("  in the empty folder now:", w.names(side))
+    w.expect(not [n for n in w.names(side) if n != "RCLONE_TEST"], "nothing is written into the empty folder unasked")
+    shutil.rmtree(side); os.rename(w.away, side)
+    print("  (mounted again)")
+    w.sync(); w.sync()
+    w.expect("new" in w.names(other), "new is not deleted")
+
+
+@case
+def local_unmounted(w):
+    w.seed(); unmounted(w, w.local, w.remote)
+
+
+@case
+def remote_unmounted(w):
+    w.seed(); unmounted(w, w.remote, w.local)
+
+
+@case
+def local_missing(w):
+    w.seed(); shutil.rmtree(w.local)
+    a = w.sync(); b = w.sync()
+    w.expect(len(w.names(w.remote)) == 10, "remote untouched")
+    w.expect(a.returncode != 0 or b.returncode != 0, "the user is told")
+    w.expect(not os.path.exists(w.local) or not w.names(w.local), "no new folder is filled unasked")
+    os.makedirs(w.local, exist_ok=True)
+
+
+@case
+def unmounted_check_access(w):
+    w.cfg["rclone_options"]["check_access"] = None
+    for s in (w.local, w.remote):
+        w.put(s, "RCLONE_TEST", "", 1)
+    w.seed(); unmounted(w, w.local, w.remote)
+
+
+def disk_full(w, small, other):
+    """`small` lives on a disk of 6 MB."""
+    w.seed()
+    w.want("f01 changed", w.put(other, "f01", "f01 changed", 100))
+    w.want("big.dat", w.put(other, "big.dat", "big", 100, 3_000_000))
+    w.want("f02 changed on the full side", w.put(small, "f02", "f02 changed there", 100))
+    room = os.statvfs("/small"); fill = room.f_bavail * room.f_frsize
+    with open("/small/filler", "wb") as f:
+        f.write(b"\0" * (fill - 8192))
+    p = w.sync()
+    w.expect(p.returncode != 0 or w.read(f"{ROOT}/notify.log").count("\n") > 1, "the user is told")
+    os.remove("/small/filler")
+    w.sync(); w.sync()
+    w.expect("big.dat" in w.names(small), "the job syncs again")
+
+
+@case
+def disk_full_local(w):
+    os.rmdir(w.local); os.mkdir("/small/job"); w.base = w.cfg["local_base_path"] = "/small"; w.local = "/small/job"
+    disk_full(w, w.local, w.remote)
+
+
+@case
+def disk_full_remote(w):
+    w.remote_root = "/small/remote"; w.remote = "/small/remote/data"; os.makedirs(w.remote)
+    w.rclone_conf = "[r]\ntype = alias\nremote = /small/remote\n"
+    disk_full(w, w.remote, w.local)
+
+
+@case
+def disk_full_state(w):
+    w.env["XDG_CACHE_HOME"] = "/small/cache"
+    w.seed(); w.both_changed()
+    with open("/small/filler", "wb") as f:
+        try:
+            while True:
+                f.write(b"\0" * 4096); f.flush()
+        except OSError:
+            pass
+    w.sync()
+    os.remove("/small/filler")
+    w.sync(); w.sync()
+
+
+@case
+def two_syncs(w):
+    w.seed(); w.slow(); w.both_changed()
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 2_000_000))
+    a = w.cli("sync", "job", wait=False); b = w.cli("sync", "job", wait=False)
+    w.finish(a); w.finish(b)
+    w.expect(sorted((a.returncode, b.returncode)) == [0, 1], "one runs, the other is refused")
+    w.slow(False); w.sync()
+
+
+@case
+def sync_then_daemon(w):
+    w.seed(); w.slow(); w.both_changed()
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 5_000_000))
+    a = w.cli("sync", "job", wait=False); w.wait_transfer()
+    w.daemon(); w.ask()
+    w.expect(w.state()["resync"] == "COMPLETED", "the collision does not order a resync")
+    w.finish(a)
+    w.both_changed("f03"); w.slow(False); w.ask(); w.ask(); w.stop()
+
+
+@case
+def two_daemon_starts(w):
+    w.seed(); w.config()
+    ps = [subprocess.Popen(["rclone-bisync-manager", "daemon", "start"], env=w.env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(2)]
+    for p in ps:
+        p.wait()
+    time.sleep(4)
+    print("  daemons:", w.daemons())
+    w.expect(len(w.daemons()) == 1, f"exactly one daemon (seen: {len(w.daemons())})")
+
+
+@case
+def two_runtime_dirs(w):
+    w.seed(); w.slow(); w.both_changed()
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 3_000_000))
+    other = {k: v for k, v in w.env.items() if k != "XDG_RUNTIME_DIR"}
+    w.daemon(); w.daemon(other)
+    print("  daemons:", len(w.daemons()))
+    w.expect(len(w.daemons()) == 1, "the second daemon is refused")
+    w.ask(wait=False); w.wait_transfer(); w.ask(other); w.idle()
+    w.both_changed("f03"); w.slow(False)
+    w.ask(other); w.ask(other); w.ask()
+
+
+@case
+def net_drop(w):
+    w.serve("sftp"); w.seed(); w.server_dies()
+    w.cfg["rclone_options"]["low_level_retries"] = 1; w.cfg["rclone_options"]["retries"] = 1
+    w.sync(); w.both_changed(); w.serve("sftp"); w.sync(); w.sync()
+
+
+@case
+def net_drop_midrun(w):
+    w.serve("sftp"); w.seed(); w.slow()
+    w.cfg["rclone_options"]["low_level_retries"] = 1; w.cfg["rclone_options"]["retries"] = 1
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 3_000_000))
+    a = w.cli("sync", "job", wait=False); w.wait_transfer(); w.server_dies(); w.finish(a)
+    w.both_changed(); w.slow(False); w.serve("sftp"); w.sync(); w.sync()
+
+
+@case
+def no_modtimes(w):
+    w.serve("webdav"); w.seed()
+    w.want("f01 changed locally", w.put(w.local, "f01", "f01 changed locally", 100))
+    w.sync("--resync", "job")
+
+
+@case
+def state_broken(w):
+    w.seed(); w.both_changed()
+    p = f"{w.env['XDG_CACHE_HOME']}/rclone-bisync-manager/sync_state.json"
+    text = open(p).read()
+    open(p, "w").write(text[:len(text) // 2])
+    w.sync()
+
+
+@case
+def dry_run_option(w):
+    w.cfg["rclone_options"]["dry_run"] = True
+    w.put(w.remote, "f01", "f01", 1)
+    w.sync()
+    w.expect(not w.names(w.local), "nothing is changed")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--list":
+        print(*CASES)
+        sys.exit()
+    world = World(sys.argv[2])
+    try:
+        CASES[sys.argv[1]](world)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        world.failed.append(f"THE TRIAL ITSELF BROKE: {type(e).__name__} {e}")
+    world.verdict(sys.argv[1])

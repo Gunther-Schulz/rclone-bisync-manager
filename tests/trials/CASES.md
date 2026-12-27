@@ -1,0 +1,58 @@
+# Can it lose files? Trials with the real rclone
+
+Every case runs the installed program (`sync`, or the daemon) with the real rclone between two
+made-up folders, in a container of its own without network. `trials.py` holds the steps,
+`run.sh` runs them. Written down before the first run; the column "Guess" is what the author
+expected from reading the code, and stays as it was whether or not it came true.
+
+**What must hold, in every case.** A *version* is the exact content of a file.
+1. Every version a user could still want exists afterwards: on one of the two sides under any
+   name, or in a backup folder. Still wanted is: the newest version on each side, whenever the
+   two sides were changed independently. Not wanted any more: a version its own user has since
+   replaced or deleted, after it had been synced.
+2. Where a version is no longer in its place, the user is told: a desktop notification or a line
+   printed by `sync`. A line in the log alone is recorded as "log only".
+3. A file is not deleted from one side because the other side was away.
+
+**Results:** `KEPT` nothing wanted is missing; `LOST` a wanted version exists nowhere (`told`,
+`log only` or `silent`); `CHECK` nothing is lost but another expectation of the case failed.
+
+Each case runs with two settings: **plain** (the smallest config of the README, no rclone
+options) and **example** (the options of `examples/config.yaml.example`, among them
+`resilient`, `recover`, `max_lock`, `conflict_resolve: newer`).
+"Both changed" always means: the same file, changed on both sides since the last sync, the
+remote's change being the OLDER of the two unless said otherwise.
+
+| Case | Steps | Expected (must hold) | Guess |
+|---|---|---|---|
+| conflict | synced; both changed; sync | both versions kept, the file syncs on | KEPT |
+| edit-vs-delete | synced; changed on one side, deleted on the other; both ways round; sync | the changed version survives | KEPT |
+| mass-delete | synced; 7 of 10 deleted locally; sync twice | remote keeps all, user is told, no resync brings them back unasked | plain: a resync brings them back |
+| first-remote-older | never synced, both sides filled, same name with different content, remote older; sync | both versions kept | LOST silent: only the local side has a backup |
+| first-local-older | the same, local older | both kept, local one in the backup, told | KEPT |
+| first-same-time | the same, equal times, different size | both kept | KEPT |
+| first-base-job | first-local-older with a job on the base folder itself (`local: .`) | both kept, or refused | LOST told: "not backed up" |
+| filter-added | synced; both changed; an `exclude` for other files is added; sync twice | both versions kept; excluded files stay on both sides | LOST silent, by the forced resync |
+| filter-removed | synced with `*.txt2` excluded, such a file differs on both sides; the exclude is removed; sync | both versions kept | LOST silent |
+| filters-file | synced; both changed; the filters file is changed while the daemon runs, no reload; two runs | both versions kept | LOST silent |
+| filter-reload-midrun | daemon syncs a big file; meanwhile a file grows over 1M and `max_size: 1M` is set and reloaded; one more run | the resync that is owed is not forgotten; the remote's copy is not deleted | CHECK: the running sync overwrites the note, the remote's copy is deleted |
+| manual-resync | synced; both changed; `sync --resync` | both versions kept | LOST silent |
+| stop-bisync | daemon stopped while a bisync uploads; both changed; start, two runs | nothing lost, the job syncs again | plain LOST silent, example KEPT |
+| kill-bisync | manager and rclone killed (power cut) while a bisync uploads; both changed; up to four runs | nothing lost, the job syncs again or the user is told | plain LOST silent, example KEPT |
+| kill-first | killed during the first resync; both changed; up to four runs | nothing lost, the job syncs again or the user is told | plain: stuck on rclone's lock |
+| local-unmounted | synced; the local folder is empty (drive not mounted); two runs; the remote gets a change and a new file; one run; the drive is back; two runs | the remote's change and new file survive, no deletion | plain LOST silent: the empty folder is refilled by a resync, and the old drive then counts as the newer state |
+| remote-unmounted | the mirror image: remote empty, local gets a change and a new file | the local change and new file survive | plain LOST silent |
+| local-missing | synced; the local folder itself is gone; two runs | remote untouched; the user is told; no new folder is filled unasked | plain CHECK: folder is made and refilled |
+| unmounted-check-access | local-unmounted with `check_access` and markers | nothing happens while it is away, nothing lost | KEPT |
+| disk-full-local | synced; remote changes a file and adds more than fits; local disk full; run; space is made; two runs | nothing lost, told, syncs again | KEPT |
+| disk-full-remote | the mirror image | the same | KEPT |
+| disk-full-state | synced; the disk with rclone's listings and the manager's state is full; both changed; run; space is made; two runs | nothing lost | plain LOST silent |
+| two-syncs | two `sync` at the same moment, slow transfer, both changed | second one refused, nothing lost | KEPT |
+| sync-then-daemon | a slow `sync` runs, the daemon starts and is asked for the same job; both changed; one more run | nothing lost, no resync out of the collision | plain LOST silent: the daemon does not look for a running `sync`; rclone's lock makes it schedule a resync |
+| two-daemon-starts | two `daemon start` at the same moment | exactly one daemon | KEPT |
+| two-runtime-dirs | two daemons, one without XDG_RUNTIME_DIR (as from cron), both asked for the same job; both changed; one more run | nothing lost | plain LOST silent |
+| net-drop | remote over SFTP; the server is away for one run; both changed; server back; two runs | both versions kept | plain LOST silent, example KEPT |
+| net-drop-midrun | the server dies during a transfer; both changed; server back; two runs | both versions kept | plain LOST silent, example KEPT |
+| no-modtimes | remote over WebDAV without file times; synced; changed locally; `sync --resync` | the local change survives | KEPT, in the backup |
+| state-broken | synced; `sync_state.json` is cut off; both changed; sync | both versions kept | LOST silent |
+| dry-run-option | never synced; `dry_run: true` stands in `rclone_options` instead of its own place; sync | nothing is changed, or the setting is refused | CHECK: syncs for real |
