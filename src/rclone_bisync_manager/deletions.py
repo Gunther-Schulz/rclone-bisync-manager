@@ -17,33 +17,33 @@ _LINE = re.compile(r'^- +(-?\d+) (\S+) (\S+) (\S+) (".*")$')
 
 
 def _plain(text):
-    # rclone puts _ for some characters of a path. Letters of every alphabet have to stay apart.
-    return re.sub(r'[\W_]+', '_', unicodedata.normalize('NFC', text)).strip('_')
+    """A path as rclone writes it into the name of a listing (bilib.CanonicalPath): only these characters
+    become _, everything else stays. A looser rule takes one job for another."""
+    text = re.sub(r'\{[^}]*\}', '', unicodedata.normalize('NFC', text))      # rclone's mark for changed options
+    return re.sub(r'[\s\\/:?*]', '_', text.strip('/\\'))
 
 
 def _listings(local_path, options, endings=('.path2.lst',)):
-    """rclone's listings of all jobs with this local folder. They are named after both paths."""
+    """rclone's listings of all jobs with this local folder: {file: the remote's part of its name}."""
     options = {str(k).replace('_', '-'): v for k, v in options.items()}
     cache = options.get('cache-dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
         os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone')
     folder = options.get('workdir') or os.path.join(cache, 'bisync')
-    return [f for ending in endings for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
-            if _plain(os.path.basename(f)[:-len(ending)].split('..', 1)[1]) == _plain(os.path.abspath(local_path))]
+    local = '..' + _plain(os.path.abspath(local_path))
+    return {f: name[:-len(local)] for ending in endings
+            for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
+            for name in [_plain(os.path.basename(f)[:-len(ending)])] if name.endswith(local)}
 
 
-def listing_file(remote_path, local_path, options, endings=('.path2.lst',)):
+def listing_file(remote_path, local_path, options, endings=('.path2.lst',), exact_only=False):
     """The listing of a job's last run, or None, when it is not known what ran last. Another job can have the
     same local folder, so the remote's part must fit too: `remote:path` as in the config, or, since the
     remote can be an alias of something else, a name that at least ends with the path."""
     path = _plain(remote_path.partition(':')[2])
-    found, exact = [], []
-    for f in _listings(local_path, options, endings):
-        first = _plain(re.sub(r'\{[^}]*\}', '', os.path.basename(f).split('..', 1)[0]))
-        if first == _plain(remote_path):
-            exact.append(f)
-        elif not path or f"_{first}".endswith(f"_{path}"):
-            found.append(f)
-    return max(exact or found, key=os.path.getmtime, default=None)
+    found = _listings(local_path, options, endings)
+    exact = [f for f, first in found.items() if first == _plain(remote_path)]
+    similar = [] if exact_only else [f for f, first in found.items() if not path or f"_{first}".endswith(f"_{path}")]
+    return max(exact or similar, key=os.path.getmtime, default=None)
 
 
 def read_listing(path):
@@ -60,10 +60,10 @@ def read_listing(path):
     return files
 
 
-def had_files(remote_path, local_path, options):
+def had_files(remote_path, local_path, options, exact_only=False):
     """Were there files at the job's last run, by rclone's listing? None when there is no listing."""
     # After an abort rclone keeps the last good listing under the second name.
-    path = listing_file(remote_path, local_path, options, ('.path2.lst', '.path2.lst-err'))
+    path = listing_file(remote_path, local_path, options, ('.path2.lst', '.path2.lst-err'), exact_only)
     return bool(read_listing(path)) if path else None
 
 

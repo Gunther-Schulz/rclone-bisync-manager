@@ -75,6 +75,12 @@ def test_of_two_filter_files_only_the_global_one_counts(tmp_path):
     assert calls[0].count("--filter-from") == 1 and calls[0][calls[0].index("--filter-from") + 1] == "/all"
 
 
+def test_of_two_spellings_of_filters_file_the_last_counts():
+    calls = []
+    list_files("r:x", {"filters-file": "/a", "filters_file": "/b"}, None, recorder(calls))
+    assert calls[0].count("--filter-from") == 1 and calls[0][calls[0].index("--filter-from") + 1] == "/b"
+
+
 def test_a_listing_that_is_no_json_is_an_error():
     with pytest.raises(SyncError):
         list_files("r:x", {}, None, recorder([], stdout="[]\nProcess 7 detected"))

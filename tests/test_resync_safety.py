@@ -401,3 +401,48 @@ def test_a_stop_of_the_daemon_is_no_failed_sync(tmp_path, monkeypatch):
     store = FakeStore()
     sync._record_failure("j1", make_context(tmp_path, store), "the daemon is shutting down")
     assert not store.sync_errors
+
+
+def test_an_error_after_a_good_resync_is_recorded(tmp_path, monkeypatch):
+    store = FakeStore()
+    path = str(tmp_path / "job1")
+    store.sync_errors[path] = {"message": "old"}
+
+    def fail(key, context):
+        store.sync_errors.pop(path)
+        raise sync.SyncError("bisync could not start")
+
+    monkeypatch.setattr(sync, "_perform", fail)
+    monkeypatch.setattr(sync, "notify_user", lambda *a: None)
+    with pytest.raises(sync.SyncError):
+        perform_sync_operations("j1", context=make_context(tmp_path, store))
+    assert store.sync_errors[path]["message"] == "bisync could not start"
+
+
+def test_an_rclone_stopped_at_shutdown_is_no_failure(tmp_path, monkeypatch):
+    import rclone_bisync_manager.daemon_state as daemon_module
+    state = SimpleNamespace(shutting_down=False)
+    monkeypatch.setattr(daemon_module, "daemon_state", state)
+
+    def stopped(**kwargs):
+        state.shutting_down = True
+        return SimpleNamespace(returncode=143, stderr="", stdout="")
+
+    ctx = make_context(tmp_path, FakeStore())
+    ctx.max_cpu_usage_percent = 100
+    monkeypatch.setattr(sync, "execute_rclone_command", stopped)
+    monkeypatch.setattr(sync, "notify_user", lambda *a: pytest.fail("told"))
+    with pytest.raises(sync.SyncError, match="shutting down"):
+        sync.run_rclone_command(["rclone"], ctx)
+    sync.tell_once("j1", "t", "b")
+
+
+def test_a_second_job_on_a_synced_folder_is_new(tmp_path, monkeypatch):
+    from rclone_bisync_manager import config
+    ctx = make_context(tmp_path, FakeStore())
+    other = SimpleNamespace(local="job1/")
+    monkeypatch.setattr(config, "get_config", lambda: SimpleNamespace(_config=SimpleNamespace(sync_jobs={"j2": ctx.job, "o": other})))
+    state = SimpleNamespace(sync_status={"o": "COMPLETED"})
+    assert sync._shares_folder("j2", ctx, state)
+    state.sync_status = {}
+    assert not sync._shares_folder("j2", ctx, state)

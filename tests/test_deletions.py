@@ -21,7 +21,7 @@ def job(tmp_path, monkeypatch):
     folder.mkdir(parents=True)
     local = tmp_path / "my job"
     local.mkdir()
-    listing = folder / ("r_x.." + str(local).strip("/").replace("/", "_").replace(" ", "_").replace("-", "_") + ".path2.lst")
+    listing = folder / ("r_x.." + str(local).strip("/").replace("/", "_").replace(" ", "_") + ".path2.lst")
 
     def run(before, after, gone_locally=(), options=None):
         write(listing, before)
@@ -82,6 +82,14 @@ def test_the_listing_of_another_job_with_the_same_local_folder_is_not_taken(tmp_
 def test_letters_of_other_alphabets_are_told_apart(tmp_path):
     write(tmp_path / "r_Документы..l_Документы.path2.lst", FILES)
     options = {"workdir": str(tmp_path)}
+    write(tmp_path / "r_C++..l_C++.path2.lst", FILES)
+    write(tmp_path / "r_दादा..l_दादा.path2.lst", FILES)
+    write(tmp_path / "r_a..b..l_a..b.path2.lst", FILES)
+    for name in ("C#", "दादी", "a-b"):
+        assert listing_file(f"r:{name}", f"/l/{name}", options) is None
+    for name in ("C++", "दादा", "a..b"):
+        assert listing_file(f"r:{name}", f"/l/{name}", options)
+    assert listing_file("alias:C++", "/l/C++", options) and not listing_file("alias:C++", "/l/C++", options, exact_only=True)
     assert listing_file("r:Фото", "/l/Фото", options) is None
     assert listing_file("r:Документы", "/l/Документы", options)
 

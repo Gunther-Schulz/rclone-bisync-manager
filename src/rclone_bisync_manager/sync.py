@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import shlex
 import traceback
 from datetime import datetime
 from rclone_bisync_manager.subprocess_executor import (
@@ -100,6 +101,9 @@ SAID = set()
 
 def tell_once(key, title, body):
     SAID.add(key)
+    if _shutting_down():
+        log_message(f"{title} -- {body}", logging.WARNING)      # stopped on request; the next run goes on
+        return
     # Numbers aside: rclone's words hold times, ports and process ids that differ at every run.
     same = re.sub(r"\d+", "#", f"{title} {body}")
     if TOLD.get(key) == same:
@@ -151,6 +155,17 @@ def _remote(context):
     return f"{context.job.rclone_remote}:{context.job.remote}"
 
 
+def _shares_folder(key, context, state):
+    """Has another job of the config with the same local folder been synced? Then a listing that only looks
+    like this job's is that one's."""
+    from rclone_bisync_manager.config import get_config
+
+    config = getattr(get_config(), "_config", None)
+    return any(other != key and other in state.sync_status
+               and os.path.normpath(job.local) == os.path.normpath(context.job.local)
+               for other, job in (config.sync_jobs if config else {}).items())
+
+
 def expects_files(key, context):
     """Has this job been synced before, with files in it? A bisync result is only ever recorded after a
     first resync that worked. What the state does not know (written by an older version, or lost) rclone's
@@ -159,7 +174,7 @@ def expects_files(key, context):
     known = state.had_files.get(key)
     if known is None:
         known = had_files(_remote(context), os.path.join(context.local_base_path, context.job.local),
-                          _job_options(context))
+                          _job_options(context), exact_only=_shares_folder(key, context, state))
     if known is None:
         known = key in state.sync_status
     return known
@@ -179,7 +194,7 @@ def refuse_missing_side(key, path):
     msg = (f"{path} is empty or missing, but this job had files there. Is a drive not mounted? Nothing "
            f"was changed; the job goes on by itself once the files are back. If the folder is meant to be "
            f"empty and should be filled from the other side: choose 'Resync + Sync Now' in the tray, or "
-           f"stop the daemon and run `rclone-bisync-manager sync {key} --resync {key}`.")
+           f"stop the daemon and run `rclone-bisync-manager sync {shlex.quote(key)} --resync`.")
     tell_once(key, f"Sync of {key}: waiting", msg)
     raise SyncError(msg)
 
@@ -223,7 +238,8 @@ def perform_sync_operations(key, context=None):
     except Exception as e:
         tell_failure(key, e)
         # rclone's own code and reason, where this run has recorded them, say more.
-        _record_failure(key, context, None if _recorded_error(context) is not earlier else str(e))
+        now = _recorded_error(context)
+        _record_failure(key, context, None if now is not None and now is not earlier else str(e))
         raise
 
 
@@ -385,7 +401,7 @@ def _perform(key, context):
                         f"Bisync for {key} aborted with exit {bisync_code} and rclone's output "
                         f"says neither '{RESYNC_REQUIRED_MARKER}' nor "
                         f"'{RESYNC_NOT_REQUIRED_MARKER}'. Not resyncing automatically: check the "
-                        f"rclone log, then run `rclone-bisync-manager sync {key} --resync {key}` if needed."
+                        f"rclone log, then run `rclone-bisync-manager sync {shlex.quote(key)} --resync` if needed."
                     )
                     log_error(msg)
                     notify_user(f"Bisync {key}: aborted, needs a look", msg)
@@ -732,6 +748,9 @@ def run_rclone_command(rclone_args, context):
         max_cpu_usage_percent=context.max_cpu_usage_percent,
         timeout=None,
     )
+    if result.returncode not in (0, 9) and _shutting_down():
+        SAID.add(context.job_key)
+        raise SyncError("rclone was stopped because the daemon is shutting down")
     said = (getattr(result, "stderr", None) or "").strip().splitlines()
     if result.returncode not in (0, 9) and said:
         # Without this only the exit code is told, and its reason is lost where no log file exists.

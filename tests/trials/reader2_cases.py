@@ -186,6 +186,118 @@ def odd_resync(w):
     lost = [k for k, v in exp.items() if v not in have]; print("  lost:", lost)
     w.expect(not lost, f"all versions kept, lost {lost}"); w.expect(w.state()["resync"] == "COMPLETED", "resync ran")
     w.expect(w.names(w.local) == w.names(w.remote), "both sides equal")
+# ---- a fourth reader: a second target for one folder, more alphabets, stopping the daemon
+def fin(w):
+    rc.notes(w); rc.errs(w); rc.rawstate(w)
+def second_target(w, first, second, r2=None):
+    """Fotos is synced with one remote folder; a second job backs the same local folder up to another, still empty one"""
+    w.serve("sftp") if not r2 else None
+    loc = f"{w.base}/Bilder & Fotos"
+    for i in range(1, 9): w.put(loc, f"Ürlaub {i}.jpg", f"p{i}", i)
+    a = {"local": "Bilder & Fotos", "rclone_remote": "r", "remote": first, "schedule": "0 3 1 1 *"}
+    w.cfg["sync_jobs"] = {"fotos": a}
+    os.makedirs(f"{w.remote_root}/{first}", exist_ok=True); w.cli("sync"); w.cli("sync")
+    w.expect(len(w.names(f"{w.remote_root}/{first}")) == 8, "job 1 works")
+    if r2: w.rclone_conf += r2; os.makedirs("/t/zweite", exist_ok=True)
+    w.cfg["sync_jobs"]["zweite sicherung"] = {**a, "remote": second, "rclone_remote": "zweite" if r2 else "r"}
+    tgt = "/t/zweite" if r2 else f"{w.remote_root}/{second}"
+    os.makedirs(tgt, exist_ok=True)
+    w.cli("sync"); w.cli("sync"); print("LIST", rc.listings(w)); fin(w)
+    w.expect(len(w.names(tgt)) == 8, f"the second job fills its empty remote folder, has {len(w.names(tgt))}")
+@case
+def second_sub(w): second_target(w, "Archiv/Fotos", "Fotos")
+@case
+def second_sub_rev(w): second_target(w, "Fotos", "Sicherung/Fotos")
+@case
+def second_root(w): second_target(w, "Fotos", "", "\n[zweite]\ntype = alias\nremote = /t/zweite\n")
+@case
+def second_sub_daemon(w):
+    """second_sub with the daemon, three asked runs of the new job"""
+    w.serve("sftp"); loc = f"{w.base}/Fotos"
+    for i in range(1, 9): w.put(loc, f"Ürlaub {i}.jpg", f"p{i}", i)
+    a = {"local": "Fotos", "rclone_remote": "r", "remote": "Archiv/Fotos", "schedule": "0 3 1 1 *"}
+    os.makedirs(f"{w.remote_root}/Archiv/Fotos"); os.makedirs(f"{w.remote_root}/Fotos"); w.cfg["sync_jobs"] = {"fotos": a}; w.cli("sync")
+    w.cfg["sync_jobs"]["zweite"] = {**a, "remote": "Fotos"}; w.daemon()
+    for _ in range(3): subprocess.run(["rclone-bisync-manager", "add-sync", "zweite"], env=w.env); w.idle()
+    w.stop(); fin(w); w.expect(len(w.names(f"{w.remote_root}/Fotos")) == 8, "the second job fills its empty remote folder")
+@case
+def second_other_remote(w):
+    """two different remotes, the same folder name on both"""
+    second_target(w, "Fotos", "Fotos", "\n[zweite]\ntype = alias\nremote = /t/zweite2\n") if os.makedirs("/t/zweite2/Fotos") or not os.path.exists("/t/zweite") and not os.symlink("/t/zweite2/Fotos", "/t/zweite") else None
+@case
+def second_sub_resync(w):
+    """second_sub, then the advice of the message is followed"""
+    second_target(w, "Archiv/Fotos", "Fotos"); w.failed.clear()
+    w.cli("sync", "zweite sicherung", "--resync", "zweite sicherung"); w.cli("sync"); fin(w)
+    w.expect(len(w.names(f"{w.remote_root}/Fotos")) == 8, "filled after the resync by hand")
+@case
+def stop_cpulimit(w):
+    shutil.copy("/opt/cpulimit-debian", "/usr/local/bin/cpulimit"); w.cfg["max_cpu_usage_percent"] = 5; stop_ordinary(w)
+    w.expect(not w.procs("rclone"), "no process left")
+def newjob(w, a, b):
+    for i in range(1, 9): w.put(f"{w.remote_root}/{b}", f"p{i}", f"p{i}", i)
+    w.serve("sftp")
+    w.local, w.remote = f"{w.base}/{a}", f"{w.remote_root}/{a}"; w.job.update(local=a, remote=a)
+    for i in range(1, 11): w.put(w.remote, f"f{i:02}", f"f{i:02}", i)
+    w.cli("sync"); w.cli("sync"); w.cfg["sync_jobs"]["two"] = {**w.job, "local": b, "remote": b}
+    w.cli("sync"); w.cli("sync"); print("LIST", os.path.isdir("/t/home/.cache/rclone/bisync") and rc.listings(w)); fin(w)
+    n = w.names(f"{w.base}/{b}") if os.path.isdir(f"{w.base}/{b}") else []
+    w.expect(len(n) == 8, f"the new job {b} brings its 8 files, has {len(n)}")
+@case
+def new_csharp(w): newjob(w, "Projekte/C++", "Projekte/C#")
+@case
+def new_hindi(w): newjob(w, "दादा", "दादी")
+@case
+def new_thai(w): newjob(w, "งาน/ปี", "งาน/ปู")
+@case
+def new_emoji(w): newjob(w, "📷 2024", "🎵 2024")
+@case
+def new_greek(w): newjob(w, "Έγγραφα", "Φωτογραφίες")
+def filt(w, one, two):
+    open("/t/all.txt", "w").write("- *.tmp\n"); open("/t/job.txt", "w").write("- f01\n")
+    # rclone gets both; the last one (the job's) counts
+    w.cfg["resync_options"][one] = "/t/job.txt"; w.cfg["bisync_options"][one] = "/t/job.txt"
+    w.job["resync_options"] = {two: "/t/all.txt"}; w.job["bisync_options"] = {two: "/t/all.txt"}
+    w.seed(); w.both_changed(older="remote"); w.both_changed("f02", older="remote"); w.sync("--resync", "job"); fin(w)
+@case
+def filters_two_spellings(w): filt(w, "filters-file", "filters_file")
+@case
+def filters_one_spelling(w): filt(w, "filters_file", "filters_file")
+@case
+def stop_ordinary(w):
+    w.seed(); w.slow(); w.put(w.local, "big.dat", "big l", 60, 9_000_001)
+    w.daemon(); w.ask(wait=False); w.wait_transfer(); w.stop(); fin(w)
+    w.expect("ailed" not in w.read(NOTE), "a normal stop is not told as a failure")
+    w.expect(w.state()["sync"] != "FAILED", "a normal stop is no failed sync"); w.slow(False); w.sync(); w.sync()
+    w.expect(w.state()["sync"] == "COMPLETED" and "big.dat" in w.names(w.remote), "goes on")
+@case
+def stop_resync_run(w):
+    """stopped in the resync call itself (first sync, only one side has the file)"""
+    w.slow(); w.put(w.local, "big.dat", "big l", 60, 9_000_001)
+    w.daemon(); w.ask(wait=False); w.wait_transfer(); w.stop(); fin(w)
+    w.expect("FAILED" not in w.read(NOTE) and "ailed" not in w.read(NOTE), "a normal stop is not told as a failure"); w.slow(False); w.sync(); w.sync()
+    w.expect(w.state()["sync"] == "COMPLETED" and "big.dat" in w.names(w.remote), "goes on")
+@case
+def double_ctrl_c(w):
+    shutil.copy("/opt/cpulimit-fedora", "/usr/local/bin/cpulimit")
+    w.seed(); w.cfg["max_cpu_usage_percent"] = 5; w.cfg["rclone_options"]["checksum"] = None; bad = 0
+    def rcl(): return [(p, open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[0]) for p, c in w.procs("rclone") if c[0].endswith("rclone")]
+    for i in range(7):
+        w.put(w.local, f"new{i}", f"new{i}", 50 + i, 25_000_000); p = w.cli("sync", "job", wait=False)
+        for _ in range(300):
+            if any("bisync" in c for _, c in w.procs("rclone") if c and c[0].endswith("rclone")): break
+            time.sleep(.05)
+        time.sleep(1 + i * .13); p.send_signal(signal.SIGINT); time.sleep([.02, .1, .2, .25, .26, .3, .5][i]); p.send_signal(signal.SIGINT); p.communicate()
+        time.sleep(3); a = rcl(); time.sleep(1); b = rcl(); lim = w.procs("cpulimit"); print("  round", i, a, b, len(lim))
+        if a and b and all(s == "T" for _, s in a + b) and not lim: bad += 1
+        for q, _ in b: os.kill(q, 9)
+        for q, _ in lim: os.kill(q, 9)
+        for l in rc.listings(w):
+            if l.endswith(".lck"): os.remove(l)
+        for d in (w.local, w.remote):
+            for n in w.names(d):
+                if n.startswith("new"): os.remove(f"{d}/{n}")
+    w.expect(not bad, f"no rclone left frozen after two Ctrl-C, {bad} of 7")
 if __name__ == "__main__":
     if sys.argv[1] == "--list": print(*T.CASES); sys.exit()
     w = World(sys.argv[2]); prog(w, PROG)
