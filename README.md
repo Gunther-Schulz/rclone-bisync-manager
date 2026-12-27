@@ -103,11 +103,11 @@ The package is not on PyPI yet, so it is installed from GitHub, into an environm
 
 ```bash
 python3 -m venv ~/.local/share/rclone-bisync-manager-venv
-~/.local/share/rclone-bisync-manager-venv/bin/pip install "git+https://github.com/Gunther-Schulz/rclone-bisync-manager"
+~/.local/share/rclone-bisync-manager-venv/bin/pip install https://github.com/Gunther-Schulz/rclone-bisync-manager/archive/refs/heads/main.zip
 ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager ~/.local/bin/
 ```
 
-This installs the daemon and the command line; nothing has to be compiled. It needs `git`.
+This installs the daemon and the command line; nothing has to be compiled.
 
 **With the system tray:** ask for the extra `tray`. PyGObject is compiled during the install, so a
 compiler and some headers are needed first. On Fedora:
@@ -115,7 +115,7 @@ compiler and some headers are needed first. On Fedora:
 ```bash
 sudo dnf install gcc pkgconf-pkg-config python3-devel cairo-devel cairo-gobject-devel \
   gobject-introspection-devel gtk3 libappindicator-gtk3 libnotify
-~/.local/share/rclone-bisync-manager-venv/bin/pip install "rclone-bisync-manager[tray] @ git+https://github.com/Gunther-Schulz/rclone-bisync-manager"
+~/.local/share/rclone-bisync-manager-venv/bin/pip install "rclone-bisync-manager[tray] @ https://github.com/Gunther-Schulz/rclone-bisync-manager/archive/refs/heads/main.zip"
 ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager-tray ~/.local/bin/
 ```
 
