@@ -67,3 +67,8 @@ def test_a_one_off_sync_leaves_dry_run_to_the_config_unless_asked(monkeypatch, f
     config = SimpleNamespace(_config=SimpleNamespace(sync_jobs={"j": SimpleNamespace(active=True)}))
     assert commands.run_sync(SimpleNamespace(dry_run=flag), config) == 0
     assert seen == [expected]
+
+
+def test_a_test_run_does_not_reach_the_desktop():
+    import shutil
+    assert "home" in shutil.which("notify-send") and shutil.which("notify-send") != "/usr/bin/notify-send"
