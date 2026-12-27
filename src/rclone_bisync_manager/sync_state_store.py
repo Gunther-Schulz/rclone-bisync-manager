@@ -2,9 +2,15 @@
 
 import json
 import os
+import threading
 from datetime import datetime
 
 from rclone_bisync_manager.logging_utils import log_error, log_message
+
+
+# Held wherever a job's owed resync and its filter fingerprint are read or written together: a reload
+# does so on the status server's thread while the sync worker records its result.
+STATE_LOCK = threading.RLock()
 
 
 class SyncState:
@@ -88,6 +94,10 @@ class SyncStateStore:
 
     def save(self):
         """Save sync state atomically (write to temp file then rename)."""
+        with STATE_LOCK:    # both threads save, through the same temp file
+            self._save()
+
+    def _save(self):
         os.makedirs(self.cache_dir, exist_ok=True)
         state_file = os.path.join(self.cache_dir, 'sync_state.json')
         tmp_file = state_file + '.tmp'

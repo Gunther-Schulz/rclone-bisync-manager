@@ -76,7 +76,7 @@ def handle_filter_changes():
     Per job, not global: a filter change used to resync EVERY job, so one tweak could trigger a
     full resync of an unrelated multi-hundred-gigabyte remote.
     """
-    from rclone_bisync_manager.sync_state_store import get_sync_state_store
+    from rclone_bisync_manager.sync_state_store import STATE_LOCK, get_sync_state_store
 
     cfg = get_config()
     if not cfg._config:
@@ -87,6 +87,19 @@ def handle_filter_changes():
 
     store = get_sync_state_store()
     changed = []
+    with STATE_LOCK:
+        _mark_changed_filters(cfg, store, changed)
+        # Pending resync and new fingerprint are written together, so a crash can't leave the
+        # fingerprint updated with the resync forgotten.
+        store.save()
+    if changed:
+        log_message(
+            f"Filters changed for {', '.join(changed)}: each will resync before its next sync, "
+            f"so newly-excluded files are not mistaken for deletions."
+        )
+
+
+def _mark_changed_filters(cfg, store, changed):
     for job_key, job in cfg._config.sync_jobs.items():
         fingerprint = compute_filter_fingerprint(job, cfg._config)
         previous = store.sync_state.filter_fingerprints.get(job_key)
@@ -97,15 +110,6 @@ def handle_filter_changes():
             changed.append(job_key)
             store.sync_state.resync_status[job_key] = "NONE"  # back into the resync branch
         store.sync_state.filter_fingerprints[job_key] = fingerprint
-
-    if changed:
-        log_message(
-            f"Filters changed for {', '.join(changed)}: each will resync before its next sync, "
-            f"so newly-excluded files are not mistaken for deletions."
-        )
-    # Pending resync and new fingerprint are written together, so a crash can't leave the
-    # fingerprint updated with the resync forgotten.
-    store.save()
 
 
 def calculate_md5(file_path):

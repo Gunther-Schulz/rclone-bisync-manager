@@ -49,6 +49,7 @@ class FakeSyncState:
         self.resync_status = {"j1": "COMPLETED"}
         self.last_sync_times = {}
         self.had_files = {"j1": True}
+        self.filter_fingerprints = {"j1": "old"}
 
     def update_job_state(self, key, sync_status=None, resync_status=None, last_sync=None):
         if sync_status is not None:
@@ -322,4 +323,23 @@ def test_a_failed_bisync_is_explained_once(tmp_path, monkeypatch, said, word):
     for _ in range(3):
         perform_sync_operations("j1", context=make_context(tmp_path, store))
     assert len(notes) == 1 and word in notes[0]
+    assert store.sync_state.resync_status["j1"] == "COMPLETED"
+
+
+@pytest.mark.parametrize("owed_before", ["COMPLETED", "FAILED"])
+def test_filters_changed_during_a_run_leave_the_resync_owed(tmp_path, monkeypatch, owed_before):
+    store = FakeStore()
+    store.sync_state.resync_status["j1"] = owed_before
+
+    def bisync(*a, **k):
+        store.sync_state.resync_status["j1"] = "NONE"          # what a reload does
+        store.sync_state.filter_fingerprints["j1"] = "new"
+        return "COMPLETED", 0, ""
+
+    monkeypatch.setattr(sync, "bisync", bisync)
+    monkeypatch.setattr(sync, "resync", lambda *a, **k: ("COMPLETED", 0))
+    perform_sync_operations("j1", context=make_context(tmp_path, store))
+    assert store.sync_state.resync_status["j1"] == "NONE"
+    monkeypatch.setattr(sync, "bisync", lambda *a, **k: ("COMPLETED", 0, ""))
+    perform_sync_operations("j1", context=make_context(tmp_path, store))
     assert store.sync_state.resync_status["j1"] == "COMPLETED"

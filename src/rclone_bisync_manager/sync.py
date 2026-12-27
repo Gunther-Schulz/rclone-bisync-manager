@@ -15,7 +15,7 @@ from rclone_bisync_manager.resync_backup import (
     save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
-from rclone_bisync_manager.sync_state_store import get_sync_state_store
+from rclone_bisync_manager.sync_state_store import STATE_LOCK, get_sync_state_store
 
 
 # Resync states that mean "this job has no usable bisync baseline yet".
@@ -212,6 +212,13 @@ def perform_sync_operations(key, context=None):
     log_message(f"Performing sync operation for {key}. Force bisync: {context.force_bisync}, Force resync: {context.force_resync}, Dry run: {context.dry_run}")
 
     try:
+        fingerprints = (context.state_store or get_sync_state_store()).sync_state.filter_fingerprints
+        filters_at_start = fingerprints.get(key)
+
+        def still_owed(result):
+            """A run's resync result, unless the filters changed while it ran: that resync is still to come."""
+            return result if fingerprints.get(key) == filters_at_start else "NONE"
+
         status = read_status(key, context=context)
         resync_status = status.get("resync_status", "NONE")
         log_message(f"Current resync status for {key}: {resync_status}")
@@ -227,7 +234,8 @@ def perform_sync_operations(key, context=None):
             except SyncError:
                 write_status(key, resync_status="FAILED", context=context)     # still owed
                 raise
-            write_status(key, resync_status=resync_result, context=context)
+            with STATE_LOCK:
+                write_status(key, resync_status=still_owed(resync_result), context=context)
 
             if resync_result == "COMPLETED" and context.dry_run:
                 # A dry resync leaves no listings, so a bisync after it can only abort ("must run --resync").
@@ -301,11 +309,13 @@ def perform_sync_operations(key, context=None):
         store = context.state_store or get_sync_state_store()
         if bisync_result == "COMPLETED":
             store.sync_state.had_files[key] = has_files(local_path)
-        store.sync_state.update_job_state(key,
-                                           sync_status=bisync_result,
-                                           resync_status=resync_result,
-                                           last_sync=datetime.now())
-        store.save()
+        with STATE_LOCK:
+            store.sync_state.update_job_state(key,
+                                              sync_status=bisync_result,
+                                              resync_status=still_owed(resync_result),
+                                              last_sync=datetime.now())
+            store.save()
+        return bisync_result == "COMPLETED"
     except Exception as e:
         log_error(f"Sync failed for job '{key}': {e}\n{traceback.format_exc()}")
         raise SyncError(f"Sync failed for job '{key}': {str(e)}")

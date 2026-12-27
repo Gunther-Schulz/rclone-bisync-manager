@@ -248,6 +248,8 @@ def process_sync_queue():
             log_message(f"Skipping queued job '{key}': no longer in config.")
         elif key is not None and key in _daemon_config._config.sync_jobs and not state.shutting_down:
             try:
+                # A reload sets the new config a moment before it marks the owed resyncs.
+                handle_filter_changes()
                 ctx = build_sync_context(
                     key,
                     _daemon_config,
