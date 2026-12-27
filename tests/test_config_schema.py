@@ -107,8 +107,38 @@ def test_sync_job_options_log_file_disallowed():
 
 def test_filters_that_can_hide_one_side_are_named():
     from rclone_bisync_manager.config import crossing_filters
-    assert crossing_filters({"max_size": "1M"}, {"exclude": ["*.tmp"]}, None, {"min-age": "1d"}) == ["max-size", "min-age"]
+    assert crossing_filters({"max_size": "1M"}, {"exclude": ["*.tmp"]}, None, {"min_age": "1d"}) == ["max_size", "min_age"]
     assert crossing_filters({"max_delete": 5, "max_depth": 2, "max_lock": "2m"}) == []
+
+
+GROUPS = ("rclone_options", "bisync_options", "resync_options")
+
+
+def _schema(where, options):
+    job = {"local": "sub", "rclone_remote": "r", "remote": "p"}
+    data = {"local_base_path": tempfile.gettempdir(), "sync_jobs": {"j": job}}
+    (job if where == "job" else data).update({group: dict(options) for group in GROUPS})
+    config = ConfigSchema(**data)
+    return config.sync_jobs["j"] if where == "job" else config
+
+
+@pytest.mark.parametrize("where", ["job", "general"])
+def test_the_config_knows_one_spelling_of_an_option(where):
+    one, other = (_schema(where, {name: "1M"}) for name in ("max-size", "max_size"))
+    for group in GROUPS:
+        assert getattr(one, group) == getattr(other, group) == {"max_size": "1M"}
+
+
+@pytest.mark.parametrize("where", ["job", "general"])
+def test_one_option_in_two_spellings_is_refused(where):
+    with pytest.raises(ValidationError, match="'filters-file' and 'filters_file' are the same option"):
+        _schema(where, {"filters-file": "/a", "filters_file": "/b"})
+
+
+def test_a_jobs_option_wins_over_the_general_one_in_the_other_spelling():
+    from rclone_bisync_manager.config import options_for
+    general, job = _schema("general", {"max-delete": 50}), _schema("job", {"max_delete": 5})
+    assert options_for("bisync", general, job) == options_for("resync", general, job) == {"max_delete": 5}
 
 
 def test_force_options_in_the_config_are_said_to_do_nothing(monkeypatch):

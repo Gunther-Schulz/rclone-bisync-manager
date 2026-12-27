@@ -10,12 +10,13 @@ from rclone_bisync_manager.subprocess_executor import (
     rclone_problem,
     verify_required_tools,
 )
+from rclone_bisync_manager.config import crossing_filters, options_for
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now
 from rclone_bisync_manager.resync_backup import (
-    copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, option_args,
+    copy_down, drop_unneeded, list_files, missing_from, on_both_sides, option_args,
     printable, save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
@@ -146,11 +147,6 @@ def last_words(output):
     return lines[-1] if lines else "it gave no reason"
 
 
-def _job_options(context):
-    return {**context.rclone_options, **context.bisync_options,
-            **context.job.rclone_options, **context.job.bisync_options}
-
-
 def _remote(context):
     return f"{context.job.rclone_remote}:{context.job.remote}"
 
@@ -174,7 +170,7 @@ def expects_files(key, context):
     known = state.had_files.get(key)
     if known is None:
         known = had_files(_remote(context), os.path.join(context.local_base_path, context.job.local),
-                          _job_options(context), exact_only=_shares_folder(key, context, state))
+                          options_for('bisync', context, context.job), exact_only=_shares_folder(key, context, state))
     if known is None:
         known = key in state.sync_status
     return known
@@ -182,7 +178,7 @@ def expects_files(key, context):
 
 def remember_files(key, local_path, context):
     """Note whether the job has files now, as rclone sees them: excluded ones do not count."""
-    known = has_files_now(local_path, _job_options(context))
+    known = has_files_now(local_path, options_for('bisync', context, context.job))
     store = context.state_store or get_sync_state_store()
     store.sync_state.had_files[key] = has_files(local_path) if known is None else known
 
@@ -459,7 +455,7 @@ def bisync(key, remote_path, local_path, context):
 
 def watch_deletions(local_path, context):
     try:
-        return Watch(local_path, _job_options(context))
+        return Watch(local_path, options_for('bisync', context, context.job))
     except OSError as e:
         log_error(f"Deletions of this run are not counted: {e}")
         return None
@@ -507,14 +503,9 @@ def _configured_job_paths(context):
         return []
 
 
-def _resync_options(context):
-    return {**context.rclone_options, **context.resync_options,
-            **context.job.rclone_options, **context.job.resync_options}
-
-
 def _configured(context, name):
-    """The value a resync option has in the config, in either spelling; None when not set."""
-    return {str(k).replace('-', '_'): v for k, v in _resync_options(context).items()}.get(name)
+    """The value a resync option has in the config; None when not set."""
+    return options_for('resync', context, context.job).get(name)
 
 
 def _writable(folder):
@@ -608,14 +599,14 @@ def keep_versions(key, remote_path, local_path, context, stamp):
     """Look at both sides, then save what the resync may replace and rclone will not back up: the
     remote's versions, and local files hidden by a filter. Raises when that cannot be done: then there
     is no resync. Returns (folder of the remote's versions or None, saved hidden local files, their folder)."""
-    options = _resync_options(context)
+    options = options_for('resync', context, context.job)
 
     def run(args):
         return run_rclone_command(args, context)
 
     try:
-        remote_files = list_files(remote_path, options, context.exclusion_rules_file, run)
-        local_files = list_files(local_path, options, context.exclusion_rules_file, run)
+        remote_files = list_files(remote_path, options, run)
+        local_files = list_files(local_path, options, run)
     except SyncError as e:
         msg = f"Not started, nothing was changed: {e}. The next run tries again."
         tell_once(key, f"Resync of {key}: waiting", msg)
@@ -628,8 +619,8 @@ def keep_versions(key, remote_path, local_path, context, stamp):
     folder = os.path.join(root, "remote-pending") if root else None
     local_backup = _configured(context, "backup_dir2") or os.path.join(root, stamp)
     try:
-        if hides_one_side(options):
-            everything = list_files(remote_path, without_filters(options), None, run)
+        if crossing_filters(options):
+            everything = list_files(remote_path, without_filters(options), run)
             names += on_both_sides(missing_from(everything, remote_files), local_files)
         if names and not folder:
             raise SyncError("every local folder for them lies inside a synced folder or cannot be written to")
@@ -683,28 +674,7 @@ def report_resync(key, local_path, context, sync_result, safety, copies, stamp, 
 
 def get_rclone_args(operation_type, context):
     args = []
-    job = context.job
-
-    if operation_type == 'bisync':
-        global_op_options = context.bisync_options
-        job_op_options = job.bisync_options
-    elif operation_type == 'resync':
-        global_op_options = context.resync_options
-        job_op_options = job.resync_options
-    else:
-        global_op_options, job_op_options = {}, {}
-
-    # Most specific wins. The global op-options dict used to be spread LAST (it was passed in
-    # twice), so a global option overrode the job's own -- a job trying to be stricter than the
-    # global silently lost. job.bisync_options / job.resync_options were never read at all.
-    merged_options = {
-        **context.rclone_options,
-        **global_op_options,
-        **job.rclone_options,
-        **job_op_options,
-    }
-
-    merged_options.pop('dry-run', None)
+    merged_options = options_for(operation_type, context, context.job)
     merged_options['dry_run'] = context.dry_run
 
     if context.force_bisync and operation_type == 'bisync':
@@ -720,12 +690,6 @@ def get_rclone_args(operation_type, context):
         merged_options.pop('force', None)
 
     args.extend(option_args(merged_options))
-
-    if context.exclusion_rules_file:       # also when it has vanished since the check: rclone then refuses
-        # --filters-file, not --exclude-from: bisync hashes the filters file and aborts if it
-        # changed without a resync. It does not track --exclude-from at all, so a changed file
-        # would silently propagate the newly-excluded files as deletions.
-        args.extend(['--filters-file', context.exclusion_rules_file])
 
     if context.redirect_rclone_log_output and context.rclone_log_file_path:
         # rclone's own log file, not the daemon's: see rclone_log_path(). rclone does not create the

@@ -4,7 +4,7 @@ import hashlib
 import psutil
 from rclone_bisync_manager.env_helpers import env_dir
 from rclone_bisync_manager.logging_utils import log_message, log_error
-from rclone_bisync_manager.config import get_config
+from rclone_bisync_manager.config import get_config, is_filter
 from rclone_bisync_manager.runtime_paths import get_lock_file_path, get_sync_lock_file_path
 from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
@@ -27,21 +27,6 @@ def ensure_rclone_dir():
         os.chmod(rclone_dir, 0o777)
 
 
-# Option names (normalized to hyphens) that change WHICH FILES rclone sees. Changing any of
-# them drops files out of the listings, and bisync reads a file missing from the listing as a
-# deletion -- and then deletes it for real on the other side. rclone only guards --filters-file;
-# everything else here is invisible to it, so we fingerprint them ourselves.
-FILTER_AFFECTING_OPTIONS = (
-    'exclude', 'include', 'filter', 'files-from',
-    'min-size', 'max-size', 'min-age', 'max-age',
-)
-
-
-def _is_filter_option(key):
-    normalized = str(key).replace('_', '-')
-    return any(normalized.startswith(name) for name in FILTER_AFFECTING_OPTIONS)
-
-
 def compute_filter_fingerprint(job, cfg):
     """Hash everything that decides which files this job filters out.
 
@@ -59,8 +44,9 @@ def compute_filter_fingerprint(job, cfg):
     for source in (cfg.rclone_options, cfg.bisync_options, cfg.resync_options,
                    job.rclone_options, job.bisync_options, job.resync_options):
         merged.update(source or {})
+    # Written with - since the first version: another form here would make every job resync at the update.
     for key in sorted(merged):
-        if _is_filter_option(key):
+        if is_filter(key):
             parts.append(f"opt:{str(key).replace('_', '-')}={merged[key]!r}")
 
     return hashlib.md5("\n".join(parts).encode('utf-8')).hexdigest()

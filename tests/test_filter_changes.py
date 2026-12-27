@@ -72,11 +72,10 @@ def test_fingerprint_is_stable_for_unchanged_config(tmp_path):
     assert compute_filter_fingerprint(FakeJob(), cfg) == compute_filter_fingerprint(FakeJob(), cfg)
 
 
-def test_underscore_and_hyphen_spellings_are_the_same_filter():
-    """min_size and min-size are the same rclone flag; they must not look like a change."""
-    a = compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options={"min_size": "1M"}))
-    b = compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options={"min-size": "1M"}))
-    assert a == b
+def test_the_fingerprint_is_the_one_earlier_versions_wrote():
+    """Else every job resyncs at the update. Value computed with 0.4.0b6."""
+    options = {"min_size": "1M", "exclude_from": "/x", "exclude": ["*.tmp"], "filters_file": "/f"}
+    assert compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options=options)) == "3b28638f19873351cb1d2e8094ee09f8"
 
 
 def test_a_missing_rules_file_stops_the_job_and_is_no_filter_change(tmp_path, monkeypatch):

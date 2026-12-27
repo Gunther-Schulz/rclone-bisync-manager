@@ -213,14 +213,6 @@ def test_a_successful_bisync_resets_the_retryable_streak(tmp_path, monkeypatch):
     assert sync.RETRYABLE_STREAK.get("j1", 0) == 0
 
 
-def test_hyphenated_option_keys_count_as_configured(tmp_path):
-    ctx = make_context(tmp_path, FakeStore())
-    ctx.job.resync_options = {"resync-mode": "path1", "backup-dir2": "/elsewhere"}
-    args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx, stamp="x")
-    assert "--resync-mode" not in args
-    assert "--backup-dir2" not in args
-
-
 def test_no_backup_dir_inside_another_jobs_tree(tmp_path, monkeypatch):
     """A job at the base path (`local: "."`) would sync every other job's backups up as data."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path.parent / "state"))

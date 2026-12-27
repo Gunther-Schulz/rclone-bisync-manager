@@ -5,8 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 from rclone_bisync_manager.exceptions import SyncError
+from rclone_bisync_manager.config import options_for
 from rclone_bisync_manager.resync_backup import (
-    copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, save_hidden_local, settle,
+    copy_down, drop_unneeded, list_files, missing_from, on_both_sides, save_hidden_local, settle,
+    without_filters,
 )
 
 
@@ -23,8 +25,8 @@ def test_listing_uses_the_filters_and_leaves_bisync_options_out(tmp_path):
     rules = tmp_path / "rules"
     rules.write_text("- *.bak\n")
     calls = []
-    list_files("r:x", {"exclude": ["*.tmp"], "resilient": None, "max_lock": "2m", "bwlimit": "1M"}, str(rules),
-               recorder(calls))
+    list_files("r:x", {"exclude": ["*.tmp"], "resilient": None, "max_lock": "2m", "bwlimit": "1M",
+                       "filters_file": str(rules)}, recorder(calls))
     args = calls[0]
     assert "--exclude" in args and "--bwlimit" in args and args[args.index("--filter-from") + 1] == str(rules)
     assert "--resilient" not in args and "--max-lock" not in args
@@ -32,8 +34,8 @@ def test_listing_uses_the_filters_and_leaves_bisync_options_out(tmp_path):
 
 def test_a_listing_that_fails_is_no_empty_folder():
     with pytest.raises(SyncError):
-        list_files("r:x", {}, None, recorder([], returncode=1, stdout=""))
-    assert list_files("r:x", {}, None, recorder([], returncode=3, stdout="")) == []
+        list_files("r:x", {}, recorder([], returncode=1, stdout=""))
+    assert list_files("r:x", {}, recorder([], returncode=3, stdout="")) == []
 
 
 def test_copy_has_no_filters_beside_the_list_of_files():
@@ -65,25 +67,22 @@ def test_a_name_in_an_old_encoding_is_asked_for_by_pattern():
 
 def test_filters_file_among_the_options_is_used_for_the_listing():
     calls = []
-    list_files("r:x", {"filters_file": "/f"}, None, recorder(calls))
+    list_files("r:x", {"filters_file": "/f"}, recorder(calls))
     assert "--filters-file" not in calls[0] and calls[0][calls[0].index("--filter-from") + 1] == "/f"
 
 
-def test_of_two_filter_files_only_the_global_one_counts(tmp_path):
-    calls = []
-    list_files("r:x", {"filters_file": "/job"}, "/all", recorder(calls))
-    assert calls[0].count("--filter-from") == 1 and calls[0][calls[0].index("--filter-from") + 1] == "/all"
-
-
-def test_of_two_spellings_of_filters_file_the_last_counts():
-    calls = []
-    list_files("r:x", {"filters-file": "/a", "filters_file": "/b"}, None, recorder(calls))
-    assert calls[0].count("--filter-from") == 1 and calls[0][calls[0].index("--filter-from") + 1] == "/b"
+def test_of_two_filter_files_only_the_global_one_counts():
+    one = SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={"filters_file": "/job"},
+                          exclusion_rules_file="/all")
+    for operation in ("bisync", "resync"):
+        assert options_for(operation, one, one) == {"filters_file": "/all"}
+    one.exclusion_rules_file = None
+    assert options_for("resync", one, one) == {"filters_file": "/job"} and options_for("bisync", one, one) == {}
 
 
 def test_a_listing_that_is_no_json_is_an_error():
     with pytest.raises(SyncError):
-        list_files("r:x", {}, None, recorder([], stdout="[]\nProcess 7 detected"))
+        list_files("r:x", {}, recorder([], stdout="[]\nProcess 7 detected"))
 
 
 def test_a_failed_copy_stops_the_resync():
@@ -117,6 +116,7 @@ def test_a_local_file_hidden_by_a_filter_is_saved_and_dropped_when_untouched(tmp
     assert (folder / "d" / "big").read_text() == "big" and not (folder / "same").exists()
 
 
-def test_only_filters_on_size_age_and_the_like_can_hide_one_side():
-    assert hides_one_side({"max_size": "1M"}) and hides_one_side({"min-age": "1d"})
-    assert not hides_one_side({"exclude": ["*.tmp"], "max_delete": 5})
+def test_a_copy_without_filters_keeps_the_other_options():
+    options = {"filters_file": "/f", "exclude_from": "/x", "ignore_case": None, "ignore_case_sync": None,
+               "metadata_filter": "- a", "metadata_set": "a=b", "min_age": "1d", "bwlimit": "1M"}
+    assert set(without_filters(options)) == {"ignore_case_sync", "metadata_set", "bwlimit"}

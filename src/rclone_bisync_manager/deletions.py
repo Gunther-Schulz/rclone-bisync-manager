@@ -25,8 +25,7 @@ def _plain(text):
 
 def _listings(local_path, options, endings=('.path2.lst',)):
     """rclone's listings of all jobs with this local folder: {file: the remote's part of its name}."""
-    options = {str(k).replace('_', '-'): v for k, v in options.items()}
-    cache = options.get('cache-dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
+    cache = options.get('cache_dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
         os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone')
     folder = options.get('workdir') or os.path.join(cache, 'bisync')
     local = '..' + _plain(os.path.abspath(local_path))
@@ -86,7 +85,7 @@ class Watch:
         self.earlier = {p: (_stamp(p), read_listing(p)) for p in _listings(local_path, options)}
         self.gone_locally = {n for _, files in self.earlier.values() for n in files
                              if not os.path.lexists(os.path.join(local_path, n))}
-        limit = {str(k).replace('_', '-'): v for k, v in options.items()}.get('max-delete')
+        limit = options.get('max_delete')
         try:
             self.max_delete = min(int(limit), 100)
         except (TypeError, ValueError):

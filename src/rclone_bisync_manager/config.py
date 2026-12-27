@@ -19,13 +19,47 @@ def get_state_dir() -> str:
     return os.path.join(_xdg_base('XDG_STATE_HOME', '~/.local/state'), 'rclone-bisync-manager')
 
 
-# Filters that can hide a file on one side only: names are the same on both; size, age and a marker file are not.
-CROSSING_FILTERS = ('min-', 'max-size', 'max-age', 'hash-filter', 'metadata-', 'exclude-if-present')
+# rclone's options can be written with - or with _. Reading the config turns every name into the form with _
+# (one_spelling), so all code after it compares plain names. Only what goes to rclone gets its - back.
+
+# Options that decide which files rclone sees. A changed one drops files out of its listings, which bisync
+# takes for deletions. Beginnings of names: `exclude` stands for `exclude_from` too, `filter` for `filters_file`.
+FILTERS = ('exclude', 'include', 'filter', 'files_from', 'min_size', 'max_size', 'min_age', 'max_age',
+           'hash_filter', 'metadata_exclude', 'metadata_include', 'metadata_filter', 'ignore_case', 'max_depth')
+NO_FILTERS = ('ignore_case_sync',)
+# Those that can hide a file on one side only: names are the same on both; size, age and a marker file are not.
+CROSSING_FILTERS = ('min_', 'max_size', 'max_age', 'hash_filter', 'metadata_exclude', 'metadata_include',
+                    'metadata_filter', 'exclude_if_present')
+
+
+def one_spelling(options: Dict[str, Any]) -> Dict[str, Any]:
+    result, written = {}, {}
+    for key, value in options.items():
+        name = str(key).replace('-', '_')
+        if name in result:
+            # rclone would use the last one, or both, depending on the option.
+            raise ValueError(f"'{written[name]}' and '{key}' are the same option. Keep one of the two lines.")
+        result[name], written[name] = value, key
+    return result
+
+
+def is_filter(name) -> bool:
+    return name.startswith(FILTERS) and name not in NO_FILTERS
 
 
 def crossing_filters(*option_groups) -> list:
-    names = {str(k).replace('_', '-') for group in option_groups for k in (group or {})}
-    return sorted(n for n in names if n.startswith(CROSSING_FILTERS))
+    return sorted({n for group in option_groups for n in (group or {}) if n.startswith(CROSSING_FILTERS)})
+
+
+def options_for(operation: str, general, job) -> Dict[str, Any]:
+    """All options of a job's 'bisync' or 'resync' run; the most specific wins. `general` is the config or a
+    SyncContext. The exclusion_rules_file is rclone's filters_file and wins over one among the options."""
+    group = f'{operation}_options'
+    merged = {**general.rclone_options, **getattr(general, group), **job.rclone_options, **getattr(job, group)}
+    if general.exclusion_rules_file:
+        # Not --exclude-from: bisync hashes the filters file and aborts if it changed without a resync.
+        merged['filters_file'] = general.exclusion_rules_file
+    return merged
 
 
 def get_default_config_file() -> str:
@@ -42,12 +76,8 @@ class OptionsValidatorMixin(BaseModel):
     @field_validator('rclone_options', 'bisync_options', 'resync_options')
     @classmethod
     def validate_options(cls, v, info):
-        disallowed_keys = {'resync', 'bisync', 'log-file'}
-
-        # Keys are emitted as --{key.replace('_','-')}, so compare in that form. Matching the
-        # raw key let `log_file` -- the spelling everyone actually writes -- past the guard
-        # and on to rclone, where it collided with the manager's own --log-file.
-        invalid_keys = {k for k in v if str(k).replace('_', '-') in disallowed_keys}
+        v = one_spelling(v)
+        invalid_keys = v.keys() & {'resync', 'bisync', 'log_file'}
         if invalid_keys:
             field_name = getattr(info, 'field_name', 'options')
             raise ValueError(

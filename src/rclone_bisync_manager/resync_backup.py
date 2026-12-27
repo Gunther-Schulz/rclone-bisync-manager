@@ -15,43 +15,34 @@ import shutil
 import tempfile
 import unicodedata
 
-from rclone_bisync_manager.config import crossing_filters
+from rclone_bisync_manager.config import is_filter
 from rclone_bisync_manager.exceptions import SyncError
 
 # Options that mean something else, or nothing, to `rclone copy` and `rclone lsjson`. What is left
 # (backend options, bandwidth, retries ...) is passed on, so the remote is seen as bisync sees it.
 NOT_FOR_COPY = {
     # known to bisync only
-    'check-access', 'check-filename', 'check-sync', 'compare', 'conflict-loser', 'conflict-resolve',
-    'conflict-suffix', 'create-empty-src-dirs', 'download-hash', 'force', 'ignore-listing-checksum',
-    'max-delete-renames-aware', 'max-lock', 'no-cleanup', 'no-slow-hash', 'recover', 'remove-empty-dirs',
-    'resilient', 'resync', 'resync-mode', 'slow-hash-sync-only', 'workdir', 'backup-dir1', 'backup-dir2',
+    'check_access', 'check_filename', 'check_sync', 'compare', 'conflict_loser', 'conflict_resolve',
+    'conflict_suffix', 'create_empty_src_dirs', 'download_hash', 'force', 'ignore_listing_checksum',
+    'max_delete_renames_aware', 'max_lock', 'no_cleanup', 'no_slow_hash', 'recover', 'remove_empty_dirs',
+    'resilient', 'resync', 'resync_mode', 'slow_hash_sync_only', 'workdir', 'filters_file',
+    'backup_dir1', 'backup_dir2',
     # would change what is copied, where to, or what the exit code says
-    'backup-dir', 'suffix', 'suffix-keep-extension', 'compare-dest', 'copy-dest', 'dry-run', 'interactive',
-    'ignore-existing', 'ignore-times', 'ignore-size', 'ignore-checksum', 'size-only', 'checksum', 'update',
-    'max-delete', 'max-delete-size', 'delete-before', 'delete-during', 'delete-after', 'track-renames',
-    'track-renames-strategy', 'max-transfer', 'max-duration', 'cutoff-mode', 'error-on-no-transfer',
-    'no-update-dir-modtime', 'name-transform', 'no-check-dest', 'no-traverse', 'immutable', 'progress',
+    'backup_dir', 'suffix', 'suffix_keep_extension', 'compare_dest', 'copy_dest', 'dry_run', 'interactive',
+    'ignore_existing', 'ignore_times', 'ignore_size', 'ignore_checksum', 'size_only', 'checksum', 'update',
+    'max_delete', 'max_delete_size', 'delete_before', 'delete_during', 'delete_after', 'track_renames',
+    'track_renames_strategy', 'max_transfer', 'max_duration', 'cutoff_mode', 'error_on_no_transfer',
+    'no_update_dir_modtime', 'name_transform', 'no_check_dest', 'no_traverse', 'immutable', 'progress',
 }
-FILTERS = ('exclude', 'include', 'filter', 'files-from', 'min-size', 'max-size', 'min-age', 'max-age',
-           'hash-filter', 'metadata-exclude', 'metadata-include', 'metadata-filter')
 OK_CODES = (0, 9)
 BAD_BYTE = "\ufffd"
-
-
-def _name(key):
-    return str(key).replace('_', '-')
-
-
-def _is_filter(key):
-    return _name(key).startswith(FILTERS) or _name(key) in ('ignore-case', 'max-depth')
 
 
 def option_args(options):
     """rclone's command line for an option dict of the config (None = bare flag, list = repeated)."""
     args = []
     for key, value in options.items():
-        flag = f"--{_name(key)}"
+        flag = "--" + key.replace('_', '-')
         if value is None or value is True:
             args.append(flag)
         elif value is False:
@@ -64,17 +55,12 @@ def option_args(options):
     return args
 
 
-def list_files(path, options, filters_file, run):
+def list_files(path, options, run):
     """Names of the files bisync would see under path. A folder that does not exist has none."""
     args = ['rclone', 'lsjson', path, '--recursive', '--files-only', '--no-modtime', '--no-mimetype']
-    for key, value in options.items():
-        if _name(key) == 'filters-file':
-            # bisync's own name for it. It uses the last one: the global file, else the last spelling here.
-            filters_file = filters_file or [v for k, v in options.items() if _name(k) == 'filters-file'][-1]
-        elif _name(key) not in NOT_FOR_COPY:
-            args += option_args({key: value})
-    if filters_file:
-        args += ['--filter-from', str(filters_file)]
+    args += option_args(_for_copy(options))
+    if options.get('filters_file'):     # bisync's own name for it
+        args += ['--filter-from', str(options['filters_file'])]
     result = run(args)
     if result.returncode == 3:      # directory not found
         return []
@@ -86,13 +72,12 @@ def list_files(path, options, filters_file, run):
         raise SyncError(f"could not read rclone's list of {path} ({e})")
 
 
-def hides_one_side(options):
-    """Is there a filter that can hide a file on one side and show it on the other?"""
-    return bool(crossing_filters(options))
+def _for_copy(options):
+    return {k: v for k, v in options.items() if k not in NOT_FOR_COPY}
 
 
 def without_filters(options):
-    return {k: v for k, v in options.items() if not _is_filter(k)}
+    return {k: v for k, v in options.items() if not is_filter(k)}
 
 
 def missing_from(names, others):
@@ -141,7 +126,7 @@ def copy_down(remote_path, local_path, names, options, folder, earlier, run):
         return
     if any("\n" in n or "\r" in n for n in names):
         raise SyncError("a file name contains a line break")
-    kept = {k: v for k, v in without_filters(options).items() if _name(k) not in NOT_FOR_COPY}
+    kept = _for_copy(without_filters(options))
     # A name in an old encoding comes out of the listing with a mark in place of the odd byte. rclone finds
     # no file of that name and says nothing, so such files are asked for by pattern.
     odd = [n for n in names if BAD_BYTE in n]
@@ -171,8 +156,8 @@ def _copy(flag, lines, remote_path, local_path, options, kept, folder, earlier, 
                 '--compare-dest', local_path, '--backup-dir', earlier] + option_args(kept)
         # Equal size and time count as equal here. Where the job compares checksums, a resync also
         # replaces files that differ in nothing else.
-        compare = str({_name(k): v for k, v in options.items()}.get('compare') or '')
-        by_checksum = 'checksum' in compare or any(_name(k) == 'checksum' for k in options)
+        compare = str(options.get('compare') or '')
+        by_checksum = 'checksum' in compare or 'checksum' in options
         for extra in ([], ['--checksum']) if by_checksum else ([],):
             result = run(args + extra)
             if result.returncode not in OK_CODES:

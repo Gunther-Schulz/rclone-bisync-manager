@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Runs with Python 3.10 and 3.11** too (Debian 12, Ubuntu 22.04).
 - **The tray works with AyatanaAppIndicator3**, the only one Debian, Ubuntu and openSUSE have. The README names the packages per distro; nothing has to be compiled any more.
 - **An rclone older than 1.66 is named as the reason** (Debian and Ubuntu LTS ship one). The job failed with "unknown flag: --resync-mode".
+- **The two spellings of an option (`max-size`, `max_size`) are one option everywhere.** Before, a job's option did not replace the general one in the other spelling: rclone was given both. `check-access` with a hyphen did not switch on the manager's own check. The same option twice in one block, in two spellings, is refused when the config is read. **If you wrote a general `exclude-from` (or `filter-from`, `include-from`, `files-from`) and a job's `exclude_from` in the other spelling, rclone used both files; now the job's replaces the general one**, as the README says, and the job resyncs once.
+- **A changed `hash_filter`, `metadata_exclude` and the like, `ignore_case` or `max_depth` leads to a resync**, as other filters do. If you use one of them, the job resyncs once after the update.
 - **Two daemons, or none, could run** when two were started in the same moment (seen about once in 100 starts on a busy computer).
 - **A second backup target for a folder that is already synced starts.** The first job's record was taken for its own; so was that of a job whose name differs only in emoji, `+`, `#` or Hindi and Thai vowel signs.
 - **`daemon stop` during a transfer is not told or recorded as a failed sync** any more.
