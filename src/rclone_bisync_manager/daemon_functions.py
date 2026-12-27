@@ -13,9 +13,12 @@ from rclone_bisync_manager.subprocess_executor import terminate_current_child
 # How long a sync in flight gets to finish on its own before shutdown stops rclone.
 SHUTDOWN_SYNC_GRACE_SECONDS = 20
 from rclone_bisync_manager.utils import check_and_create_lock_file, handle_filter_changes, release_start_guard
-from rclone_bisync_manager.sync import SAID, perform_sync_operations, tell_failure, tell_once
+from rclone_bisync_manager.preview import NAMES, look, missing_drive, mounted_at
+from rclone_bisync_manager.sync import (
+    RESYNC_DEFAULT_MODE, SAID, backup_folder, perform_sync_operations, tell_failure, tell_once,
+)
 from rclone_bisync_manager.sync_context import build_sync_context
-from rclone_bisync_manager.config import signal_handler
+from rclone_bisync_manager.config import options_for, signal_handler
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.daemon_state import DaemonRuntimeState
 import rclone_bisync_manager.daemon_state as state_module
@@ -58,7 +61,6 @@ def _run_main_loop(state, status_thread):
     """Run the main daemon loop and graceful shutdown. Uses state_module.daemon_state, _daemon_config, _daemon_scheduler."""
     last_config_check = time.time()
     config_check_interval = 1
-    max_queue_size = 50  # Maximum number of jobs in queue
 
     worker = threading.Thread(target=_sync_worker, args=(state,), name="sync-worker", daemon=True)
     worker.start()
@@ -113,7 +115,7 @@ def _run_main_loop(state, status_thread):
 
     # Clean up sync queue on shutdown - remove excess items
     queue_cleanup_count = 0
-    while not state.sync_queue.empty() and state.sync_queue.qsize() > max_queue_size:
+    while not state.sync_queue.empty() and state.sync_queue.qsize() > MAX_QUEUE_SIZE:
         try:
             state.sync_queue.get_nowait()
             queue_cleanup_count += 1
@@ -164,7 +166,7 @@ def daemon_main():
         status_thread = threading.Thread(
             target=start_status_server,
             kwargs={
-                "handlers": {"RELOAD": reload_config},
+                "handlers": {"RELOAD": reload_config, "PREVIEW": preview_job},
                 "state": state,
                 "config": _daemon_config,
                 "max_connections": 10
@@ -241,11 +243,13 @@ def process_sync_queue():
         key = None
         force_bisync = False
         force_resync = False
+        approved = None
         with state.sync_lock:
             if state.currently_syncing is None:
                 key, force_bisync, force_resync = state.sync_queue.get_nowait()
                 state.currently_syncing = key
                 state.queued_paths.discard(key)
+                approved = state.approved.pop(key, None)
                 state.current_sync_start_time = datetime.now()
             else:
                 break
@@ -263,6 +267,7 @@ def process_sync_queue():
                     force_bisync_override=force_bisync,
                     force_resync_override=force_resync,
                 )
+                ctx.approved = approved
                 perform_sync_operations(key, context=ctx)
                 _daemon_config._last_log_position = ctx.log_state.last_log_position
             except Exception as e:
@@ -305,25 +310,110 @@ def check_scheduled_tasks():
             break
 
 
+MAX_QUEUE_SIZE = 50
+
+
 def add_to_sync_queue(key, force_bisync=False, resync=False):
-    """Add job to sync queue with size limit."""
+    """Queue a run nobody asked for in person (schedule, start of the daemon). One that is already due or
+    running is enough then."""
     state = state_module.daemon_state
     if state is None:
         return
     if not getattr(_daemon_config, "_config", None) or key not in _daemon_config._config.sync_jobs:
         log_message(f"Skipping add_to_sync_queue: job '{key}' not in config.")
         return
-    # Check queue size limit
-    max_queue_size = 50
-    if state.sync_queue.qsize() >= max_queue_size:
-        log_message(f"Sync queue at maximum size ({max_queue_size}), skipping job '{key}'")
-        return
     # Under the lock: the main loop queues while the worker thread consumes, so an unguarded
     # check-then-put could queue the same job twice.
     with state.sync_lock:
-        if not state.shutting_down and key not in state.queued_paths and key != state.currently_syncing:
-            state.sync_queue.put_nowait((key, force_bisync, resync))
-            state.queued_paths.add(key)
+        if state.shutting_down or key in state.queued_paths or key == state.currently_syncing:
+            return
+        if state.sync_queue.qsize() >= MAX_QUEUE_SIZE:
+            log_message(f"Sync queue at maximum size ({MAX_QUEUE_SIZE}), skipping job '{key}'")
+            return
+        state.sync_queue.put_nowait((key, force_bisync, resync))
+        state.queued_paths.add(key)
+
+
+def request_sync(key, force_bisync=False, resync=False, approved=None):
+    """A run somebody asked for (tray, `add-sync`). Never dropped without saying so: asked for while the job
+    runs, it runs once more afterwards. A resync replaces what waits, forced or not; force is never added to
+    a waiting resync. Returns (accepted, what happens, in words)."""
+    state = state_module.daemon_state
+    config = getattr(_daemon_config, "_config", None)
+    if state is None or state.shutting_down:
+        return False, "The daemon is shutting down."
+    if state.in_limbo or state.config_invalid or not config:
+        return False, "The config file has an error. Nothing is synced until it is repaired and reloaded."
+    if key not in config.sync_jobs:
+        return False, f"There is no job {key} in the config."
+    if resync:
+        local = os.path.join(config.local_base_path, config.sync_jobs[key].local)
+        drive = missing_drive(local)
+        if drive:
+            return False, (f"No drive is mounted at {drive}. A resync would write the files of {key} onto the disk "
+                           f"below it. Mount the drive first.")
+    with state.sync_lock:
+        shown = state.previews.get(key) if approved else None
+        if approved and (shown is None or shown.id != approved):
+            return False, "This was looked up too long ago. Look at the deletions again."
+        kind = "resync" if resync else "run"
+        if key in state.queued_paths:
+            queue = state.sync_queue.queue
+            place = next((i for i, item in enumerate(queue) if item[0] == key), None)
+            if place is not None:
+                _, had_force, had_resync = queue[place]
+                if resync:
+                    queue[place] = (key, False, True)
+                    state.approved.pop(key, None)
+                    return True, f"{key} was waiting already; it is a resync now."
+                if had_resync:
+                    if force_bisync or shown:
+                        return False, f"A resync of {key} is waiting. Let it finish first."
+                elif shown:
+                    queue[place] = (key, False, False)
+                    state.approved[key] = shown
+                elif force_bisync:
+                    queue[place] = (key, True, False)
+                return True, f"{key} is waiting already and runs next in its turn."
+        if state.sync_queue.qsize() >= MAX_QUEUE_SIZE:
+            return False, f"{MAX_QUEUE_SIZE} runs are waiting already. Try again later."
+        state.sync_queue.put_nowait((key, force_bisync and not resync and not shown, resync))
+        state.queued_paths.add(key)
+        if shown and not resync:
+            state.approved[key] = shown
+        if state.currently_syncing == key:
+            return True, f"{key} is syncing at the moment. The {kind} you asked for comes right after."
+        if state.currently_syncing:
+            return True, f"The {kind} of {key} starts when {state.currently_syncing} is done."
+        return True, f"The {kind} of {key} starts now."
+
+
+def preview_job(key):
+    """What the tray shows before it asks for a yes: files missing on one side, and where a resync would write."""
+    state = state_module.daemon_state
+    config = getattr(_daemon_config, "_config", None)
+    if state is None or not config or key not in config.sync_jobs:
+        raise ValueError(f"There is no job {key} in the config, or the config has an error.")
+    ctx = build_sync_context(key, _daemon_config)
+    local = os.path.join(ctx.local_base_path, ctx.job.local)
+    options = options_for('resync', ctx, ctx.job)
+    answer = {
+        "local": local, "remote": f"{ctx.job.rclone_remote}:{ctx.job.remote}",
+        "mounted_at": mounted_at(local), "missing_drive": missing_drive(local),
+        "resync_mode": options.get("resync_mode") or RESYNC_DEFAULT_MODE,
+        "backup": options.get("backup_dir2") or backup_folder(key, local, ctx),
+    }
+    if state.currently_syncing == key:
+        return {**answer, "problem": f"{key} is syncing at the moment"}
+    try:
+        found = look(key, config)
+    except Exception as e:
+        return {**answer, "problem": str(e)}
+    with state.sync_lock:
+        state.previews[key] = found
+    return {**answer, "id": found.id, "total": found.total,
+            "here": found.here[:NAMES], "here_count": len(found.here),
+            "there": found.there[:NAMES], "there_count": len(found.there)}
 
 
 def stop_daemon():
@@ -354,6 +444,43 @@ def print_daemon_status():
     print(json.dumps(status_dict, ensure_ascii=False, indent=2))
 
 
+def _answer_add_sync(conn):
+    """One client on a thread of its own, so that one that says nothing keeps nobody else waiting."""
+    plain = True
+    try:
+        conn.settimeout(5)
+        try:
+            asked = json.loads(conn.recv(65536).decode('utf-8', errors='replace'))
+        except ValueError:
+            asked = None
+        if not isinstance(asked, dict):
+            conn.sendall(b"ERROR: invalid JSON or non-object payload")
+            return
+        plain = not asked.get('explain')        # a tray of 0.4.0b5 knows only "OK" or something else
+        job = asked.get('job_key')
+        force, resync = bool(asked.get('force_bisync')), bool(asked.get('resync'))
+        if not isinstance(job, str):
+            accepted, message = False, "missing job_key"
+        else:
+            accepted, message = request_sync(job, force, resync, asked.get('approved'))
+            log_message(f"Asked for {job} (force: {force}, resync: {resync}, approved deletions: "
+                        f"{bool(asked.get('approved'))}): {message}")
+        if plain:
+            conn.sendall(b"OK" if accepted else f"ERROR: {message}".encode())
+        else:
+            conn.sendall(json.dumps({sp.STATUS: "success" if accepted else "error", sp.MESSAGE: message}).encode())
+    except socket.timeout:
+        log_message("Add-sync request: a client connected and sent nothing.")
+    except Exception as e:
+        log_error(f"Error handling add-sync request: {str(e)}")
+        try:
+            conn.sendall(b"ERROR: invalid request")
+        except OSError:
+            pass
+    finally:
+        conn.close()
+
+
 def handle_add_sync_request():
     socket_path = get_add_sync_socket_path()
     if os.path.exists(socket_path):
@@ -361,58 +488,20 @@ def handle_add_sync_request():
 
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(socket_path)
-    server.listen(1)
+    server.listen(10)
     server.settimeout(1)
 
     state = state_module.daemon_state
     while state is not None and state.running and not state.shutting_down:
-        conn = None
         try:
-            conn, addr = server.accept()
-            data = conn.recv(1024).decode('utf-8', errors='replace')
-            try:
-                sync_request = json.loads(data)
-            except (json.JSONDecodeError, TypeError):
-                sync_request = None
-            if not isinstance(sync_request, dict):
-                if conn is not None:
-                    try:
-                        conn.sendall(b"ERROR: invalid JSON or non-object payload")
-                    except (OSError, socket.error):
-                        pass
-                continue
-            job = sync_request.get('job_key')
-            if job is None:
-                conn.sendall(b"ERROR: missing job_key")
-                continue
-            if not getattr(_daemon_config, "_config", None):
-                conn.sendall(b"ERROR: config not loaded")
-                continue
-            force_bisync = bool(sync_request.get('force_bisync', False))
-            resync = bool(sync_request.get('resync', False))
-
-            if job in _daemon_config._config.sync_jobs:
-                add_to_sync_queue(job, force_bisync=force_bisync, resync=resync)
-                log_message(f"Added sync job '{job}' to queue (Force bisync: {force_bisync}, Resync: {resync})")
-                conn.sendall(b"OK")
-            else:
-                log_error(f"Sync job '{job}' not found in configuration")
-                conn.sendall(b"ERROR: Job not found")
+            conn, _ = server.accept()
         except socket.timeout:
             continue
-        except Exception as e:
-            log_error(f"Error handling add-sync request: {str(e)}")
-            if conn is not None:
-                try:
-                    conn.sendall(b"ERROR: invalid request")
-                except (OSError, socket.error):
-                    pass
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except OSError:
-                    pass
+        except OSError as e:
+            log_error(f"Error accepting an add-sync request: {e}")
+            time.sleep(1)
+            continue
+        threading.Thread(target=_answer_add_sync, args=(conn,), daemon=True).start()
 
     server.close()
     try:

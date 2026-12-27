@@ -59,7 +59,7 @@ def request_status(timeout=5, retries=0, retry_delay=0.5):
     return None
 
 
-def request_reload(timeout=5):
+def request_reload(timeout=60):
     """Send RELOAD to daemon. Returns dict with 'status' and 'message', or None if daemon not running."""
     path = get_status_socket_path()
     if not path or not os.path.exists(path):
@@ -122,55 +122,43 @@ def request_stop(timeout=5, retries=0, retry_delay=0.5):
     return last_result
 
 
-def request_config_schema(timeout=5):
-    """Request GET_CONFIG from daemon. Returns dict with 'config_schema' or empty dict on error."""
-    path = get_status_socket_path()
-    if not path or not os.path.exists(path):
-        return {}
-    client = None
-    try:
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+def _ask(path, payload, timeout):
+    """Send one request, read the whole answer. Raises OSError."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(timeout)
         client.connect(path)
-        client.sendall(b"GET_CONFIG")
-        response = _recv_all(client)
-        data = json.loads(response) if response else {}
-        return data.get("config_schema", {})
-    except (socket.error, json.JSONDecodeError):
-        return {}
-    finally:
-        if client is not None:
-            try:
-                client.close()
-            except OSError:
-                pass
+        client.sendall(payload)
+        return _recv_all(client, timeout)
 
 
-def request_add_sync(job_key, force_bisync=False, resync=False, timeout=5):
+def _ask_json(path, payload, timeout):
+    if not path or not os.path.exists(path):
+        return {sp.STATUS: "error", sp.MESSAGE: "The daemon is not running."}
+    try:
+        said = _ask(path, payload, timeout)
+        if said.strip() == "OK":        # a daemon that is still the older version
+            return {sp.STATUS: "success", sp.MESSAGE: "The daemon has taken the request."}
+        answer = json.loads(said)
+        return answer if isinstance(answer, dict) else {sp.STATUS: "error", sp.MESSAGE: str(answer)}
+    except socket.timeout:
+        return {sp.STATUS: "error", sp.MESSAGE: f"The daemon did not answer within {timeout} seconds."}
+    except (OSError, ValueError) as e:
+        return {sp.STATUS: "error", sp.MESSAGE: f"The daemon did not answer ({e})."}
+
+
+def request_preview(job_key, timeout=660):
+    """What is missing on either side of a job, and what a resync would do. May take long: both sides are listed."""
+    return _ask_json(get_status_socket_path(), f"PREVIEW {job_key}".encode(), timeout)
+
+
+def request_run(job_key, force_bisync=False, resync=False, approved=None, timeout=10):
+    """Ask for a run. Returns {status: success|error, message: what happens now, in words}."""
+    return _ask_json(get_add_sync_socket_path(), json.dumps({
+        "job_key": job_key, "force_bisync": force_bisync, "resync": resync, "approved": approved, "explain": True,
+    }).encode(), timeout)
+
+
+def request_add_sync(job_key, force_bisync=False, resync=False, timeout=10):
     """Add one job to daemon sync queue. Returns 'OK' or error string."""
-    path = get_add_sync_socket_path()
-    if not path or not os.path.exists(path):
-        return "Daemon not running"
-    client = None
-    try:
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client.settimeout(timeout)
-        client.connect(path)
-        payload = json.dumps({
-            "job_key": job_key,
-            "force_bisync": force_bisync,
-            "resync": resync,
-        })
-        client.sendall(payload.encode())
-        response = _recv_all(client)
-        if response and response.strip() == "OK":
-            return "OK"
-        return response.strip() if response else "No response"
-    except socket.error as e:
-        return str(e)
-    finally:
-        if client is not None:
-            try:
-                client.close()
-            except OSError:
-                pass
+    answer = request_run(job_key, force_bisync, resync, timeout=timeout)
+    return "OK" if answer.get(sp.STATUS) == "success" else answer.get(sp.MESSAGE) or "No response"

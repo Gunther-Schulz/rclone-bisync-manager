@@ -8,7 +8,9 @@ from pathlib import Path
 from rclone_bisync_manager.runtime_paths import get_status_socket_path
 
 from pydantic import BaseModel
-from rclone_bisync_manager.config import get_config_schema
+from rclone_bisync_manager.preview import missing_drive
+from rclone_bisync_manager.reasons import kind_of, local_side_is_empty
+from rclone_bisync_manager.sync_context import rclone_log_path
 from rclone_bisync_manager.sync_state_store import get_sync_state_store
 from typing import Any
 from datetime import datetime, date
@@ -136,8 +138,8 @@ def handle_client(conn, handlers=None, state=None, config=None, connections_lock
             })
         elif data == "STATUS":
             response = generate_status_report(s, c)
-        elif data == "GET_CONFIG":
-            response = generate_config_report()
+        elif data.startswith("PREVIEW ") and "PREVIEW" in handlers:
+            response = json.dumps({sp.STATUS: "success", **handlers["PREVIEW"](data[len("PREVIEW "):])})
         else:
             response = json.dumps({
                 sp.STATUS: "error",
@@ -184,7 +186,7 @@ def _get_version():
 def generate_status_report(state=None, config=None):
     """state: runtime (running, shutting_down, currently_syncing, queued_paths, in_limbo, config_invalid). config: _config, paths, hash_warnings. sync_errors from get_sync_state_store().
     IMPORTANT: This function returns a lightweight status response for efficient polling.
-    Full config is available via GET_CONFIG command. Runtime fields only are included here."""
+    Runtime fields only are included here; the full config is in the config file."""
     from rclone_bisync_manager.config import get_config
     default_config = get_config()
     s = state if state is not None else default_config
@@ -205,8 +207,11 @@ def generate_status_report(state=None, config=None):
             sp.CONFIG_CHANGED_ON_DISK: getattr(c, "config_changed_on_disk", False),
             sp.CONFIG_FILE_LOCATION: str(getattr(c, "config_file", "") or ""),
             sp.LOG_FILE_LOCATION: str(c_config.log_file_path) if c_config else None,
-            sp.SYNC_ERRORS: store.sync_errors
+            sp.RCLONE_LOG_LOCATION: rclone_log_path(str(c_config.log_file_path)) if c_config else None,
+            sp.SYNC_ERRORS: dict(store.sync_errors)
         }
+        started = getattr(s, "current_sync_start_time", None)
+        status[sp.SYNC_STARTED] = started.isoformat() if started else None
 
         # Only include job runtime state, not full job definitions (for performance)
         def _iso_or_none(v):
@@ -215,16 +220,28 @@ def generate_status_report(state=None, config=None):
         if c_config and not getattr(s, "in_limbo", True) and not getattr(s, "config_invalid", False):
             status[sp.SYNC_JOBS] = {}
             hash_warnings = getattr(c, "hash_warnings", {}) or {}
+            errors = {}     # of the jobs in the config only: one taken out of it has nothing to repair
             for key, value in c_config.sync_jobs.items():
                 if value.active:
+                    local = os.path.join(str(c_config.local_base_path), value.local)
+                    error = status[sp.SYNC_ERRORS].get(local)
+                    if error:
+                        errors[local] = error
                     job_state = store.sync_state.get_job_state(key)
                     status[sp.SYNC_JOBS][key] = {
                         sp.LAST_SYNC: _iso_or_none(job_state["last_sync"]),
-                        sp.NEXT_RUN: _iso_or_none(job_state["next_run"]),
+                        sp.LAST_GOOD: _iso_or_none(job_state["last_good"]),
+                        # The state keeps the last planned time, also of a job whose schedule is gone.
+                        sp.NEXT_RUN: _iso_or_none(job_state["next_run"]) if str(value.schedule or "").strip() else None,
+                        sp.LOCAL: local,
+                        sp.REMOTE: f"{value.rclone_remote}:{value.remote}",
+                        sp.JOB_ERROR: _job_error(error, local),
+                        sp.BACKUPS: _backups(key, str(c_config.local_base_path)),
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),
                         sp.RESYNC_STATUS: standardize_status(job_state["resync_status"]),
                         sp.HASH_WARNINGS: hash_warnings.get(key, False)
                     }
+            status[sp.SYNC_ERRORS] = errors
 
         return json.dumps(status, default=json_serializer, ensure_ascii=False)
     except Exception as e:
@@ -253,16 +270,22 @@ def json_serializer(obj: Any) -> Any:
     return str(obj)  # Convert any other types to strings
 
 
-def generate_config_report():
-    try:
-        config_data = {
-            "config_schema": get_config_schema()
-        }
-        return json.dumps(config_data, default=json_serializer, ensure_ascii=False)
-    except Exception as e:
-        error_message = f"Error generating config report: {str(e)}"
-        log_error(error_message)
-        return json.dumps({sp.STATUS: "error", sp.MESSAGE: error_message})
+def _job_error(error, local):
+    if not isinstance(error, dict):
+        return None
+    message = str(error.get("message") or "")
+    kind, here = kind_of(message), local_side_is_empty(message, local)
+    return {"kind": kind, "side": "local" if here else "remote", "message": message,
+            "missing_drive": missing_drive(local) if kind == "empty" and here else None,
+            "timestamp": error.get("timestamp")}
+
+
+def _backups(key, base):
+    from rclone_bisync_manager.config import get_state_dir
+    from rclone_bisync_manager.sync import RESYNC_BACKUP_DIRNAME
+
+    return next((p for p in (os.path.join(base, RESYNC_BACKUP_DIRNAME, key),
+                             os.path.join(get_state_dir(), "backups", key)) if os.path.isdir(p)), None)
 
 
 def standardize_status(status):

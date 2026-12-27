@@ -16,6 +16,10 @@ class DaemonRuntimeState:
         self.shutdown_complete = False
         self.sync_queue = Queue()
         self.queued_paths = set()
+        # job_key -> what the user was shown would be deleted (preview.Missing): the last look, and the
+        # one that a waiting run was approved with. Both under sync_lock.
+        self.previews = {}
+        self.approved = {}
         self.sync_lock = Lock()
         self.currently_syncing = None
         self.current_sync_start_time = None

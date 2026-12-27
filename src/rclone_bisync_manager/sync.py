@@ -131,7 +131,7 @@ def explain(output):
         found = re.search(r"too many deletes \(([^)]*)\)", text)
         return (f"More files were deleted on one side than max_delete allows{f' ({found[1]})' if found else ''}, "
                 f"so nothing was deleted on the other side and the job stands still. If the deletion is right, "
-                f"run it once with force ('Force Sync Now' in the tray or `sync JOB --force-bisync`). If not, put the "
+                f"say so in the tray's window or run `sync JOB --force-bisync` once. If not, put the "
                 f"files back, or do a resync: it copies them back from the other side.")
     if "lock file found" in text or "another bisync run" in text:
         found = re.search(r'rclone deletefile "([^"]+)"', text)
@@ -215,7 +215,7 @@ def refuse_missing_side(key, path):
     what changed meanwhile, and what is new on the other side is deleted."""
     msg = (f"{path} is empty or missing, but this job had files there. Is a drive not mounted? Nothing "
            f"was changed; the job goes on by itself once the files are back. If the folder is meant to be "
-           f"empty and should be filled from the other side: choose 'Resync + Sync Now' in the tray, or "
+           f"empty and should be filled from the other side: choose 'Resync' in the tray, or "
            f"stop the daemon and run `rclone-bisync-manager sync {shlex.quote(key)} --resync`.")
     tell_once(key, f"Sync of {key}: waiting", msg)
     raise SyncError(msg)
@@ -388,6 +388,8 @@ def _perform(key, context):
                 raise SyncError(error_msg)
         else:
             log_message(f"Proceeding with bisync for {key}. Force bisync: {context.force_bisync}")
+            if getattr(context, "approved", None) is not None:
+                check_approved(key, remote_path, local_path, context)
             bisync_result, bisync_code, bisync_output = bisync(key, remote_path, local_path, context)
             write_status(key, sync_status=bisync_result, context=context)
             if bisync_result == "COMPLETED":
@@ -455,6 +457,24 @@ def _perform(key, context):
     except Exception as e:
         log_error(f"Sync failed for job '{key}': {e}\n{traceback.format_exc()}")
         raise SyncError(f"Sync failed for job '{key}': {str(e)}")
+
+
+def check_approved(key, remote_path, local_path, context):
+    """The user has said yes to certain deletions. Stop when more is missing now; else let just these pass:
+    max_delete is set to their share, so rclone itself still stops a drive that goes away in this moment."""
+    from rclone_bisync_manager.preview import Missing
+
+    now = Missing(key, remote_path, local_path, options_for('bisync', context, context.job),
+                  lambda args: run_rclone_command(args, context))
+    more = now.beyond(context.approved)
+    if more:
+        msg = (f"Nothing was deleted: {len(more)} more file(s) are missing now than when you were asked "
+               f"({_some(more)}). More files were deleted on one side than max_delete allows. Look at it again.")
+        tell_once(key, f"Sync of {key}: waiting", msg)
+        raise SyncError(msg)
+    context.approved_percent = now.percent()
+    log_message(f"{key}: the deletion of {len(now.here)} file(s) missing here and {len(now.there)} missing on the "
+                f"other side was approved; max_delete is {context.approved_percent} for this run.", logging.WARNING)
 
 
 def bisync(key, remote_path, local_path, context):
@@ -735,6 +755,8 @@ def get_rclone_args(operation_type, context):
         merged_options['force'] = True
     else:
         merged_options.pop('force', None)
+        if operation_type == 'bisync' and getattr(context, 'approved_percent', None) is not None:
+            merged_options['max_delete'] = context.approved_percent
 
     args.extend(option_args(merged_options))
 

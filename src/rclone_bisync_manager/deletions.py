@@ -69,6 +69,20 @@ def read_listing(path):
     return files
 
 
+def read_folders(path):
+    """Names of the folders in a listing; rclone lists them only with create_empty_src_dirs."""
+    folders = set()
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            m = _LINE.match('-' + line.rstrip('\n')[1:]) if line.startswith('d') else None
+            if m:
+                try:
+                    folders.add(json.loads(m[5]))
+                except ValueError:
+                    pass
+    return folders
+
+
 def had_files(remote_path, local_path, options, exact_only=False):
     """Were there files at the job's last run, by rclone's listing? None when there is no listing."""
     # After an abort rclone keeps the last good listing under the second name.

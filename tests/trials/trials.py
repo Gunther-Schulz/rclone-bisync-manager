@@ -700,6 +700,90 @@ def state_lost_away(w):
     unmounted(w, w.local, w.remote)
 
 
+def tray(w, call):
+    """What the tray does: a call of the daemon's client. Returns the answer."""
+    code = f"import json; from rclone_bisync_manager.daemon_client import request_preview, request_run; print(json.dumps({call}))"
+    out = subprocess.run(["/venv/bin/python3", "-c", code], env=w.env, capture_output=True, text=True)
+    print("  tray:", call[:90], "->", (out.stdout + out.stderr)[:600].strip())
+    return json.loads(out.stdout)
+
+
+def deleted_too_many(w):
+    """7 files (one of them all there is in a folder) deleted here, one changed; the run has stopped for it."""
+    w.seed()
+    gone = [f"f{i:02}" for i in range(1, 7)] + ["sub/deep/x01"]
+    for n in gone:
+        os.remove(f"{w.local}/{n}")
+    os.removedirs(f"{w.local}/sub/deep")
+    w.want("f08 as changed locally", w.put(w.local, "f08", "f08 local edit!", 200))
+    w.daemon()
+    w.ask()
+    w.expect(len(w.names(w.remote)) == 11, "nothing is deleted unasked")
+    e = w.status()["sync_jobs"]["job"]["error"]
+    w.expect(e and e["kind"] == "deletions", "the status says why")
+    return gone, tray(w, "request_preview('job')")
+
+
+@case
+def approved_deletions(w):
+    gone, p = deleted_too_many(w)
+    w.expect(sorted(p["here"]) == sorted(gone) and p["there_count"] == 0 and p["total"] == 11, "shows the 7 files")
+    tray(w, f"request_run('job', approved='{p['id']}')")
+    w.idle()
+    w.expect(len(w.names(w.remote)) == 4 and w.names(w.remote) == w.names(w.local), "just these are deleted")
+    w.expect(w.state()["sync"] == "COMPLETED", "the job goes on")
+    w.stop()
+
+
+@case
+def approved_then_more(w):
+    _, p = deleted_too_many(w)
+    os.remove(f"{w.local}/f09")
+    tray(w, f"request_run('job', approved='{p['id']}')")
+    w.idle()
+    w.expect(len(w.names(w.remote)) == 11, "nothing is deleted when more is missing than was shown")
+    w.expect("f09" in w.read(f"{ROOT}/notify.log"), "the user is told which")
+    w.stop()
+
+
+@case
+def deleted_brought_back(w):
+    gone, _ = deleted_too_many(w)
+    w.want("f08 as it was on the remote", open(f"{w.remote}/f08", "rb").read())
+    tray(w, "request_run('job', resync=True)")
+    w.idle()
+    w.expect(set(gone) <= set(w.names(w.local)) and len(w.names(w.remote)) == 11, "the 7 files are back")
+    w.expect("local edit!" in w.read(f"{w.local}/f08") and "local edit!" in w.read(f"{w.remote}/f08"), "the changed one stays")
+    w.stop()
+
+
+@case
+def resync_after_force(w):
+    """Force waits in the queue, then the user asks for a resync: no forced run may happen."""
+    w.cfg["sync_jobs"]["other"] = {**w.job, "local": "other", "remote": "other"}
+    os.makedirs(f"{w.remote_root}/other")
+    gone, _ = deleted_too_many(w)
+    w.put(w.remote_root + "/other", "big.dat", "big", 50, 3_000_000)
+    w.stop(); w.slow(); w.daemon()
+    print(" ", tray(w, "[request_run('other'), request_run('job', force_bisync=True), request_run('job', resync=True)]"))
+    w.idle()
+    w.expect(len(w.names(w.remote)) == 11 and set(gone) <= set(w.names(w.local)), "resynced, nothing deleted")
+    w.stop()
+
+
+@case
+def drive_gone_after_yes(w):
+    """The local folder is emptied between the yes and the run."""
+    _, p = deleted_too_many(w)
+    for n in w.names(w.local):
+        os.remove(f"{w.local}/{n}")
+    w.wanted.clear()
+    tray(w, f"request_run('job', approved='{p['id']}')")
+    w.idle()
+    w.expect(len(w.names(w.remote)) == 11, "nothing is deleted")
+    w.stop()
+
+
 @case
 def dry_run_option(w):
     w.cfg["rclone_options"]["dry_run"] = True

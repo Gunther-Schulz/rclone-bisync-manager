@@ -53,6 +53,9 @@ class SyncContext:
     max_cpu_usage_percent: int
     log_state: LogState
     state_store: Optional[SyncStateStore] = None
+    # Deletions the user has seen and approved (preview.Missing), and the max_delete that lets just them pass.
+    approved: Any = None
+    approved_percent: Optional[int] = None
 
 
 def build_sync_context(

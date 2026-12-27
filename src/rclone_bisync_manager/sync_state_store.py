@@ -19,6 +19,8 @@ class SyncState:
         self.resync_status = {}
         self.last_sync_times = {}
         self.next_run_times = {}
+        # job_key -> end of the last run that worked. last_sync_times is the last attempt.
+        self.last_good_times = {}
         # job_key -> hash of everything that affects which files are filtered out. When this
         # changes, previously-synced files drop out of rclone's listings and bisync would read
         # them as deletions -- so the job must resync before it syncs again.
@@ -34,6 +36,8 @@ class SyncState:
             self.resync_status[job_key] = resync_status
         if last_sync is not None:
             self.last_sync_times[job_key] = last_sync
+            if sync_status == "COMPLETED":
+                self.last_good_times[job_key] = last_sync
         if next_run is not None:
             self.next_run_times[job_key] = next_run
 
@@ -42,6 +46,9 @@ class SyncState:
             "sync_status": self.sync_status.get(job_key, "NONE"),
             "resync_status": self.resync_status.get(job_key, "NONE"),
             "last_sync": self.last_sync_times.get(job_key),
+            # Written since 0.4.0; before the first good run after the update a good last run still says it.
+            "last_good": self.last_good_times.get(job_key) or (
+                self.last_sync_times.get(job_key) if self.sync_status.get(job_key) == "COMPLETED" else None),
             "next_run": self.next_run_times.get(job_key)
         }
 
@@ -74,6 +81,7 @@ class SyncStateStore:
                         return out
                     self.sync_state.last_sync_times = parse_dt(state.get("last_sync_times"))
                     self.sync_state.next_run_times = parse_dt(state.get("next_run_times"))
+                    self.sync_state.last_good_times = parse_dt(state.get("last_good_times"))
                     self.sync_state.filter_fingerprints = state.get("filter_fingerprints", {})
                     self.sync_state.had_files = state.get("had_files", {})
             except (json.JSONDecodeError, UnicodeDecodeError):
@@ -108,6 +116,7 @@ class SyncStateStore:
                     "resync_status": self.sync_state.resync_status,
                     "last_sync_times": self._serialize_datetime_dict(self.sync_state.last_sync_times),
                     "next_run_times": self._serialize_datetime_dict(self.sync_state.next_run_times),
+                    "last_good_times": self._serialize_datetime_dict(self.sync_state.last_good_times),
                     "filter_fingerprints": self.sync_state.filter_fingerprints,
                     "had_files": self.sync_state.had_files,
                 }, f)
@@ -126,6 +135,7 @@ class SyncStateStore:
         self.sync_state.resync_status = {}
         self.sync_state.last_sync_times = {}
         self.sync_state.next_run_times = {}
+        self.sync_state.last_good_times = {}
         self.sync_state.filter_fingerprints = {}
         self.sync_state.had_files = {}
 

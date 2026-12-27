@@ -19,6 +19,8 @@ LOG_FILE_LOCATION = "log_file_location"
 SYNC_ERRORS = "sync_errors"
 CURRENT_CONFIG = "current_config"
 SYNC_JOBS = "sync_jobs"
+SYNC_STARTED = "sync_started"
+RCLONE_LOG_LOCATION = "rclone_log_location"
 
 # Per-job keys (inside sync_jobs[job_key])
 LAST_SYNC = "last_sync"
@@ -26,6 +28,11 @@ NEXT_RUN = "next_run"
 SYNC_STATUS = "sync_status"
 RESYNC_STATUS = "resync_status"
 HASH_WARNINGS = "hash_warnings"
+LAST_GOOD = "last_good"        # end of the last run that worked; last_sync is the last attempt
+LOCAL = "local"
+REMOTE = "remote"
+JOB_ERROR = "error"            # {kind, side, message, timestamp} of the last failure, or None
+BACKUPS = "backups"            # folder of the versions that resyncs replaced, once there is one
 
 # Error response keys
 STATUS = "status"
@@ -50,6 +57,8 @@ class StatusResponse(TypedDict, total=False):
     sync_errors: dict
     current_config: dict
     sync_jobs: dict[str, Any]
+    sync_started: str | None
+    rclone_log_location: str | None
     status: str
     message: str
     error: str | None

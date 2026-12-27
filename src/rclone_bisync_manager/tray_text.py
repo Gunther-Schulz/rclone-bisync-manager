@@ -1,0 +1,226 @@
+"""What the tray says: the daemon's status turned into words, symbols and buttons. No GTK in here."""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from rclone_bisync_manager import status_protocol as sp
+
+# A state is told by symbol, icon and word; colour only comes on top.
+SYMBOLS = {"bad": "✖", "wait": "⚠", "run": "⟳", "queue": "…", "new": "○", "ok": "✓"}
+NEEDS_USER = ("bad", "wait")
+
+_KINDS = {      # kind: (state, title in the window, short title in the menu)
+    "deletions": ("bad", "Stopped: too many deletions", "too many deletions"),
+    "lock": ("bad", "Stopped: still locked by an earlier run", "locked"),
+    "base": ("wait", "Waiting: the base folder is away", "base folder is away"),
+    "marker": ("wait", "Waiting: the access check failed", "access check failed"),
+    "rules": ("wait", "Waiting: the exclusion file is missing", "exclusion file missing"),
+    "old_rclone": ("bad", "Stopped: rclone is too old", "rclone is too old"),
+    "other": ("bad", "Failed", "failed"),
+}
+
+
+@dataclass
+class Job:
+    key: str
+    state: str
+    title: str                  # in the window
+    short: str                  # in the menu, after the name
+    text: str = ""
+    when: str = ""
+    actions: list = field(default_factory=list)     # (action, label, style or None), most fitting first
+    local: str = ""
+    backups: str = ""
+
+
+def when(iso, now=None):
+    """22:05, yesterday 22:05, tomorrow 06:00, 3 Dec 22:05"""
+    try:
+        t = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return ""
+    now = now or datetime.now()
+    clock = t.strftime("%H:%M")
+    days = (t.date() - now.date()).days
+    if days in (-1, 0, 1):
+        return {-1: "yesterday ", 0: "", 1: "tomorrow "}[days] + clock
+    return f"{t.day} {t.strftime('%b')}{'' if t.year == now.year else f' {t.year}'} {clock}"
+
+
+def _since(iso, now):
+    try:
+        s = max(0, int((now - datetime.fromisoformat(iso)).total_seconds()))
+    except (TypeError, ValueError):
+        return ""
+    return "" if s < 60 else f" for {s // 60} min" if s < 3600 else f" for {s // 3600} h {s % 3600 // 60} min"
+
+
+def job_view(key, job, status, now=None):
+    now = now or datetime.now()
+    good, tried, following = (when(job.get(k), now) for k in (sp.LAST_GOOD, sp.LAST_SYNC, sp.NEXT_RUN))
+    plan = f"next {following}" if following else "no schedule"
+    error = job.get(sp.JOB_ERROR)
+    failed = "FAILED" in (job.get(sp.SYNC_STATUS), job.get(sp.RESYNC_STATUS))
+    view = Job(key, "ok", "In sync", good or "in sync", "", ", ".join(x for x in (good, plan) if x),
+               [("run", "Sync now", None)], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "")
+    if error or failed:
+        kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
+        view.text = message or "The log says more."
+        view.when = ", ".join(x for x in (f"tried {when((error or {}).get('timestamp'), now) or tried}",
+                                          f"last good run {good}" if good else "no good run yet", plan) if x)
+        view.actions = [("run", "Try again", None)]
+        if kind == "empty":
+            here = error.get("side") == "local"
+            place = view.local if here else job.get(sp.REMOTE)
+            view.state = "wait"
+            view.title = f"Waiting: the {'folder' if here else 'other side'} is empty or away"
+            view.short = "folder is away" if here else "other side is away"
+            drive = error.get("missing_drive")
+            if drive:
+                view.text = (f"No drive is mounted at {drive}. Nothing was changed; the job goes on by itself once "
+                             f"it is back.")
+            else:
+                view.text = (f"{place} is empty or missing, but had files before. Is a drive not mounted? Nothing was "
+                             f"changed; the job goes on by itself once the files are back.")
+                view.actions.append(("fill", f"Fill it from {job.get(sp.REMOTE) if here else 'this computer'}…", None))
+        else:
+            view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
+            if kind == "deletions":
+                view.text = ("More files were deleted on one side than the limit max_delete allows. So nothing was "
+                             "deleted on the other side, and the job stands still until you decide."
+                             if "Nothing was deleted: " not in message else message)
+                view.actions = [("restore", "Bring the files back…", "suggested-action"),
+                                ("delete", "Delete them on the other side too…", "destructive-action")]
+    elif job.get(sp.HASH_WARNINGS):
+        view.state, view.title, view.short = "wait", "In sync, with a warning", "checksum warning"
+        view.text = str(job[sp.HASH_WARNINGS])
+    elif job.get(sp.RESYNC_STATUS, "NONE") in ("NONE", "IN_PROGRESS"):
+        view.state, view.title, view.short, view.when = "new", "Not synced yet", "not synced yet", plan
+        if job.get(sp.RESYNC_STATUS) == "IN_PROGRESS":
+            view.title = view.short = "Its first sync or a resync was cut off"
+            view.text = "The next run does it again."
+    if status.get(sp.CURRENTLY_SYNCING) == key:
+        view.state, view.title, view.short = "run", "Syncing" + _since(status.get(sp.SYNC_STARTED), now), "syncing"
+        view.text, view.when, view.actions = "", f"last good run {good}" if good else "", []
+        if key in (status.get(sp.QUEUED_PATHS) or []):
+            view.text = "Runs once more afterwards."
+    elif key in (status.get(sp.QUEUED_PATHS) or []):
+        view.state, view.title, view.short, view.actions = "queue", "Waiting its turn", "waiting its turn", []
+    return view
+
+
+def jobs_of(status, now=None):
+    jobs = (status or {}).get(sp.SYNC_JOBS) or {}
+    return [job_view(key, job, status, now) for key, job in jobs.items()]
+
+
+def headline(status, jobs, start_error=None):
+    if not status:
+        return "The daemon could not start" if start_error else "The daemon is not running"
+    if status.get(sp.SHUTTING_DOWN):
+        return "The daemon is stopping"
+    if status.get(sp.CONFIG_INVALID) or status.get(sp.IN_LIMBO):
+        return "The config file has an error" if status.get(sp.CONFIG_ERROR_MESSAGE) else "The daemon is starting"
+    count = sum(j.state in NEEDS_USER for j in jobs)
+    running = next((j.key for j in jobs if j.state == "run"), None)
+    parts = []
+    if count:
+        parts.append("1 job needs you" if count == 1 else f"{count} jobs need you")
+    if running:
+        parts.append(f"{running} is syncing")
+    if not jobs:
+        return "No active job in the config"
+    if not parts:
+        fresh = sum(j.state == "new" for j in jobs)
+        return f"{fresh} of {len(jobs)} jobs not synced yet" if fresh else "All in sync"
+    return ", ".join(parts)
+
+
+def files(n):
+    return "1 file" if n == 1 else f"{n} files"
+
+
+_WINNER = {"newer": "the newer one wins", "older": "the older one wins", "larger": "the larger one wins",
+           "smaller": "the smaller one wins", "path1": "the one on {remote} wins", "path2": "the one in {local} wins"}
+
+
+@dataclass
+class Question:
+    title: str
+    text: str
+    yes: str = ""               # empty: nothing to say yes to
+    destructive: bool = False
+    names: list = field(default_factory=list)       # (heading, names, number of all)
+    request: dict = field(default_factory=dict)     # for daemon_client.request_run
+
+
+def _place(p):
+    return "the system disk" if p.get("mounted_at") == "/" else f"the drive mounted at {p.get('mounted_at')}"
+
+
+def _names(p):
+    return [(f"Missing in {p['local']}", p.get("here") or [], p.get("here_count") or 0),
+            (f"Missing on {p['remote']}", p.get("there") or [], p.get("there_count") or 0)]
+
+
+def resync_question(key, p, purpose="resync"):
+    """purpose: resync, restore (bring files back) or fill (one side is empty). `p` is the daemon's preview."""
+    if p.get("missing_drive"):
+        return Question(f"The drive of {key} is not mounted",
+                        f"No drive is mounted at {p['missing_drive']}. A resync now would write the files onto the disk "
+                        f"below it. Mount the drive; the job then goes on by itself.")
+    local, remote = p["local"], p["remote"]
+    lines = []
+    if purpose == "fill":
+        lines.append(f"{local} lies on {_place(p)}. If another drive or share belongs to one of the two places and is "
+                     f"away, cancel: the files would be written to the wrong disk.")
+    back = [f"{files(n)} to {place}" for n, place in ((p.get("here_count"), local), (p.get("there_count"), remote)) if n]
+    lines.append(f"What is only on one side is copied to the other"
+                 + (f". That brings back {' and '.join(back)}." if back else "."))
+    winner = _WINNER.get(str(p.get("resync_mode")), f"rclone's resync_mode {p.get('resync_mode')} decides")
+    lines.append(f"Where the two sides have different versions of a file, {winner.format(local=local, remote=remote)}. "
+                 + (f"The version it replaces is kept in {p['backup']}." if p.get("backup") else
+                    "There is no place to keep the version it replaces, so the resync will refuse to start."))
+    lines.append("Nothing is deleted. Files deleted on purpose on one side only come back too.")
+    if p.get("problem"):
+        lines.append(f"How many files are missing could not be looked up: {p['problem']}.")
+    title, yes = {"fill": (f"Fill the empty side of {key}?", "Fill it"),
+                  "restore": (f"Bring the missing files of {key} back?", "Bring them back"),
+                  }.get(purpose, (f"Resync {key}?", "Resync"))
+    return Question(title, "\n\n".join(lines), yes, names=_names(p), request={"resync": True})
+
+
+def deletion_question(key, p):
+    if p.get("problem"):
+        return Question(f"The deletions of {key} cannot be shown", f"{p['problem']}.\n\nSo they cannot be approved here.")
+    here, there = p["here_count"], p["there_count"]
+    if not here and not there:
+        return Question(f"Nothing is missing in {key} any more", "The files are back on both sides. An ordinary sync is "
+                        "enough.", "Sync now")
+    lines = [f"{files(n)} of {p['total']} {'is' if n == 1 else 'are'} missing {at}, and will be deleted {other} too."
+             for n, at, other in ((here, f"in {p['local']}", f"on {p['remote']}"),
+                                  (there, f"on {p['remote']}", f"in {p['local']}")) if n]
+    lines.append("No copy is kept by this program. A renamed or moved file counts as missing under its old name.")
+    lines.append("If more files are missing when the run starts, nothing is deleted and you are asked again.")
+    n = here + there
+    return Question(f"Delete {files(n)} of {key} on the other side too?", "\n\n".join(lines),
+                    f"Delete {files(n)}", True, _names(p), {"approved": p["id"]})
+
+
+def stop_question(running):
+    return Question("Stop while a sync is running?",
+                    f"{running} is syncing. It gets 20 seconds to finish, then rclone is stopped. No file is lost by that; "
+                    f"the job goes on at its next run. No job is synced until the daemon runs again.",
+                    "Stop", True)
+
+
+def tail(path, limit=300_000):
+    """The end of a log file, whole lines only."""
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, 2)
+            f.seek(max(0, size - limit))
+            text = f.read().decode("utf-8", errors="replace")
+    except (OSError, TypeError):
+        return ""
+    return text.partition("\n")[2] if size > limit else text
