@@ -1,3 +1,18 @@
+# After a third reader's finds, 2026-12-27 (branch `review`, commit fe3e247)
+
+A third independent reader looked at the repairs of 2446322 only. No new silent loss by them, but:
+
+- **Never started (new fault of that commit):** a second job that backs the same local folder up to another, still
+  empty remote folder. The first job's listing was taken for its own.
+- **Still lost a file silently:** two filter files where the config spells the option once `filters-file` and once
+  `filters_file`. The repair had covered only one spelling.
+- **Still never started:** new jobs whose names differ only in vowel signs (Hindi, Thai), emoji, `+` or `#`.
+- **Still told as a failure:** `daemon stop` during a transfer.
+- An error after a good resync could be shown without its reason (unit test only).
+
+All repaired; its cases and those of the reader before are in `reader2_cases.py`: 38 cases, both settings, all KEPT.
+@@RUN@@
+
 # After another reader's finds, 2026-12-27 (branch `review`, commit 2446322)
 
 A second independent reader looked only at the last repairs and asked what they broke. Found and repaired, each

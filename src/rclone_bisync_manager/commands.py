@@ -29,6 +29,7 @@ from rclone_bisync_manager.sync import perform_sync_operations
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.utils import (
     check_and_create_lock_file,
+    start_guard_files,
     ensure_rclone_dir,
     handle_filter_changes,
     acquire_sync_lock,
@@ -57,7 +58,7 @@ def run_command(args, config_obj):
 
 
 def _bootstrap_for_daemon(args, config_obj):
-    """Setup logging, tools, dirs, filters before daemonize. Raises on failure."""
+    """Setup logging, tools, dirs before daemonize. Raises on failure."""
     config_obj.initialize_config(args)
     set_config(config_obj)
     ensure_log_file_path()
@@ -72,7 +73,6 @@ def _bootstrap_for_daemon(args, config_obj):
     print("Checking tools and directories...")
     verify_required_tools(["rclone"])
     ensure_rclone_dir()
-    handle_filter_changes()
     if not env_dir("HOME", ""):
         raise ValueError("Unable to determine home directory")
 
@@ -80,7 +80,7 @@ def _bootstrap_for_daemon(args, config_obj):
 def run_daemon_start(args, config_obj):
     """Bootstrap, lock, then run under DaemonContext. Never returns on success; returns 1 on failure."""
     try:
-        # --- Bootstrap: logging, tools, dirs, filters (no lock yet) ---
+        # --- Bootstrap: logging, tools, dirs (no lock yet) ---
         print("Initializing daemon...")
         _bootstrap_for_daemon(args, config_obj)
 
@@ -89,6 +89,8 @@ def run_daemon_start(args, config_obj):
         lock_fd, error_message = check_and_create_lock_file()
         if error_message:
             raise ValueError(f"Error: {error_message}")
+        # Only now: it writes the state, and a start that is refused would write into the running daemon's.
+        handle_filter_changes()
 
         # --- Daemonize: child runs run loop; parent exits ---
         print("Starting daemon process...")
@@ -115,7 +117,7 @@ def run_daemon_start(args, config_obj):
             stderr=sys.stderr,
             # Keep the open log file fd(s) alive across daemonization; otherwise
             # python-daemon closes them and all post-fork logging is silently lost.
-            files_preserve=log_files_to_preserve(),
+            files_preserve=log_files_to_preserve() + start_guard_files(),
         ):
             config_obj.args = args
             # --- Run loop: acquire lifecycle lock, state, threads, config load, main loop, shutdown ---

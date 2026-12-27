@@ -84,7 +84,7 @@ class World:
         with open(f"{p}/rclone/rclone.conf", "w") as f:
             f.write(self.rclone_conf)
         with open(f"{p}/rclone-bisync-manager/config.yaml", "w") as f:
-            json.dump(self.cfg, f, indent=1)      # JSON is YAML
+            json.dump(self.cfg, f, indent=1, ensure_ascii=False)      # JSON is YAML
 
     def cli(self, *args, wait=True, env=None):
         self.config()

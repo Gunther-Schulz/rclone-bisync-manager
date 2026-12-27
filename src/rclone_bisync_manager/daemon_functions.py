@@ -12,7 +12,7 @@ from rclone_bisync_manager.subprocess_executor import terminate_current_child
 
 # How long a sync in flight gets to finish on its own before shutdown stops rclone.
 SHUTDOWN_SYNC_GRACE_SECONDS = 20
-from rclone_bisync_manager.utils import check_and_create_lock_file, handle_filter_changes
+from rclone_bisync_manager.utils import check_and_create_lock_file, handle_filter_changes, release_start_guard
 from rclone_bisync_manager.sync import SAID, perform_sync_operations, tell_failure, tell_once
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.config import signal_handler
@@ -138,6 +138,7 @@ def daemon_main():
 
     # --- Acquire lifecycle lock (child; parent lock was for start serialization only) ---
     lock_fd, error_message = check_and_create_lock_file()
+    release_start_guard()
     if error_message:
         log_error(f"Error starting daemon: {error_message}")
         print(f"Error starting daemon: {error_message}")

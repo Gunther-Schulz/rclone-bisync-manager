@@ -121,3 +121,24 @@ def test_rclone_log_is_a_separate_file_beside_the_daemon_log():
     assert rclone != daemon_log
     assert os.path.dirname(rclone) == os.path.dirname(daemon_log)
     assert os.path.basename(rclone) == "rclone.log"
+
+
+def test_a_second_start_waits_until_the_daemon_has_taken_the_lock_over(tmp_path, monkeypatch):
+    """The process that took the lock ends by design; its lock is neither stale nor somebody else's."""
+    import fcntl
+    from rclone_bisync_manager import utils
+    path = tmp_path / "x.lock"
+    monkeypatch.setattr(utils, "get_lock_file_path", lambda: str(path))
+    monkeypatch.setattr(utils, "_starting", {})
+    fd, error = utils.check_and_create_lock_file()
+    assert error is None and utils.start_guard_files()
+    with open(str(path) + ".guard", "w") as other:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path.write_text("1")                    # the starter's PID, still alive when the daemon looks
+        utils._starting["pid"] = 1
+        fd2, error = utils.check_and_create_lock_file()
+        assert error is None and path.read_text() == str(os.getpid())
+        utils.release_start_guard()
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.close(fd), os.close(fd2)

@@ -5,8 +5,8 @@ try:
     from PIL import Image
     from cairosvg import svg2png
 except ImportError as e:
-    sys.exit(f"The tray needs libraries that are not installed ({e}). Install the package with its "
-             "extra \"tray\", see \"Installation\" in the README. The daemon works without them.")
+    sys.exit(f"The tray needs libraries that are not installed ({e}). See \"Installation\" in "
+             "the README for the packages of your distribution. The daemon works without them.")
 import json
 import time
 import subprocess

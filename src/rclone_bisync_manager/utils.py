@@ -134,10 +134,34 @@ def calculate_md5(file_path):
     return hash_md5.hexdigest()
 
 
+# `daemon start` takes the lock, forks, and the daemon takes it over. The guard is held from the first to the
+# last of these steps (a flock survives the fork), so that a second start waits instead of judging a half
+# written lock file, or one whose process has just ended by design. {"file": open file, "pid": who took the lock}
+_starting = {}
+
+
 def check_and_create_lock_file():
     """Check if daemon is already running and create lock file if not.
-    Returns (lock_fd, error_message) where lock_fd is None if already running.
-    Implements health checks and strong file locking for safety."""
+    Returns (lock_fd, error_message) where lock_fd is None if already running."""
+    if not _starting:
+        guard = open(get_lock_file_path() + ".guard", "w")
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        _starting.update(file=guard, pid=os.getpid())
+    return _check_and_create_lock_file()
+
+
+def start_guard_files():
+    """What a fork that closes files must leave open."""
+    return [_starting["file"]] if _starting else []
+
+
+def release_start_guard():
+    if _starting:
+        _starting["file"].close()
+        _starting.clear()
+
+
+def _check_and_create_lock_file():
     lock_file_path = get_lock_file_path()
 
     if os.path.exists(lock_file_path):
@@ -152,7 +176,7 @@ def check_and_create_lock_file():
                 # The lock itself is already held (fcntl locks are per-process); just hand back a
                 # usable descriptor.
                 return os.open(lock_file_path, os.O_RDWR), None
-            if psutil.pid_exists(pid):
+            if pid != _starting.get("pid") and psutil.pid_exists(pid):
                 process = psutil.Process(pid)
                 cmdline = ' '.join(process.cmdline()) if process.cmdline() else ''
                 if 'rclone-bisync-manager' in cmdline:
