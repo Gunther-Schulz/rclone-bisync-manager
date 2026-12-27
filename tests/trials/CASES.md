@@ -47,6 +47,8 @@ remote's change being the OLDER of the two unless said otherwise.
 | local-unmounted | synced; the local folder is empty (drive not mounted); two runs; the remote gets a change and a new file; one run; the drive is back; two runs | the remote's change and new file survive, no deletion | plain LOST silent: the empty folder is refilled by a resync, and the old drive then counts as the newer state |
 | remote-unmounted | the mirror image: remote empty, local gets a change and a new file | the local change and new file survive | plain LOST silent |
 | unmounted-owed (added after the first run) | local-unmounted, and a resync is owed when the drive is missing, here by a changed filter | as local-unmounted | both settings LOST silent: `resilient` does not help once a resync is owed |
+| empty-on-purpose (added before repair b) | the local folder is emptied; two runs; `sync --resync` | nothing is filled until asked for, then it is | KEPT with the repair |
+| empty-job (added before repair b) | both sides empty, two runs; the first file appears on the remote; two runs | the file arrives, no waiting | KEPT |
 | local-missing | synced; the local folder itself is gone; two runs | remote untouched; the user is told; no new folder is filled unasked | plain CHECK: folder is made and refilled |
 | unmounted-check-access | local-unmounted with `check_access` and markers | nothing happens while it is away, nothing lost | KEPT |
 | disk-full-local | synced; remote changes a file and adds more than fits; local disk full; run; space is made; two runs | nothing lost, told, syncs again | KEPT |

@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A resync could lose the remote's version of a file without a word.** Where both sides differed and the remote's version was the older one, it was overwritten; only local files had a backup. The remote's versions of files that differ are now copied to `<local_base_path>/.rclone-bisync-backups/<job>/<timestamp>-remote/` before a resync, and the notification names the replaced files of both sides. If they cannot be copied (no room, no connection), the resync does not start and you are told. A resync may therefore take longer and need local disk space.
 - **A job on the base folder itself (`local: .`) had no backup of files a resync replaced.** They now go to `~/.local/state/rclone-bisync-manager/backups/<job>/`. Where that lies inside a synced folder too, the resync does not start until `backup_dir1` and `backup_dir2` are set in the job's `resync_options`.
-
-## [Unreleased]
+- **With `resilient`, a job stood still after a change of the filters file, or when it had been empty.** rclone calls these errors retryable although only a resync helps; the job now resyncs.
+- **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Resync + Sync Now" in the tray).
 
 ## [0.4.0b6] - Beta (2026-12-27)
 

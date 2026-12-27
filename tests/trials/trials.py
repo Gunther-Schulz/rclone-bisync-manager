@@ -486,6 +486,22 @@ def unmounted_owed(w):
 
 
 @case
+def empty_on_purpose(w):
+    w.seed(); shutil.rmtree(w.local); os.mkdir(w.local)
+    w.sync(); w.sync()
+    w.sync("--resync", "job")
+    w.expect(len(w.names(w.local)) == 10, "filled again when asked for")
+
+
+@case
+def empty_job(w):
+    w.sync(); w.sync()
+    w.want("f01", w.put(w.remote, "f01", "f01", 5))
+    w.sync(); w.sync()
+    w.expect(w.names(w.local) == ["f01"], "the first file arrives")
+
+
+@case
 def local_missing(w):
     w.seed(); shutil.rmtree(w.local)
     a = w.sync(); b = w.sync()

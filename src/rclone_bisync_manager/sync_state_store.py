@@ -17,6 +17,9 @@ class SyncState:
         # changes, previously-synced files drop out of rclone's listings and bisync would read
         # them as deletions -- so the job must resync before it syncs again.
         self.filter_fingerprints = {}
+        # job_key -> did the job have files after its last successful run? Tells a drive that is not
+        # mounted from a job that was always empty. Not recorded by older versions.
+        self.had_files = {}
 
     def update_job_state(self, job_key, sync_status=None, resync_status=None, last_sync=None, next_run=None):
         if sync_status is not None:
@@ -66,6 +69,7 @@ class SyncStateStore:
                     self.sync_state.last_sync_times = parse_dt(state.get("last_sync_times"))
                     self.sync_state.next_run_times = parse_dt(state.get("next_run_times"))
                     self.sync_state.filter_fingerprints = state.get("filter_fingerprints", {})
+                    self.sync_state.had_files = state.get("had_files", {})
             except (json.JSONDecodeError, UnicodeDecodeError):
                 log_error("Error decoding sync_state.json. Initializing with empty state.")
                 self._initialize_empty_sync_state()
@@ -95,6 +99,7 @@ class SyncStateStore:
                     "last_sync_times": self._serialize_datetime_dict(self.sync_state.last_sync_times),
                     "next_run_times": self._serialize_datetime_dict(self.sync_state.next_run_times),
                     "filter_fingerprints": self.sync_state.filter_fingerprints,
+                    "had_files": self.sync_state.had_files,
                 }, f)
             os.replace(tmp_file, state_file)
         except OSError:
@@ -112,6 +117,7 @@ class SyncStateStore:
         self.sync_state.last_sync_times = {}
         self.sync_state.next_run_times = {}
         self.sync_state.filter_fingerprints = {}
+        self.sync_state.had_files = {}
 
     def _save_sync_errors(self):
         """Save sync_errors atomically (write to temp file then rename)."""

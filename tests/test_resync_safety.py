@@ -48,6 +48,7 @@ class FakeSyncState:
         self.sync_status = {"j1": "COMPLETED"}
         self.resync_status = {"j1": "COMPLETED"}
         self.last_sync_times = {}
+        self.had_files = {"j1": True}
 
     def update_job_state(self, key, sync_status=None, resync_status=None, last_sync=None):
         if sync_status is not None:
@@ -72,6 +73,7 @@ class FakeStore:
 
 
 def make_context(tmp_path, store):
+    (tmp_path / "job1").mkdir(exist_ok=True)
     job = SimpleNamespace(local="job1", rclone_remote="r", remote="job1",
                           rclone_options={}, bisync_options={}, resync_options={})
     return SimpleNamespace(
@@ -175,6 +177,13 @@ def test_missing_listings_need_a_resync_even_under_resilient():
     assert resync_verdict(MISSING_LISTINGS_RESILIENT) == "required"
 
 
+@pytest.mark.parametrize("why", ["filters file has changed (must run --resync): /f",
+                                 "empty prior Path1 listing: /c/a.path1.lst"])
+def test_other_aborts_no_retry_can_heal(why):
+    said = f"ERROR : Bisync critical error: {why}\n" + MISSING_LISTINGS_RESILIENT.splitlines()[-1]
+    assert resync_verdict(said) == "required"
+
+
 def test_missing_listings_schedule_a_resync(run_after_exit_7):
     store, _ = run_after_exit_7(MISSING_LISTINGS_RESILIENT)
     assert store.sync_state.resync_status["j1"] == "FAILED"
@@ -241,3 +250,57 @@ def test_failed_notification_is_logged(monkeypatch):
     monkeypatch.setattr("subprocess.run", lambda *a, **k: SimpleNamespace(returncode=1))
     sync.notify_user("t", "b")
     assert any("exit 1" in e for e in errors)
+
+
+# --- a side that is suddenly empty -------------------------------------------------------------
+
+@pytest.fixture
+def owed_resync(tmp_path, monkeypatch):
+    """One run of a job that owes a resync, with the given files on each side. Returns (rclone resyncs
+    started, notices, store)."""
+    def run(remote, local, force=False, **state):
+        sync.TOLD.clear()
+        store, started, notes = FakeStore(), [], []
+        store.sync_state.resync_status["j1"] = "FAILED"
+        for name, value in state.items():
+            setattr(store.sync_state, name, value)
+        ctx = make_context(tmp_path, store)
+        ctx.force_resync, ctx.exclusion_rules_file = force, None
+        ctx.rclone_log_file_path, ctx.redirect_rclone_log_output = str(tmp_path / "log"), False
+        monkeypatch.setattr(sync, "list_files", lambda path, *a: remote if path.startswith("r:") else local)
+        monkeypatch.setattr(sync, "copy_down", lambda *a: None)
+        monkeypatch.setattr(sync, "run_rclone_command", lambda args, c: started.append(args) or SimpleNamespace(
+            returncode=0, stdout="", stderr=""))
+        monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+        try:
+            perform_sync_operations("j1", context=ctx)
+        except sync.SyncError:
+            pass
+        return [a for a in started if "--resync" in a], notes, store
+    return run
+
+
+@pytest.mark.parametrize("remote,local", [(["a"], []), ([], ["a"])])
+def test_no_automatic_resync_onto_a_side_that_is_suddenly_empty(owed_resync, remote, local):
+    started, notes, store = owed_resync(remote, local)
+    assert not started and "not mounted" in notes[0]
+    assert store.sync_state.resync_status["j1"] == "FAILED"     # still owed
+
+
+def test_an_empty_side_is_filled_when_asked_for_or_new_or_always_empty(owed_resync):
+    assert owed_resync(["a"], [], force=True)[0]
+    assert owed_resync(["a"], [], sync_status={})[0]
+    assert owed_resync(["a"], [], had_files={"j1": False})[0]
+
+
+def test_a_missing_local_folder_is_not_made_anew(tmp_path, monkeypatch):
+    sync.TOLD.clear()
+    notes = []
+    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    ctx = make_context(tmp_path, FakeStore())
+    (tmp_path / "job1").rmdir()
+    for _ in range(2):
+        with pytest.raises(sync.SyncError):
+            perform_sync_operations("j1", context=ctx)
+    assert not (tmp_path / "job1").exists()
+    assert len(notes) == 1      # said once, not at every run
