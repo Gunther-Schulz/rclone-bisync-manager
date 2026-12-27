@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import unicodedata
 
+from rclone_bisync_manager.config import crossing_filters
 from rclone_bisync_manager.exceptions import SyncError
 
 # Options that mean something else, or nothing, to `rclone copy` and `rclone lsjson`. What is left
@@ -76,9 +77,8 @@ def list_files(path, options, filters_file, run):
 
 
 def hides_one_side(options):
-    """Is there a filter that can hide a file on one side and show it on the other? Names are the same
-    on both sides; size, age, hash and metadata are not."""
-    return any(_name(k).startswith(('min-', 'max-size', 'max-age', 'hash-filter', 'metadata-')) for k in options)
+    """Is there a filter that can hide a file on one side and show it on the other?"""
+    return bool(crossing_filters(options))
 
 
 def without_filters(options):

@@ -103,3 +103,9 @@ def test_sync_job_options_log_file_disallowed():
         }
         with pytest.raises(ValidationError):
             ConfigSchema(**data)
+
+
+def test_filters_that_can_hide_one_side_are_named():
+    from rclone_bisync_manager.config import crossing_filters
+    assert crossing_filters({"max_size": "1M"}, {"exclude": ["*.tmp"]}, None, {"min-age": "1d"}) == ["max-size", "min-age"]
+    assert crossing_filters({"max_delete": 5, "max_depth": 2, "max_lock": "2m"}) == []

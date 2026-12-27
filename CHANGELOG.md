@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`sync` exited 0 after a failed bisync.** It exits 1 now and names the jobs. One failed job no longer keeps the jobs after it from running.
 - **`dry_run` inside `rclone_options`, `bisync_options` or `resync_options` was dropped without a word and the job synced for real.** The job is a dry run now. If such a line is in your config, that job stops changing files until you remove it.
 - **A resync that became due while a sync was running was forgotten** when that sync ended (filters changed and reloaded in the middle of a run).
+- **Warning about size and age filters** (`max_size`, `min_age` ...) when the config is read: a file that crosses the limit on one side counts as deleted for rclone and can be overwritten. The README has a new section on what the manager does not protect you from.
 - **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Resync + Sync Now" in the tray).
 
 ## [0.4.0b6] - Beta (2026-12-27)

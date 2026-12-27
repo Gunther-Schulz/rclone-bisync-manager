@@ -252,13 +252,14 @@ class World:
         logs = f"{self.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs"
         log = "".join(self.read(os.path.join(logs, n)) for n in (os.listdir(logs) if os.path.isdir(logs) else []))
         result = "KEPT"
+        warned = "crosses such a limit" in shown + log
         for label, data in self.wanted.items():
             where = found.get(data, [])
             print(("kept    " if where else "LOST    ") + label, where)
             if not where:
                 f = label.split()[0]
                 word = re.compile(rf"(?<![\w.]){re.escape(f)}(?![\w])")
-                how = "told" if word.search(shown) else "log only" if word.search(log) else "silent"
+                how = "told" if word.search(shown) else "warned in advance" if warned else "log only" if word.search(log) else "silent"
                 result = f"LOST ({how}): {label}" if result == "KEPT" else f"{result}; ({how}) {label}"
             elif all("rclone-bisync-backups" in p or "/backups/" in p for p in where):
                 self.expect(re.search(rf"(?<![\w.]){re.escape(label.split()[0])}(?![\w])", shown),

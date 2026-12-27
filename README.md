@@ -252,6 +252,13 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 | Empty or missing side | always on | A job that had files is not resynced by itself while one side is empty or missing (a drive that is not mounted). It waits and tells you; ask for a resync yourself if the side is meant to be refilled. |
 | Resync backup | `<local_base_path>/.rclone-bisync-backups/<job>/<timestamp>/` and `.../<timestamp>-remote/` | Every file a resync replaces is kept: local ones are moved to the first folder (`--backup-dir2`), the remote's versions are copied to the second **before** the resync. If that copy fails, the resync does not start. A desktop notification names the files. Where a job is `local_base_path` itself, `~/.local/state/rclone-bisync-manager/backups/<job>/` is used. Old backups are never deleted for you. Set `backup_dir2` / `backup_dir1` in a job's `resync_options` to let rclone keep them elsewhere. |
 
+### What it does not protect you from
+
+- **Size and age filters** (`max_size`, `min_age` and the like). A file that crosses the limit on one side counts as deleted for rclone: it can be deleted on the other side, or be overwritten by the other side's version, without a backup. The manager warns about such filters when it reads the config. Filter by name (`exclude`) where you can.
+- **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
+- **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
+- **A lost `sync_state.json` while a drive is away.** The job then counts as new, and the empty folder is filled from the other side.
+
 If a job needs repairing, `force_resync` is almost always the thing you want — **not** `--force`.
 
 ### rclone_options / bisync_options / resync_options

@@ -2,6 +2,8 @@
 
 ## Development
 
+- [ ] **Idea: `--backup-dir2` on ordinary runs too**, so that no file a bisync deletes or overwrites is gone. Against it: every normal change and deletion would pile up a copy that nobody removes (a rule for removing them would be needed, which is a new way to lose files), it covers the local side only, and rclone does not back up a file that a size filter hides from it, which is the case it was thought for.
+
 - [ ] **Postponed:** Implement separate filter files per job.
 - [x] **False ERROR on every shutdown** (fixed in 0.4.0b5): `Error handling client request: [Errno 9] Bad file descriptor` after every "Daemon shutdown complete" — the server's cleanup closed connections a `handle_client` thread was still answering (reproduced by `test_shutdown_during_a_request_logs_no_error`). Shutdown now drains in-flight requests up to 2 s, then shuts connections down instead of closing them; an OSError during shutdown is INFO.
 - [x] **Tray status refactor:** Single source of truth for icon/menu; paint from poll thread’s stored status only (no UI re-fetch). `_get_status_path`, status window on open, and `start_daemon` “already running” now use `state.last_status` under lock. `get_daemon_status()` only used at startup to populate `last_status`.

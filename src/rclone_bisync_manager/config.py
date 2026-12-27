@@ -1,4 +1,5 @@
 import yaml
+import logging
 import os
 import hashlib
 from croniter import croniter
@@ -15,6 +16,15 @@ def _xdg_base(key: str, fallback_path: str) -> str:
 
 def get_state_dir() -> str:
     return os.path.join(_xdg_base('XDG_STATE_HOME', '~/.local/state'), 'rclone-bisync-manager')
+
+
+# Filters that can hide a file on one side only: names are the same on both, size and age are not.
+CROSSING_FILTERS = ('min-', 'max-size', 'max-age', 'hash-filter', 'metadata-')
+
+
+def crossing_filters(*option_groups) -> list:
+    names = {str(k).replace('_', '-') for group in option_groups for k in (group or {})}
+    return sorted(n for n in names if n.startswith(CROSSING_FILTERS))
 
 
 def get_default_config_file() -> str:
@@ -329,8 +339,20 @@ class Config:
             log_error(f"Configuration on disk is invalid: {error_message}")
             raise ValueError(error_message)
 
+        self._warn_about_crossing_filters()
         self._populate_status_file_paths()
         self._update_internal_fields(args)
+
+    def _warn_about_crossing_filters(self):
+        c = self._config
+        for key, job in c.sync_jobs.items():
+            found = crossing_filters(c.rclone_options, c.bisync_options, c.resync_options,
+                                     job.rclone_options, job.bisync_options, job.resync_options)
+            if found:
+                log_message(
+                    f"Job {key} filters by {', '.join(found)}. A file that crosses such a limit counts as "
+                    f"deleted for rclone: it can be deleted on the other side, or be overwritten by the other "
+                    f"side's version. Filter by name (exclude) where you can.", logging.WARNING)
 
     def _merge_cli_args(self, config_data, args):
         # -d can only turn dry-run ON. Assigning it unconditionally overwrote `dry_run: true`
