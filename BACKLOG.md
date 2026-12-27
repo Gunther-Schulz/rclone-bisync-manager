@@ -30,5 +30,6 @@ None of these loses a file.
 
 
 - [ ] **A request during a run is answered OK and dropped** (`handle_add_sync_request`), a resync from the tray too.
+- [ ] **A job that was always empty in 0.4.0b5, beside one with files, waits at its first file after the update**, and the message wrongly says that it had files. Once per job; a resync by hand helps.
 - [ ] **A second daemon starts with another `XDG_RUNTIME_DIR`.** rclone's lock kept the two apart.
 - [ ] Suspected, not shown: with `download_hash` on a remote that has times but no hashes, two versions of the same size and time are not told apart by the copy before a resync (copying everything would need the space of the whole remote); an rclone that hangs holds up all jobs without a notice; another program with the old PID is taken for the daemon; a job name with a slash.

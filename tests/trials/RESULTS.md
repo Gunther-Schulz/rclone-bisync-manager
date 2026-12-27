@@ -1,3 +1,22 @@
+# After a fifth reader's finds, 2026-12-27 (branch `review`, commit 28a4885)
+
+No name of a listing is guessed any more. Since 335b96a every job has a folder of its own for rclone's listings
+(`--workdir`); those of an older version are copied once and rclone picks its own. A fifth reader (952e38a, 335b96a)
+showed what that broke; its cases are in `reader4_cases.py` (18, both settings):
+
+- **Lost silently, new in 335b96a:** a job renamed while its drive is away; the manager's cache folder gone while the drive
+  is away; an old listing used again after a rename back, or after 0.4.0b5 had run in between (a restored file was deleted).
+- **Stopped or resynced without need:** the update with `cache_dir` or `RCLONE_CACHE_DIR`; another user's listing in rclone's
+  folder; a replaced file nobody can read; jobs `foto` and `foto.new`.
+- **Older:** the list of the other jobs' folders was always empty, so backups could lie inside another job.
+
+All repaired in 28a4885: the folder goes by the pair of synced folders, not by the job's name, and lies in rclone's own
+folder; a newer listing of the same name in the shared folder is taken. All cases on that commit, both settings:
+**370 runs, no silent loss.** Not KEPT: filter-hides-in-bisync (warned in advance), half-drive and half-drive-links (told),
+and the CHECKs add-sync-dropped, excluded-only-old, subfolder-webdav, two-jobs-one-folder, two-runtime-dirs, and new
+cyrillic-update-empty: a job always empty in 0.4.0b5, beside one with files, waits at its first file and says what to do.
+28a4885 itself was read by nobody but its author.
+
 # After a fourth reader's finds, 2026-12-27 (branch `review`, commit 952e38a)
 
 First the kind of fault was looked at that had come back twice: one option in two spellings or two places. Since
