@@ -6,6 +6,7 @@ from datetime import datetime
 from rclone_bisync_manager.subprocess_executor import (
     check_access_marker,
     execute_rclone_command,
+    rclone_problem,
     verify_required_tools,
 )
 from rclone_bisync_manager.exceptions import SyncError
@@ -267,6 +268,10 @@ def _perform(key, context):
     if not os.path.isdir(context.local_base_path):
         raise SyncError(f"{context.local_base_path} (local_base_path) is not there. Is a drive not mounted? "
                         f"Nothing was changed; the job goes on by itself once it is back.")
+
+    problem = rclone_problem()
+    if problem:
+        raise SyncError(problem)
 
     problem = rules_file_problem(context.exclusion_rules_file)
     if problem:

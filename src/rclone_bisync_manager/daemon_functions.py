@@ -211,8 +211,7 @@ def daemon_main():
         _run_main_loop(state, status_thread)
 
     except Exception as e:
-        error_message = f"Daemon crashed unexpectedly: {
-            str(e)}\n{traceback.format_exc()}"
+        error_message = f"Daemon crashed unexpectedly: {str(e)}\n{traceback.format_exc()}"
         log_error(error_message)
         write_crash_log(error_message)
         sys.exit(1)  # Child exit with failure code so "daemon start" / crash is reported as failure

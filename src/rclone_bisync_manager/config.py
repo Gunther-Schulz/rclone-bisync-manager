@@ -215,8 +215,7 @@ class ConfigSchema(OptionsValidatorMixin):
 
         for key, job in v.items():
             if not isinstance(key, str):
-                errors.append(f"Invalid job key: {
-                              key}. Job keys must be strings.")
+                errors.append(f"Invalid job key: {key}. Job keys must be strings.")
                 continue
 
             try:
@@ -224,15 +223,13 @@ class ConfigSchema(OptionsValidatorMixin):
                 required_keys = {'local', 'rclone_remote', 'remote'}
                 missing_keys = required_keys - set(job.keys())
                 if missing_keys:
-                    errors.append(f"Missing required keys in sync job '{
-                                  key}': {', '.join(missing_keys)}")
+                    errors.append(f"Missing required keys in sync job '{key}': {', '.join(missing_keys)}")
 
                 # Check for invalid keys
                 allowed_keys = set(SyncJobConfig.model_fields.keys())
                 invalid_keys = set(job.keys()) - allowed_keys
                 if invalid_keys:
-                    errors.append(f"Invalid keys found in sync job '{
-                                  key}': {', '.join(invalid_keys)}")
+                    errors.append(f"Invalid keys found in sync job '{key}': {', '.join(invalid_keys)}")
 
                 if not missing_keys and not invalid_keys:
                     validated_jobs[key] = SyncJobConfig(**job)
@@ -328,8 +325,7 @@ class Config:
             with open(self.config_file, 'r', encoding='utf-8', errors='replace') as f:
                 config_data = yaml.safe_load(f)
         except yaml.YAMLError as e:
-            error_message = f"Error parsing YAML in configuration file: {
-                str(e)}"
+            error_message = f"Error parsing YAML in configuration file: {str(e)}"
             log_error(error_message)
             raise ValueError(error_message)
 
@@ -436,10 +432,8 @@ class Config:
             return self.status_file_path[job_key]
         else:
             local_path = self._config.sync_jobs[job_key].local
-            remote_path = f"{self._config.sync_jobs[job_key].rclone_remote}:{
-                self._config.sync_jobs[job_key].remote}"
-            unique_id = hashlib.md5(f"{job_key}:{local_path}:{
-                                    remote_path}".encode()).hexdigest()
+            remote_path = f"{self._config.sync_jobs[job_key].rclone_remote}:{self._config.sync_jobs[job_key].remote}"
+            unique_id = hashlib.md5(f"{job_key}:{local_path}:{remote_path}".encode()).hexdigest()
             return os.path.join(self.cache_dir, f'{unique_id}.status')
 
     def check_config_changed(self):

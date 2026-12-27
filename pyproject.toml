@@ -9,7 +9,7 @@ description = "A daemon-based solution for automated, bidirectional synchronizat
 authors = [{ name = "Gunther Schulz" }]
 license = { file = "LICENSE" }
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 # For AUR: PKGBUILD uses Arch packages (see ARCH_AND_AUR_DEPENDENCIES.md). For pip on other distros, these are installed from PyPI.
 # What only the tray needs is in the extra "tray": PyGObject has no wheel for Linux and is compiled at install.
 dependencies = [

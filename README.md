@@ -96,29 +96,32 @@ If you ran an earlier version, four things changed on purpose:
 yay -S rclone-bisync-manager-git
 ```
 
-### Other Linux (pip)
+### Other Linux
 
-Install it into an environment of its own (most distros refuse `pip install` outside one):
+It needs **Python 3.10** and **rclone 1.66** or newer. Debian 12 and 13 and Ubuntu 22.04 and 24.04 ship an older rclone; there, install it [from rclone.org](https://rclone.org/install/). `rclone version` shows what you have.
+
+Install the program into an environment of its own (most distros refuse `pip install` outside one):
 
 ```bash
-python3 -m venv ~/.local/share/rclone-bisync-manager-venv
+python3 -m venv --system-site-packages ~/.local/share/rclone-bisync-manager-venv
 ~/.local/share/rclone-bisync-manager-venv/bin/pip install rclone-bisync-manager
-ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager ~/.local/bin/
+mkdir -p ~/.local/bin
+ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager* ~/.local/bin/
 ```
 
 This installs the daemon and the command line; nothing has to be compiled.
 
-**With the system tray:** ask for the extra `tray`. PyGObject is compiled during the install, so a
-compiler and some headers are needed first. On Fedora:
+**With the system tray:** install these packages of your distro first. `--system-site-packages` above lets the program use them.
 
-```bash
-sudo dnf install gcc pkgconf-pkg-config python3-devel cairo-devel cairo-gobject-devel \
-  gobject-introspection-devel gtk3 libappindicator-gtk3 libnotify
-~/.local/share/rclone-bisync-manager-venv/bin/pip install "rclone-bisync-manager[tray]"
-ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager-tray ~/.local/bin/
-```
+| Distro | Packages |
+|---|---|
+| Debian, Ubuntu | `python3-venv python3-gi python3-pil python3-cairosvg gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 gir1.2-notify-0.7 libnotify-bin` |
+| Fedora | `python3-gobject python3-pillow python3-cairosvg gtk3 libappindicator-gtk3 libnotify` |
+| openSUSE Leap 16 | `python313-gobject python313-Pillow python313-CairoSVG typelib-1_0-Gtk-3_0 typelib-1_0-AyatanaAppIndicator3-0_1 typelib-1_0-Notify-0_7 libnotify-tools` (and `python3.13` for the first command) |
 
-Other distros have the same packages under other names.
+Then start it with `rclone-bisync-manager-tray`. GNOME shows such icons only with the extension "AppIndicator and KStatusNotifierItem Support".
+
+Without `python3-venv` the first command fails on Debian and Ubuntu, also without the tray. `tests/distros/` holds the trials behind this section.
 
 ---
 

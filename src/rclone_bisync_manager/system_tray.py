@@ -36,8 +36,14 @@ NOTIFY_AVAILABLE = False
 try:
     import gi
     gi.require_version("Gtk", "3.0")
-    gi.require_version("AppIndicator3", "0.1")
-    from gi.repository import Gtk, GLib, AppIndicator3
+    from gi.repository import Gtk, GLib
+    try:
+        gi.require_version("AppIndicator3", "0.1")
+        from gi.repository import AppIndicator3
+    except (ImportError, ValueError):
+        # The same library under its newer name; Debian, Ubuntu and openSUSE have only this one.
+        gi.require_version("AyatanaAppIndicator3", "0.1")
+        from gi.repository import AyatanaAppIndicator3 as AppIndicator3
     APPINDICATOR_AVAILABLE = True
     try:
         gi.require_version("Notify", "0.7")
@@ -407,7 +413,7 @@ _STATUS_INNER_MARGIN = 10
 # Tray startup: log level default and main() dependency error
 _DEFAULT_LOG_LEVEL = "NONE"
 _LOG_LEVEL_CHOICES = ("NONE", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
-_ERR_TRAY_DEPS = "Tray requires AppIndicator3 + GTK3 + PyGObject. On Arch: libappindicator, gtk3, libnotify, python-gobject."
+_ERR_TRAY_DEPS = "The tray needs PyGObject, GTK 3 and AppIndicator3 (or AyatanaAppIndicator3). See \"Installation\" in the README for the packages of your distribution."
 
 # argparse: icon-style choices
 _ICON_STYLE_CHOICES = (1, 2)

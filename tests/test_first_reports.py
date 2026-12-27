@@ -72,3 +72,13 @@ def test_a_one_off_sync_leaves_dry_run_to_the_config_unless_asked(monkeypatch, f
 def test_a_test_run_does_not_reach_the_desktop():
     import shutil
     assert "home" in shutil.which("notify-send") and shutil.which("notify-send") != "/usr/bin/notify-send"
+
+
+@pytest.mark.parametrize("version,fits", [("v1.60.1-DEV", False), ("v1.66.0", True), ("v2.0.0", True), ("nonsense", True)])
+def test_a_too_old_rclone_is_named(tmp_path, monkeypatch, version, fits):
+    from rclone_bisync_manager import subprocess_executor as se
+    fake = tmp_path / "rclone"
+    fake.write_text(f"#!/bin/sh\necho rclone {version}\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    assert (se.rclone_problem() is None) == fits

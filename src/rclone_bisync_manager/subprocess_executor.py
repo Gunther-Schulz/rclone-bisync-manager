@@ -7,6 +7,7 @@ the codebase.
 
 import logging
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -292,6 +293,30 @@ def run_with_cpulimit(
         error_msg = f"Error running cpulimit: {e}"
         log_error(error_msg)
         raise SubprocessError(error_msg) from e
+
+
+# The first rclone whose bisync knows --resync-mode and --backup-dir2, without which a resync may lose files.
+MIN_RCLONE = (1, 66)
+_rclone_problem = {}
+
+
+def rclone_problem() -> Optional[str]:
+    """Why the installed rclone cannot be used, or None. Several distros ship one that is too old. Asked
+    again only when the program file has changed."""
+    path = shutil.which("rclone")
+    if not path:
+        return None         # execute_rclone_command says so
+    key = (path, os.stat(path).st_mtime_ns)
+    if key not in _rclone_problem:
+        try:
+            out = subprocess.run([path, "version"], capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        found = re.search(r"rclone v(\d+)\.(\d+)\S*", out or "")
+        _rclone_problem[key] = None if not found or (int(found[1]), int(found[2])) >= MIN_RCLONE else (
+            f"{found[0]} ({path}) is too old: version {MIN_RCLONE[0]}.{MIN_RCLONE[1]} or newer is needed. If your "
+            f"distribution has none, install it from https://rclone.org/install/")
+    return _rclone_problem[key]
 
 
 def execute_rclone_command(
