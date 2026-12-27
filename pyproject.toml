@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rclone-bisync-manager"
-version = "0.4.0b5"
+version = "0.4.0b6"
 description = "A daemon-based solution for automated, bidirectional synchronization of files using RClone"
 authors = [{ name = "Gunther Schulz" }]
 license = { file = "LICENSE" }
