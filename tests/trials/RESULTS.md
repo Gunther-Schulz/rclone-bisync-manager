@@ -7,8 +7,10 @@ or a filter hides a file, three times. No loss in any of these 138 runs. What is
 - **filter-hides-in-bisync, both settings, 3 of 3: LOST.** With `max_size`, `max_age` and the like, an
   ordinary bisync takes a file hidden on one side for deleted, and writes the other side's changed version
   over it, without backup or notice. Only the resync is repaired.
+  Later the same day: the config is read with a warning about such filters.
 - **half-drive, plain, 3 of 3: LOST** (example KEPT). Fewer files missing than `max_delete` allows (50 % by
   default) are deleted on the other side like any deletion.
+  Later the same day: a run that deletes many files says so, with their names.
 
 For the remote side the versions are copied down instead of using `--backup-dir1`: the copy needs no
 server-side move, no folder outside the job and no right to write there.

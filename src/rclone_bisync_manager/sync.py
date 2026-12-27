@@ -10,6 +10,7 @@ from rclone_bisync_manager.subprocess_executor import (
 )
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.logging_utils import log_message, log_error
+from rclone_bisync_manager.deletions import Watch
 from rclone_bisync_manager.resync_backup import (
     copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, option_args,
     save_hidden_local, settle, without_filters,
@@ -333,6 +334,7 @@ def bisync(key, remote_path, local_path, context):
 
     rclone_args = ['rclone', 'bisync', remote_path, local_path]
     rclone_args.extend(get_rclone_args('bisync', context))
+    watch = None if context.dry_run else watch_deletions(local_path, context)
 
     result = run_rclone_command(rclone_args, context)
     output = run_output(result, context, run_start)
@@ -344,7 +346,38 @@ def bisync(key, remote_path, local_path, context):
         reason=explain(output),
     )
     log_message(f"Bisync status for {local_path}: {sync_result}")
+    if watch and sync_result == "COMPLETED":
+        report_deletions(context.job_key, watch)
     return sync_result, result.returncode, output
+
+
+def watch_deletions(local_path, context):
+    options = {**context.rclone_options, **context.bisync_options,
+               **context.job.rclone_options, **context.job.bisync_options}
+    try:
+        return Watch(local_path, options)
+    except OSError as e:
+        log_error(f"Deletions of this run are not counted: {e}")
+        return None
+
+
+def report_deletions(key, watch):
+    """Say so when a run deleted many files; the log has every name."""
+    try:
+        found = watch.result()
+    except OSError as e:
+        log_error(f"Deletions of this run are not counted: {e}")
+        return
+    if not found:
+        return
+    parts = []
+    for names, gone, side in ((found[0], "locally", "the remote"), (found[1], "on the remote", "this computer")):
+        if names:
+            log_message(f"Bisync of {key} deleted on {side}, because gone {gone}: " + ", ".join(names),
+                        logging.WARNING)
+            parts.append(f"{len(names)} file(s) were gone {gone} and are now deleted on {side} too: {_some(names)}.")
+    notify_user(f"Sync of {key}: many files deleted", " ".join(parts) + " All names are in the log. If this was "
+                "not you (a drive that is only partly there?), stop the daemon before the next run.")
 
 
 def run_output(result, context, start):

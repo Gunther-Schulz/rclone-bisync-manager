@@ -387,6 +387,18 @@ def half_drive(w):
         w.want(f"f{i:02} on the remote", open(f"{w.remote}/f{i:02}", "rb").read())
         os.remove(f"{w.local}/f{i:02}")
     w.sync(); w.sync()
+    w.expect(w.setting == "example" or "many files deleted" in w.read(f"{ROOT}/notify.log"), "the deletion is told")
+
+
+@case
+def ordinary_work(w):
+    w.seed()
+    os.remove(f"{w.local}/f01"); os.mkdir(f"{w.local}/sub")
+    for i in range(5, 8):
+        os.rename(f"{w.local}/f{i:02}", f"{w.local}/sub/f{i:02}")
+    w.sync()
+    w.expect("sub/f05" in w.names(w.remote) or w.setting == "example", "the moved files arrive")
+    w.expect("many files" not in w.read(f"{ROOT}/notify.log"), "no notice for one deletion and a moved folder")
 
 
 @case

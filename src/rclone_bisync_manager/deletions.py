@@ -1,0 +1,73 @@
+"""Did a bisync delete more than usual? Read from rclone's own listings, before and after the run.
+
+A deletion below --max-delete is carried out without a word. That is right for ordinary work and wrong
+for a drive that is only partly there, and only the user can tell which of the two it was."""
+
+import glob
+import json
+import os
+import re
+
+MANY = 50           # files; from here on a run is worth a notice in a job of any size
+AT_LEAST = 3
+DEFAULT_MAX_DELETE = 50     # per cent, rclone's own
+
+_LINE = re.compile(r'^- +(-?\d+) (\S+) (\S+) (\S+) (".*")$')
+
+
+def _plain(text):
+    return re.sub(r'[^A-Za-z0-9]', '_', text).strip('_')
+
+
+def listing_file(local_path, options):
+    """rclone's listing of the job's last run. It is named after both paths; the remote's part depends on
+    the backend, so the local part decides, and the newest file where a job has had several remotes."""
+    options = {str(k).replace('_', '-'): v for k, v in options.items()}
+    cache = options.get('cache-dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
+        os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone')
+    folder = options.get('workdir') or os.path.join(cache, 'bisync')
+    ending = '.path2.lst'
+    found = [f for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
+             if _plain(os.path.basename(f)[:-len(ending)].split('..', 1)[1]) == _plain(os.path.abspath(local_path))]
+    return max(found, key=os.path.getmtime, default=None)
+
+
+def read_listing(path):
+    """{name: (size, time)} of the files in a listing."""
+    files = {}
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            m = _LINE.match(line.rstrip('\n'))
+            if m:
+                try:
+                    files[json.loads(m[5])] = (m[1], m[4])
+                except ValueError:
+                    pass    # a name with bytes JSON does not know; it is then missing before and after
+    return files
+
+
+class Watch:
+    """Made before a bisync; `result()` after it."""
+
+    def __init__(self, local_path, options):
+        self.path = listing_file(local_path, options)
+        self.before = read_listing(self.path) if self.path else {}
+        self.gone_locally = {n for n in self.before if not os.path.lexists(os.path.join(local_path, n))}
+        limit = {str(k).replace('_', '-'): v for k, v in options.items()}.get('max-delete')
+        try:
+            self.max_delete = min(int(limit), 100)
+        except (TypeError, ValueError):
+            self.max_delete = DEFAULT_MAX_DELETE
+
+    def result(self):
+        """(names deleted on the remote, names deleted locally) if together they are many, else None.
+        A renamed or moved file is not a deleted one: the same size and time turn up under another name."""
+        if not self.path or not os.path.exists(self.path):
+            return None
+        after = read_listing(self.path)
+        new = {after[n] for n in after if n not in self.before}
+        gone = sorted(n for n in self.before if n not in after and self.before[n] not in new)
+        # Half of what max_delete lets pass is no ordinary day in a small job.
+        if len(gone) < AT_LEAST or (len(gone) < MANY and len(gone) * 200 < self.max_delete * len(self.before)):
+            return None
+        return ([n for n in gone if n in self.gone_locally], [n for n in gone if n not in self.gone_locally])
