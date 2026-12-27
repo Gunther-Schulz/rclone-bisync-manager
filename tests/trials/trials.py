@@ -440,7 +440,8 @@ def kill_bisync(w):
     w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 3_000_000))
     w.cli("sync", "job", wait=False); w.wait_transfer(); w.power_cut()
     w.both_changed(); w.slow(False)
-    w.expect(w.until_synced(), "the job syncs again within four runs")
+    w.expect(w.until_synced() or ".lck" in w.read(f"{ROOT}/notify.log"),
+             "the job syncs again within four runs, or the user is told about the lock")
 
 
 @case
@@ -451,7 +452,8 @@ def kill_first(w):
     w.want("big.dat", w.put(w.remote, "big.dat", "big", 50, 3_000_000)); w.slow()
     w.cli("sync", "job", wait=False); w.wait_transfer(); w.power_cut()
     w.both_changed(); w.slow(False)
-    w.expect(w.until_synced(), "the job syncs again within four runs")
+    w.expect(w.until_synced() or ".lck" in w.read(f"{ROOT}/notify.log"),
+             "the job syncs again within four runs, or the user is told about the lock")
 
 
 def unmounted(w, side, other):

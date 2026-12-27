@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import traceback
 from datetime import datetime
 from rclone_bisync_manager.subprocess_executor import (
@@ -97,6 +98,33 @@ def tell_once(key, title, body):
         return
     TOLD[key] = (title, body)
     notify_user(title, body)
+
+
+def explain(output):
+    """What is the matter and what to do, for the aborts rclone reports with a misleading exit code
+    (its "1" means a wrong option as well as these). None where rclone's words say nothing known."""
+    text = output or ""
+    if "too many deletes" in text:
+        found = re.search(r"too many deletes \(([^)]*)\)", text)
+        return (f"More files were deleted on one side than max_delete allows{f' ({found[1]})' if found else ''}, "
+                f"so nothing was deleted on the other side and the job stands still. If the deletion is right, "
+                f"run it once with force ('Force Sync Now' in the tray or `sync JOB --force-bisync`). If not, put the "
+                f"files back, or do a resync: it copies them back from the other side.")
+    if "lock file found" in text or "another bisync run" in text:
+        found = re.search(r'rclone deletefile "([^"]+)"', text)
+        return (f"rclone's lock says that another run of this job is active or was cut off (power cut, crash). "
+                f"If no rclone is running any more, delete the lock file"
+                f"{' ' + found[1] if found else ''}. With `max_lock` in rclone_options it runs out by itself.")
+    if "mpty current Path" in text:
+        side = "remote" if "mpty current Path1" in text else "local"
+        return (f"The {side} folder is empty, but this job had files there. Is a drive not mounted? "
+                f"Nothing was changed.")
+    return None
+
+
+def last_words(output):
+    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+    return lines[-1] if lines else "it gave no reason"
 
 
 def expects_files(key, context):
@@ -220,6 +248,11 @@ def perform_sync_operations(key, context=None):
             if bisync_result == "COMPLETED":
                 RETRYABLE_STREAK.pop(key, None)
 
+            reason = explain(bisync_output)
+            if bisync_result != "COMPLETED" and (reason or bisync_code not in RESYNC_REQUIRED_EXIT_CODES):
+                tell_once(key, f"Sync of {key}: failed", reason or (
+                    f"rclone stopped with exit {bisync_code}: {last_words(bisync_output)}"))
+
             if bisync_result != "COMPLETED" and bisync_code in RESYNC_REQUIRED_EXIT_CODES:
                 verdict = resync_verdict(bisync_output)
                 if verdict == "required":
@@ -296,7 +329,8 @@ def bisync(key, remote_path, local_path, context):
     check_for_hash_warnings(key, context)
 
     sync_result = handle_rclone_exit_code(
-        result.returncode, local_path, "Bisync", store=context.state_store or get_sync_state_store()
+        result.returncode, local_path, "Bisync", store=context.state_store or get_sync_state_store(),
+        reason=explain(output),
     )
     log_message(f"Bisync status for {local_path}: {sync_result}")
     return sync_result, result.returncode, output
@@ -397,14 +431,17 @@ def resync(key, remote_path, local_path, context):
     rclone_args.extend(safety)
     log_message(f"Resync safety options for {key}: {' '.join(safety) or '(configured by the job)'}")
 
+    log_start = get_log_file_position(context)
     result = run_rclone_command(rclone_args, context)
+    reason = explain(run_output(result, context, log_start))
     sync_result = handle_rclone_exit_code(
-        result.returncode, local_path, "Resync", store=context.state_store or get_sync_state_store()
+        result.returncode, local_path, "Resync", store=context.state_store or get_sync_state_store(),
+        reason=reason,
     )
     log_message(f"Resync status for {local_path}: {sync_result}")
 
     if not context.dry_run:
-        report_resync(key, local_path, context, sync_result, safety, copies, stamp)
+        report_resync(key, local_path, context, sync_result, safety, copies, stamp, reason)
     return sync_result, result.returncode
 
 
@@ -445,9 +482,9 @@ def _some(names):
     return ", ".join(names[:5]) + (" ..." if len(names) > 5 else "")
 
 
-def report_resync(key, local_path, context, sync_result, safety, copies, stamp):
+def report_resync(key, local_path, context, sync_result, safety, copies, stamp, reason=None):
     """Tell the user which files a resync replaced, on both sides, and where the old versions are."""
-    parts = []
+    parts = [reason] if reason and sync_result != "COMPLETED" else []
     backup, replaced = list_backed_up_files(safety)
     for rel in replaced:
         log_message(f"Resync of {key} replaced local file {rel}; previous version in {backup}",
@@ -471,7 +508,11 @@ def report_resync(key, local_path, context, sync_result, safety, copies, stamp):
         parts.append(f"The remote's versions of files that differ are kept in {copies}.")
     elif _configured(context, "backup_dir1") is not None:
         parts.append(f"Replaced remote files, if any, were moved to {_configured(context, 'backup_dir1')}.")
-    notify_user(f"Resync of {key}: {sync_result}", " ".join(parts) or "No file was replaced.")
+    title, body = f"Resync of {key}: {sync_result}", " ".join(parts) or "No file was replaced."
+    if sync_result == "COMPLETED":
+        notify_user(title, body)
+    else:
+        tell_once(key, title, body)
 
 
 def get_rclone_args(operation_type, context):
@@ -543,7 +584,7 @@ def run_rclone_command(rclone_args, context):
     return result
 
 
-def handle_rclone_exit_code(result_code, local_path, sync_type, store=None):
+def handle_rclone_exit_code(result_code, local_path, sync_type, store=None, reason=None):
     """Return COMPLETED or FAILED; record/clear sync error in store. Uses get_sync_state_store() when store is None."""
     # rclone's documented exit codes (https://rclone.org/docs/#exit-code). 1 and 2 used to be
     # described as "non-critical, a rerun may be successful" and "critically aborted" -- neither
@@ -551,7 +592,7 @@ def handle_rclone_exit_code(result_code, local_path, sync_type, store=None):
     # user was invited to retry, forever.
     messages = {
         0: "completed successfully",
-        1: "Syntax or usage error (check the rclone options in your config).",
+        1: "stopped with an error; rclone's own words are in the log (a wrong option in the config is one cause).",
         2: "Error not otherwise categorised, please check the logs for more information.",
         3: "Directory not found, please check the logs for more information.",
         4: "File not found, please check the logs for more information.",
@@ -566,6 +607,9 @@ def handle_rclone_exit_code(result_code, local_path, sync_type, store=None):
         result_code,
         f"failed with an unknown error code {result_code}, please check the logs for more information.",
     )
+
+    if reason and result_code not in (0, 9):
+        message = f"stopped. {reason}"
 
     if store is None:
         store = get_sync_state_store()
@@ -629,7 +673,7 @@ def rotate_rclone_log_if_large(context, max_bytes=50 * 1024 * 1024):
 def get_log_file_position(context):
     """Byte offset into rclone's log to start scanning from after the next run."""
     log_file_path = context.rclone_log_file_path
-    if os.path.exists(log_file_path):
+    if log_file_path and os.path.exists(log_file_path):
         return os.path.getsize(log_file_path)
     return 0
 

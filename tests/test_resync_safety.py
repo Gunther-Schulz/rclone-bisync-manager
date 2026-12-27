@@ -304,3 +304,22 @@ def test_a_missing_local_folder_is_not_made_anew(tmp_path, monkeypatch):
             perform_sync_operations("j1", context=ctx)
     assert not (tmp_path / "job1").exists()
     assert len(notes) == 1      # said once, not at every run
+
+
+# --- why a job stands still --------------------------------------------------------------------
+
+@pytest.mark.parametrize("said,word", [
+    ('ERROR : Safety abort: too many deletes (>50%, 7 of 10) on Path2 "/l/". Run with --force', "7 of 10"),
+    ('ERROR : prior lock file found: /c/a.lck\nTip: rclone deletefile "/c/a.lck"', "/c/a.lck"),
+    ("ERROR : something new", "something new"),
+])
+def test_a_failed_bisync_is_explained_once(tmp_path, monkeypatch, said, word):
+    sync.TOLD.clear()
+    notes = []
+    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "bisync", lambda *a, **k: ("FAILED", 1, said))
+    store = FakeStore()
+    for _ in range(3):
+        perform_sync_operations("j1", context=make_context(tmp_path, store))
+    assert len(notes) == 1 and word in notes[0]
+    assert store.sync_state.resync_status["j1"] == "COMPLETED"
