@@ -1,3 +1,25 @@
+# After a fourth reader's finds, 2026-12-27 (branch `review`, commit 952e38a)
+
+First the kind of fault was looked at that had come back twice: one option in two spellings or two places. Since
+a6b46f4 the config turns every option name into one spelling, refuses an option written twice in one block, and one
+function says what a run gets. All cases on that commit: 300 runs, nothing new. Then a fourth independent reader over
+2446322..a6b46f4. Its cases, and one for jobs with the same listing, are in `reader3_cases.py` (13, both settings):
+
+- **Lost silently (older than these repairs):** with `copy_links`, `one_file_system` or a `local_...` option rclone names its
+  listing in another way. Many deletions were not told, and a drive that was away was not noticed once the state file was lost.
+- **Lost, with only the general warning:** a size filter changed in `bisync_options` while `resync_options` hold another
+  value (new for two spellings, older for one).
+- **Not named:** local files replaced by a resync that `daemon stop` or a crash cut off (killed-resync-local too).
+- **Never started:** a second job whose folder name rclone writes like the first one's (`Fotos 2024`, `Fotos_2024`, braces).
+  In 2446322 such jobs shared one listing and stood still with "too many deletes". Neither is synced now; the user is told why.
+
+All repaired. All cases once more on 952e38a, both settings: 326 runs, no silent loss. What is not KEPT:
+filter-hides-in-bisync (warned in advance), half-drive and half-drive-links (told), and the CHECKs add-sync-dropped,
+excluded-only-old, subfolder-webdav, two-jobs-one-folder, two-runtime-dirs. These last repairs had no reader of their own.
+
+**Still possible, the same kind of fault:** the name of a listing is rclone's; the manager guesses it where its state
+file does not know the job. Options in rclone's environment variables (`RCLONE_MAX_SIZE` ...) are not read.
+
 # After a third reader's finds, 2026-12-27 (branch `review`, commit fe3e247)
 
 A third independent reader looked at the repairs of 2446322 only. No new silent loss by them, but:
