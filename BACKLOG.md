@@ -32,4 +32,4 @@ None of these loses a file.
 - [ ] **A request during a run is answered OK and dropped** (`handle_add_sync_request`), a resync from the tray too.
 - [ ] **Local files replaced by a resync that was then killed are never named.** Their old versions are in the backup folder.
 - [ ] **A second daemon starts with another `XDG_RUNTIME_DIR`.** rclone's lock kept the two apart.
-- [ ] Suspected, not shown: an rclone that hangs holds up all jobs without a notice; another program with the old PID is taken for the daemon; a job name with a slash.
+- [ ] Suspected, not shown: with `download_hash` on a remote that has times but no hashes, two versions of the same size and time are not told apart by the copy before a resync (copying everything would need the space of the whole remote); an rclone that hangs holds up all jobs without a notice; another program with the old PID is taken for the daemon; a job name with a slash.

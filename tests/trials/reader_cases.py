@@ -295,11 +295,24 @@ def filters_file_vanishes(w):
     w.expect("later2" not in w.names(w.remote) and w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "a changed file is used"); w.stop()
 
 @case
+def download_hash_same_time(w):
+    """two versions of the same size and time, told apart only by reading them"""
+    w.cfg["rclone_options"].update(compare="size,modtime,checksum", download_hash=None); w.seed()
+    w.want("f01 on the remote", w.put(w.remote, "f01", "R version", 100)); w.want("f01 locally", w.put(w.local, "f01", "L version", 100))
+    w.sync("--resync", "job")
+
+@case
 def webdav_window(w):
-    w.cfg["rclone_options"]["modify_window"] = "1s"
+    """with the options the README names for a server that keeps no times"""
+    w.cfg["rclone_options"].update(modify_window="1s", compare="size,modtime,checksum", download_hash=None)
     for s in (w.local, w.remote): w.put(s, "f01", "f01", 1); w.put(s, "sub/x01", "x01", 1)
     w.serve("webdav"); w.sync(); w.sync(); w.put(w.local, "f02", "f02", 5); w.sync()
-    w.both_changed("f01"); w.sync(); w.expect("f02" in w.names(w.remote) and w.state()["sync"] == "COMPLETED", "the job syncs with modify_window")
+    w.both_changed("f01"); w.want("x01 of the same size", w.put(w.remote, "sub/x01", "X02", 90))
+    w.server_dies(); time.sleep(1); w.serve("webdav")      # a running one shows its old listing for a while
+    w.sync(); w.expect(w.read(f"{w.local}/sub/x01").strip() == w.read(f"{w.remote}/sub/x01").strip() == "X02", "a change of the same size arrives")
+    w.expect("f02" in w.names(w.remote) and w.state()["sync"] == "COMPLETED", "the job syncs with modify_window")
+    w.want("f02 on the remote, same size", w.put(w.remote, "f02", "R02", 100)); w.want("f02 locally", w.put(w.local, "f02", "L02", 200))
+    w.server_dies(); time.sleep(1); w.serve("webdav"); w.sync("--resync", "job")
 
 @case
 def missed_jobs_start(w):

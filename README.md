@@ -256,6 +256,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 
 - **Size and age filters** (`max_size`, `min_age` and the like, also `exclude_if_present` with the marker on one side only). A file that crosses the limit on one side counts as deleted for rclone: it can be deleted on the other side, or be overwritten by the other side's version, without a backup. The manager warns about such filters when it reads the config. Filter by name (`exclude`) where you can.
 - **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
+- **WebDAV servers without file times** (`vendor = other`). A change that leaves the size as it was is not seen; see [WebDAV](#5-webdav-options-it-needs).
 - **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
 
 If a job needs repairing, a resync is almost always the thing you want (`Resync + Sync Now` in the tray, or `rclone-bisync-manager sync JOB --resync`) — **not** `--force`.
@@ -347,14 +348,20 @@ look for that name instead.
 
 - Some backends (e.g. HiDrive) don’t allow writing at root. Use a writable subpath (e.g. `users/yourusername/MySync`).
 
-### 5. WebDAV: set `modify_window`
+### 5. WebDAV: options it needs
 
 ```yaml
 rclone_options:
   modify_window: 1s
+  # only for servers that keep no file times (vendor "other" in the rclone config):
+  compare: size,modtime,checksum
+  download_hash: null
 ```
 
-WebDAV servers keep file times in whole seconds. After a resync rclone notes the server's times for the local files too, takes all of them for changed at the next run and stops with "all files were changed". With `modify_window: 1s` it does not. Other options (`compare`, `resilient`) are no sure help. (Seen with rclone 1.76.1.)
+- **`modify_window: 1s`:** WebDAV keeps file times in whole seconds. After a resync rclone notes the server's times for the local files too, takes all of them for changed at the next run and stops with "all files were changed".
+- **`download_hash`:** with `vendor = other` rclone cannot tell a changed file of the same size from an unchanged one. It is not copied, and a later change on the other side overwrites it without a word. With `download_hash` rclone reads every file at every run to compare them, which takes time and traffic. `owncloud` as vendor keeps times and does not need it.
+
+(Tried with rclone 1.76.1 and its own WebDAV server.)
 
 ### 6. Optional: exclusion rules file
 
