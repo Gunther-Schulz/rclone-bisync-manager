@@ -30,7 +30,6 @@ from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.utils import (
     check_and_create_lock_file,
     start_guard_files,
-    ensure_rclone_dir,
     handle_filter_changes,
     acquire_sync_lock,
     daemon_is_running,
@@ -72,7 +71,6 @@ def _bootstrap_for_daemon(args, config_obj):
         print("Warning: Log file path not set or configuration not loaded properly.")
     print("Checking tools and directories...")
     verify_required_tools(["rclone"])
-    ensure_rclone_dir()
     if not env_dir("HOME", ""):
         raise ValueError("Unable to determine home directory")
 

@@ -30,7 +30,5 @@ None of these loses a file.
 
 
 - [ ] **A request during a run is answered OK and dropped** (`handle_add_sync_request`), a resync from the tray too.
-- [ ] **rclone's own environment variables** (`RCLONE_MAX_SIZE`, `RCLONE_FILTERS_FILE` ...) are a second place for options that the manager does not read, except for the folder of the listings: a changed filter there leads to no resync.
 - [ ] **A second daemon starts with another `XDG_RUNTIME_DIR`.** rclone's lock kept the two apart.
-- [ ] **The same two folders under a new job name, with one side empty, wait for a resync by hand**, because rclone's old listing says there were files. On purpose: after a loss of `sync_state.json` a drive that is away looks the same.
 - [ ] Suspected, not shown: with `download_hash` on a remote that has times but no hashes, two versions of the same size and time are not told apart by the copy before a resync (copying everything would need the space of the whole remote); an rclone that hangs holds up all jobs without a notice; another program with the old PID is taken for the daemon; a job name with a slash.

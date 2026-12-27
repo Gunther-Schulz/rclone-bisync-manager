@@ -429,17 +429,6 @@ def test_an_rclone_stopped_at_shutdown_is_no_failure(tmp_path, monkeypatch):
     sync.tell_once("j1", "t", "b")
 
 
-def test_a_second_job_on_a_synced_folder_is_new(tmp_path, monkeypatch):
-    from rclone_bisync_manager import config
-    ctx = make_context(tmp_path, FakeStore())
-    other = SimpleNamespace(local="job1/")
-    monkeypatch.setattr(config, "get_config", lambda: SimpleNamespace(_config=SimpleNamespace(sync_jobs={"j2": ctx.job, "o": other})))
-    state = SimpleNamespace(sync_status={"o": "COMPLETED"})
-    assert sync._shares_folder("j2", ctx, state)
-    state.sync_status = {}
-    assert not sync._shares_folder("j2", ctx, state)
-
-
 def test_a_resync_that_was_cut_off_names_the_local_files_at_the_next_one(tmp_path, monkeypatch):
     ctx, notes = make_context(tmp_path, FakeStore()), []
     monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
@@ -454,21 +443,3 @@ def test_a_resync_that_was_cut_off_names_the_local_files_at_the_next_one(tmp_pat
     assert (pending.parent / "T-cut-off" / "replaced").read_text() == "old" and not pending.exists()
     sync.report_cut_off("j1", str(local), ctx, "U")
     assert len(notes) == 1
-
-
-def test_jobs_rclone_cannot_tell_apart_are_found(tmp_path, monkeypatch):
-    from rclone_bisync_manager import config
-
-    def twin(local, remote, **options):
-        ctx = make_context(tmp_path, FakeStore())
-        ctx.job.local, ctx.job.remote = "Fotos {neu}", "Fotos {neu}"
-        other = SimpleNamespace(local=local, rclone_remote="r", remote=remote, rclone_options=options,
-                                bisync_options={}, resync_options={})
-        monkeypatch.setattr(config, "_config_ref", [SimpleNamespace(
-            _config=SimpleNamespace(sync_jobs={"j1": ctx.job, "two": other}))])
-        return sync.twin_job("j1", ctx)
-
-    assert twin("Fotos {alt}", "Fotos {alt}") == "two"
-    assert twin("Fotos {alt}", "Fotos {alt}", workdir="/w") is None
-    assert twin("Fotos {alt}", "Musik") is None
-    assert twin("Fotos {neu}", "Fotos {neu}/") is None, "the same folders twice are one job under two names"

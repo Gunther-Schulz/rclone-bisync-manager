@@ -1,6 +1,6 @@
 """Cases of a second reader, among them the update over 0.4.0b5. They need that version in /oldvenv and two
 builds of cpulimit in /opt (Dockerfile.old). Inside the container only: python3 reader_cases.py CASE SETTING"""
-import json, os, shutil, signal, subprocess, sys, time
+import glob, json, os, shutil, signal, subprocess, sys, time
 sys.path.insert(0, "/")
 import trials as T
 from trials import World
@@ -20,7 +20,8 @@ def run(w, how, *a):
     if how == "daemon": w.ask()
     else: w.sync(*a)
 def listings(w):
-    d = f"{w.env['XDG_CACHE_HOME']}/rclone/bisync"; return [f"{d}/{n}" for n in os.listdir(d)]
+    # rclone's shared folder (0.4.0b5) and the jobs' own
+    c = w.env['XDG_CACHE_HOME']; return [p for d in ("rclone/bisync", "rclone-bisync-manager/listings/*") for p in glob.glob(f"{c}/{d}/*")]
 def dlog(w):
     p = f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log"; return w.read(p)
 

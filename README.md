@@ -260,6 +260,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 - **Size and age filters** (`max_size`, `min_age` and the like, also `exclude_if_present` with the marker on one side only). A file that crosses the limit on one side counts as deleted for rclone: it can be deleted on the other side, or be overwritten by the other side's version, without a backup. The manager warns about such filters when it reads the config. Filter by name (`exclude`) where you can.
 - **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
 - **WebDAV servers without file times** (`vendor = other`). A change that leaves the size as it was is not seen; see [WebDAV](#5-webdav-options-it-needs).
+- **Filters in rclone's environment variables** (`RCLONE_MAX_SIZE`, `RCLONE_FILTERS_FILE` and the like). The manager does not read them: it does not warn about them, and a changed one leads to no resync. Put filters into the config.
 - **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
 
 If a job needs repairing, a resync is almost always the thing you want (`Resync + Sync Now` in the tray, or `rclone-bisync-manager sync JOB --resync`) — **not** `--force`.
@@ -269,6 +270,7 @@ If a job needs repairing, a resync is almost always the thing you want (`Resync 
 - **Global** – Apply to all jobs unless overridden.
 - **Per job** – Merge with or override global options.
 - **Disallowed keys** (reserved by the manager): `resync`, `bisync`, `log-file`. Do not put these in option dicts.
+- `workdir` is the folder in which every job gets a folder for rclone's listings; without it that is `~/.cache/rclone-bisync-manager/listings/`. If you run `rclone bisync` by hand on a job's folders, pass that job's folder as `--workdir`, so that both use the same listings and the same lock.
 - Names can be written with `_` or `-` (`max_size`, `max-size`); it is the same option. Twice in one block is an error.
 - Use `null` for flags that take no value (e.g. `recover: null`). See [rclone documentation](https://rclone.org/flags/).
 

@@ -10,7 +10,7 @@ from rclone_bisync_manager import sync
 
 def context(tmp_path):
     return SimpleNamespace(
-        rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None, dry_run=False, force_bisync=False,
+        job_key="j", rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None, dry_run=False, force_bisync=False,
         redirect_rclone_log_output=True, rclone_log_file_path=str(tmp_path / "state" / "logs" / "rclone.log"),
         max_cpu_usage_percent=100, job=SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={}))
 

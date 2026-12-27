@@ -19,14 +19,6 @@ def ensure_local_directory(local_path):
         log_message(f"Created local directory: {local_path}")
 
 
-def ensure_rclone_dir():
-    home = os.path.expanduser(env_dir("HOME", "~"))
-    rclone_dir = os.path.join(home, ".cache", "rclone", "bisync")
-    if not os.access(rclone_dir, os.W_OK):
-        os.makedirs(rclone_dir, exist_ok=True)
-        os.chmod(rclone_dir, 0o777)
-
-
 def compute_filter_fingerprint(job, cfg):
     """Hash everything that decides which files this job filters out.
 
