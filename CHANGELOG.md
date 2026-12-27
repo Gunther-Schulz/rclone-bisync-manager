@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A resync that became due while a sync was running was forgotten** when that sync ended (filters changed and reloaded in the middle of a run).
 - **Warning about size and age filters** (`max_size`, `min_age` ...) when the config is read: a file that crosses the limit on one side counts as deleted for rclone and can be overwritten. The README has a new section on what the manager does not protect you from.
 - **A notification when a run deleted many files** on one side: 50 or more, or at least 3 and half of the share that `max_delete` allows. All names are in the log. Renamed files do not count.
+- **A CPU limit hid failures on Debian and Ubuntu.** Their `cpulimit` always exits 0, so an aborted sync counted as completed. `cpulimit` now watches rclone instead of starting it.
+- **A full disk ended the daemon** at the next scheduled run. It goes on and tells you.
+- **Failures before rclone starts were only logged** (`check_access` markers missing, rclone not found). They are told and shown in the status.
+- **A missing `local_base_path` (drive not mounted) kept the daemon from starting, or in limbo after a reload.** It is no longer an error of the config: the jobs wait and go on when the folder is there.
+- **`sync JOB --resync`** without a second name was an ordinary run. It resyncs the named jobs.
 - **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Resync + Sync Now" in the tray).
 
 ## [0.4.0b6] - Beta (2026-12-27)

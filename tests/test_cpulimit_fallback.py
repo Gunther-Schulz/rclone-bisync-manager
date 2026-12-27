@@ -60,3 +60,13 @@ def test_invalid_cpulimit_percent_still_raises(monkeypatch):
     monkeypatch.setattr(se, "check_command_exists", lambda cmd: True)
     with pytest.raises(se.SubprocessError):
         se.execute_rclone_command(["rclone", "bisync"], cpulimit_percent=150)
+
+
+def test_cpulimit_watches_and_the_exit_code_stays_the_commands_own(tmp_path, monkeypatch):
+    """Debian's cpulimit prints into the output of what it starts and exits 0 whatever happened."""
+    fake = tmp_path / "cpulimit"
+    fake.write_text('#!/bin/sh\necho "Process 1 detected"\nexec sleep 60\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    result = se.run_with_cpulimit(["sh", "-c", "echo out; exit 7"], 50)
+    assert (result.returncode, result.stdout) == (7, "out\n")

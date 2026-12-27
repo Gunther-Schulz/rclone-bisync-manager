@@ -26,11 +26,14 @@ _current_child_lock = threading.Lock()
 _current_child: Optional[subprocess.Popen] = None
 
 
-def _run_tracked(command: List[str], timeout: Optional[float] = None) -> subprocess.CompletedProcess:
+def _run_tracked(command: List[str], timeout: Optional[float] = None,
+                 cpulimit_percent: Optional[int] = None) -> subprocess.CompletedProcess:
     """Run a command as a tracked child in its own process group.
 
-    Its own session means terminate_current_child() can signal the whole group, which matters when
-    cpulimit wraps rclone: signalling cpulimit alone would leave rclone running.
+    Its own session means terminate_current_child() can signal the whole group.
+
+    cpulimit watches the running process instead of starting it: some builds (Debian's) print into the
+    output of a command they start and always exit 0, so an aborted sync looked like a good one.
     """
     global _current_child
     proc = subprocess.Popen(
@@ -42,11 +45,22 @@ def _run_tracked(command: List[str], timeout: Optional[float] = None) -> subproc
     )
     with _current_child_lock:
         _current_child = proc
+    limiter = None
+    if cpulimit_percent:
+        try:
+            limiter = subprocess.Popen(
+                ["cpulimit", "-z", "-l", str(cpulimit_percent), "-p", str(proc.pid)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            log_error(f"cpulimit did not start, running without CPU limiting: {e}")
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     finally:
         with _current_child_lock:
             _current_child = None
+        if limiter is not None:
+            limiter.kill()
+            limiter.wait()
     return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
 
 
@@ -238,7 +252,7 @@ def run_with_cpulimit(
     cpulimit_percent: int,
     timeout: Optional[float] = None,
 ) -> subprocess.CompletedProcess:
-    """Run a command wrapped with cpulimit to limit CPU usage.
+    """Run a command with cpulimit watching it, to limit CPU usage.
     
     Args:
         command: List of command arguments
@@ -256,11 +270,8 @@ def run_with_cpulimit(
         log_error(error_msg)
         raise SubprocessError(error_msg)
     
-    cpulimit_command = ["cpulimit", f"--limit={cpulimit_percent}", "--"]
-    cpulimit_command.extend(command)
-
     try:
-        result = _run_tracked(cpulimit_command, timeout=timeout)
+        result = _run_tracked(command, timeout=timeout, cpulimit_percent=cpulimit_percent)
 
         # Return the CompletedProcess whatever the exit code: it is rclone's, and only the
         # caller can classify it. Raising here skipped handle_rclone_exit_code entirely, so a
