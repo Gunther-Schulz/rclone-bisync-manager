@@ -120,6 +120,7 @@ class World:
         """n files, synced once: the state every later step starts from."""
         for i in range(1, n + 1):
             self.put(self.remote, f"f{i:02}", f"f{i:02} first", i)
+        self.put(self.remote, "sub/deep/x01", "x01 the same on both sides", 1)     # a subfolder without a difference
         self.sync()
         assert self.names(self.local) == self.names(self.remote) and len(self.names(self.local)) >= n, "seed failed"
         assert self.state()["resync"] == "COMPLETED", "seed not COMPLETED"
@@ -245,7 +246,7 @@ class World:
                 continue
             for n in fs:
                 p = os.path.join(r, n)
-                if os.path.isfile(p) and os.path.getsize(p) < 20e6:
+                if os.path.isfile(p) and os.access(p, os.R_OK) and os.path.getsize(p) < 20e6:
                     with open(p, "rb") as f:
                         found.setdefault(f.read(), []).append(p)
         shown = self.read(f"{ROOT}/notify.log") + self.printed
@@ -295,10 +296,10 @@ def mass_delete(w):
         w.want(f"f{i:02} on the remote", open(f"{w.remote}/f{i:02}", "rb").read())
         os.remove(f"{w.local}/f{i:02}")
     first = w.sync()
-    w.expect(len(w.names(w.remote)) == 10, "the remote keeps all ten")
+    w.expect(len(w.names(w.remote)) == 11, "the remote keeps everything")
     w.expect(first.returncode != 0 or w.read(f"{ROOT}/notify.log").count("\n") > 1, "the user is told")
     w.sync()
-    w.expect(len(w.names(w.local)) == 3, "the deleted files do not come back unasked")
+    w.expect(len(w.names(w.local)) == 4, "the deleted files do not come back unasked")
 
 
 def first(w, r, l):
@@ -393,11 +394,11 @@ def half_drive(w):
 @case
 def ordinary_work(w):
     w.seed()
-    os.remove(f"{w.local}/f01"); os.mkdir(f"{w.local}/sub")
+    os.remove(f"{w.local}/f01"); os.mkdir(f"{w.local}/moved")
     for i in range(5, 8):
-        os.rename(f"{w.local}/f{i:02}", f"{w.local}/sub/f{i:02}")
+        os.rename(f"{w.local}/f{i:02}", f"{w.local}/moved/f{i:02}")
     w.sync()
-    w.expect("sub/f05" in w.names(w.remote) or w.setting == "example", "the moved files arrive")
+    w.expect("moved/f05" in w.names(w.remote) or w.setting == "example", "the moved files arrive")
     w.expect("many files" not in w.read(f"{ROOT}/notify.log"), "no notice for one deletion and a moved folder")
 
 
@@ -536,7 +537,7 @@ def empty_on_purpose(w):
     w.seed(); shutil.rmtree(w.local); os.mkdir(w.local)
     w.sync(); w.sync()
     w.sync("--resync", "job")
-    w.expect(len(w.names(w.local)) == 10, "filled again when asked for")
+    w.expect(len(w.names(w.local)) == 11, "filled again when asked for")
 
 
 @case
@@ -551,7 +552,7 @@ def empty_job(w):
 def local_missing(w):
     w.seed(); shutil.rmtree(w.local)
     a = w.sync(); b = w.sync()
-    w.expect(len(w.names(w.remote)) == 10, "remote untouched")
+    w.expect(len(w.names(w.remote)) == 11, "remote untouched")
     w.expect(a.returncode != 0 or b.returncode != 0, "the user is told")
     w.expect(not os.path.exists(w.local) or not w.names(w.local), "no new folder is filled unasked")
     os.makedirs(w.local, exist_ok=True)

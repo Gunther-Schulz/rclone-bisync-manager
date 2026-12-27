@@ -258,7 +258,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 - **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
 - **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
 
-If a job needs repairing, `force_resync` is almost always the thing you want — **not** `--force`.
+If a job needs repairing, a resync is almost always the thing you want (`Resync + Sync Now` in the tray, or `rclone-bisync-manager sync JOB --resync`) — **not** `--force`.
 
 ### rclone_options / bisync_options / resync_options
 

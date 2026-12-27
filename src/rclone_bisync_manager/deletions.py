@@ -16,19 +16,27 @@ _LINE = re.compile(r'^- +(-?\d+) (\S+) (\S+) (\S+) (".*")$')
 
 
 def _plain(text):
-    return re.sub(r'[^A-Za-z0-9]', '_', text).strip('_')
+    return re.sub(r'[^A-Za-z0-9]+', '_', text).strip('_')
 
 
-def listing_file(local_path, options, endings=('.path2.lst',)):
-    """rclone's listing of the job's last run. It is named after both paths; the remote's part depends on
-    the backend, so the local part decides, and the newest file where a job has had several remotes."""
+def listing_file(remote_path, local_path, options, endings=('.path2.lst',)):
+    """rclone's listing of the job's last run, or None. It is named after both paths. Two jobs can share a
+    local folder, so the remote's part must fit too: `remote:path` as in the config, or, where the remote is
+    an alias of something else, a name that at least ends with the path."""
     options = {str(k).replace('_', '-'): v for k, v in options.items()}
     cache = options.get('cache-dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
         os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone')
     folder = options.get('workdir') or os.path.join(cache, 'bisync')
-    found = [f for ending in endings for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
-             if _plain(os.path.basename(f)[:-len(ending)].split('..', 1)[1]) == _plain(os.path.abspath(local_path))]
-    return max(found, key=os.path.getmtime, default=None)
+    remote, _, path = remote_path.partition(':')
+    found, exact = [], []
+    for f in [f for ending in endings for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
+             if _plain(os.path.basename(f)[:-len(ending)].split('..', 1)[1]) == _plain(os.path.abspath(local_path))]:
+        first = _plain(re.sub(r'\{[^}]*\}', '', os.path.basename(f).split('..', 1)[0]))
+        if first == _plain(remote_path):
+            exact.append(f)
+        elif not f"{first}_".startswith(_plain(remote) + '_') and f"_{first}".endswith(f"_{_plain(path)}"):
+            found.append(f)
+    return max(exact or found, key=os.path.getmtime, default=None)
 
 
 def read_listing(path):
@@ -45,18 +53,18 @@ def read_listing(path):
     return files
 
 
-def had_files(local_path, options):
+def had_files(remote_path, local_path, options):
     """Were there files at the job's last run, by rclone's listing? None when there is no listing."""
     # After an abort rclone keeps the last good listing under the second name.
-    path = listing_file(local_path, options, ('.path2.lst', '.path2.lst-err'))
+    path = listing_file(remote_path, local_path, options, ('.path2.lst', '.path2.lst-err'))
     return bool(read_listing(path)) if path else None
 
 
 class Watch:
     """Made before a bisync; `result()` after it."""
 
-    def __init__(self, local_path, options):
-        self.path = listing_file(local_path, options)
+    def __init__(self, remote_path, local_path, options):
+        self.path = listing_file(remote_path, local_path, options)
         self.before = read_listing(self.path) if self.path else {}
         self.gone_locally = {n for n in self.before if not os.path.lexists(os.path.join(local_path, n))}
         limit = {str(k).replace('_', '-'): v for k, v in options.items()}.get('max-delete')

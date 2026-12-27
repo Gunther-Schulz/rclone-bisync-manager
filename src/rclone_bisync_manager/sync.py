@@ -145,6 +145,10 @@ def _job_options(context):
             **context.job.rclone_options, **context.job.bisync_options}
 
 
+def _remote(context):
+    return f"{context.job.rclone_remote}:{context.job.remote}"
+
+
 def expects_files(key, context):
     """Has this job been synced before, with files in it? A bisync result is only ever recorded after a
     first resync that worked. What the state does not know (written by an older version, or lost) rclone's
@@ -152,7 +156,8 @@ def expects_files(key, context):
     state = (context.state_store or get_sync_state_store()).sync_state
     known = state.had_files.get(key)
     if known is None:
-        known = had_files(os.path.join(context.local_base_path, context.job.local), _job_options(context))
+        known = had_files(_remote(context), os.path.join(context.local_base_path, context.job.local),
+                          _job_options(context))
     if known is None:
         known = key in state.sync_status
     return known
@@ -160,7 +165,7 @@ def expects_files(key, context):
 
 def remember_files(key, local_path, context):
     """Note whether the job has files now, as rclone sees them: excluded ones do not count."""
-    known = had_files(local_path, _job_options(context))
+    known = had_files(_remote(context), local_path, _job_options(context))
     store = context.state_store or get_sync_state_store()
     store.sync_state.had_files[key] = has_files(local_path) if known is None else known
 
@@ -411,7 +416,7 @@ def bisync(key, remote_path, local_path, context):
 
 def watch_deletions(local_path, context):
     try:
-        return Watch(local_path, _job_options(context))
+        return Watch(_remote(context), local_path, _job_options(context))
     except OSError as e:
         log_error(f"Deletions of this run are not counted: {e}")
         return None

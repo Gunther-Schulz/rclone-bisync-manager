@@ -28,7 +28,7 @@ def job(tmp_path, monkeypatch):
         for name, *_ in before:
             if name not in gone_locally:
                 (local / name).write_text("x")
-        watch = Watch(str(local), options or {})
+        watch = Watch("r:x", str(local), options or {})
         write(listing, after)
         return watch.result()
     return run
@@ -56,7 +56,7 @@ def test_a_renamed_folder_is_no_deletion(job):
 
 
 def test_no_listing_no_notice(tmp_path):
-    watch = Watch(str(tmp_path), {"workdir": str(tmp_path)})
+    watch = Watch("r:x", str(tmp_path), {"workdir": str(tmp_path)})
     assert watch.path is None and watch.result() is None
 
 
@@ -64,3 +64,16 @@ def test_names_are_unquoted(tmp_path):
     p = tmp_path / "l"
     p.write_text('-        2 - - 2026-12-27T10:49:03.845763460+0000 "q\\"u o.txt"\n')
     assert list(read_listing(str(p))) == ['q"u o.txt']
+
+
+def test_the_listing_of_another_job_with_the_same_local_folder_is_not_taken(tmp_path):
+    def find(remote_path):
+        found = listing_file(remote_path, "/l", {"workdir": str(tmp_path)})
+        return found and os.path.basename(found).split("..")[0]
+
+    for name in ("r_old_docs", "r{aB1x}_a_b", "mnt_x_photos"):
+        write(tmp_path / f"{name}..l.path2.lst", FILES)
+    assert find("r:docs") is None
+    assert find("r:old/docs") == "r_old_docs"
+    assert find("r:/a b/") == "r{aB1x}_a_b"
+    assert find("alias:photos") == "mnt_x_photos"

@@ -255,6 +255,7 @@ def two_jobs_one_folder(w):
     w.cli("sync"); w.cli("sync"); n = w.read("/t/notify.log")
     for i in range(1, 5): os.remove(f"{w.local}/f{i:02}")
     w.cli("sync"); print("  remotes:", len(w.names(w.remote)), len(w.names("/t/remote/second")))
+    w.expect(w.setting == "example" or len(w.names("/t/remote/second")) == 6, "a second job on the same folder starts by itself")
     w.expect("many files deleted" in w.read("/t/notify.log")[len(n):], "4 of 10 deleted on both remotes, told")
 
 @case
