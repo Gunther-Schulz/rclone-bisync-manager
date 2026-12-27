@@ -213,7 +213,7 @@ def test_no_backup_dir_inside_another_jobs_tree(tmp_path):
 def test_configured_backup_dir_is_reported_not_denied(tmp_path, monkeypatch):
     notes = []
     monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
-    monkeypatch.setattr(sync, "run_rclone_command", lambda args, ctx: SimpleNamespace(returncode=0, stderr=""))
+    monkeypatch.setattr(sync, "run_rclone_command", lambda args, ctx: SimpleNamespace(returncode=0, stderr="", stdout=""))
     ctx = make_context(tmp_path, FakeStore())
     ctx.job.resync_options = {"backup_dir2": "/elsewhere"}
     for attr in ("exclusion_rules_file", "rclone_log_file_path"):

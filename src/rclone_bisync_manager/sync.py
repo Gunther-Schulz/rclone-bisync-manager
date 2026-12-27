@@ -7,7 +7,11 @@ from rclone_bisync_manager.subprocess_executor import (
     execute_rclone_command,
     verify_required_tools,
 )
+from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.logging_utils import log_message, log_error
+from rclone_bisync_manager.resync_backup import (
+    copy_down, list_files, on_both_sides, option_args, settle,
+)
 from rclone_bisync_manager.utils import ensure_local_directory
 from rclone_bisync_manager.sync_state_store import get_sync_state_store
 
@@ -107,7 +111,7 @@ def resolve_access_check(context):
 
 def perform_sync_operations(key, context=None):
     """Run resync/bisync for one job. Requires context (from build_sync_context); force flags come from context.force_bisync/context.force_resync. Caller should set config_obj._last_log_position = context.log_state.last_log_position after return."""
-    from rclone_bisync_manager.exceptions import SyncError, ValidationError
+    from rclone_bisync_manager.exceptions import ValidationError
 
     if context is None:
         raise ValidationError("perform_sync_operations requires context.")
@@ -148,7 +152,11 @@ def perform_sync_operations(key, context=None):
         if context.force_resync or resync_status in RESYNC_PENDING_STATES:
             log_message(f"Initiating resync for {key}. Force resync: {context.force_resync}, Resync status: {resync_status}")
             write_status(key, resync_status="IN_PROGRESS", context=context)
-            resync_result, _ = resync(key, remote_path, local_path, context)
+            try:
+                resync_result, _ = resync(key, remote_path, local_path, context)
+            except SyncError:
+                write_status(key, resync_status="FAILED", context=context)     # still owed
+                raise
             write_status(key, resync_status=resync_result, context=context)
 
             if resync_result == "COMPLETED" and context.dry_run:
@@ -269,46 +277,39 @@ def _configured_job_paths(context):
         return []
 
 
+def _resync_options(context):
+    return {**context.rclone_options, **context.resync_options,
+            **context.job.rclone_options, **context.job.resync_options}
+
+
+def _configured(context, name):
+    """The value a resync option has in the config, in either spelling; None when not set."""
+    return {str(k).replace('-', '_'): v for k, v in _resync_options(context).items()}.get(name)
+
+
+def backup_folder(key, local_path, context, job_paths=None):
+    """The job's folder for files a resync replaces: under local_base_path but outside every job's
+    path. rclone refuses a backup dir inside the job it resyncs, and one inside any job's tree would
+    be synced up as data. None where a job's path contains it (a job at the base path)."""
+    backup = os.path.realpath(os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME, key))
+    paths = [local_path] + list(job_paths if job_paths is not None else _configured_job_paths(context))
+    containing = [p for p in map(os.path.realpath, paths) if os.path.commonpath([backup, p]) == p]
+    if containing:
+        log_error(f"Resync of {key}: job path {containing[0]} contains {backup}.")
+        return None
+    return backup
+
+
 def resync_safety_args(key, local_path, context, stamp, job_paths=None):
-    """--resync-mode and --backup-dir2 for a resync, unless the job's options already set them.
-
-    The backup directory is per job and per run, under local_base_path but outside every job's
-    path: rclone refuses a backup dir inside the job it resyncs, and one inside any job's tree
-    would be synced up as data. Where a job's path contains it (a job at the base path), the
-    resync runs without a backup dir rather than abort or upload backups."""
-    merged = {
-        str(k).replace('-', '_'): v
-        for k, v in {
-            **context.rclone_options,
-            **context.resync_options,
-            **context.job.rclone_options,
-            **context.job.resync_options,
-        }.items()
-    }
+    """--resync-mode and --backup-dir2 for a resync, unless the job's options already set them."""
     args = []
-    if "resync_mode" not in merged:
+    if _configured(context, "resync_mode") is None:
         args.extend(["--resync-mode", RESYNC_DEFAULT_MODE])
-    if "backup_dir2" not in merged:
-        backup = os.path.realpath(
-            os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME, key, stamp))
-        paths = [local_path] + list(job_paths if job_paths is not None else _configured_job_paths(context))
-        containing = [p for p in (os.path.realpath(p) for p in paths)
-                      if os.path.commonpath([backup, p]) == p]
-        if containing:
-            log_error(f"Resync of {key}: job path {containing[0]} contains {backup}; "
-                      f"no backup dir for replaced local files on this run.")
-        else:
-            args.extend(["--backup-dir2", backup])
+    if _configured(context, "backup_dir2") is None:
+        backup = backup_folder(key, local_path, context, job_paths)
+        if backup:
+            args.extend(["--backup-dir2", os.path.join(backup, stamp)])
     return args
-
-
-def _configured_backup_dir2(context):
-    for options in (context.job.resync_options, context.job.rclone_options,
-                    context.resync_options, context.rclone_options):
-        for k, v in options.items():
-            if str(k).replace('-', '_') == "backup_dir2":
-                return v
-    return None
 
 
 def list_backed_up_files(args):
@@ -329,7 +330,9 @@ def resync(key, remote_path, local_path, context):
     log_message(f"Resync started for {local_path} at {datetime.now()}" +
                 (" - Performing a dry run" if context.dry_run else ""))
 
-    safety = resync_safety_args(key, local_path, context, datetime.now().strftime("%Y%m%d_%H%M%S"))
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safety = resync_safety_args(key, local_path, context, stamp)
+    copies = None if context.dry_run else keep_remote_versions(key, remote_path, local_path, context, stamp)
     rclone_args = ['rclone', 'bisync', remote_path, local_path, '--resync']
     rclone_args.extend(get_rclone_args('resync', context))
     rclone_args.extend(safety)
@@ -342,22 +345,72 @@ def resync(key, remote_path, local_path, context):
     log_message(f"Resync status for {local_path}: {sync_result}")
 
     if not context.dry_run:
-        backup, replaced = list_backed_up_files(safety)
-        for rel in replaced:
-            log_message(f"Resync of {key} replaced local file {rel}; previous version in {backup}",
-                        logging.WARNING)
-        if replaced:
-            body = (f"{len(replaced)} local file(s) replaced; previous versions kept in {backup}: "
-                    + ", ".join(replaced[:5]) + (" ..." if len(replaced) > 5 else ""))
-        elif backup:
-            body = "No local file was replaced."
-        elif _configured_backup_dir2(context):
-            body = f"Replaced local files, if any, were moved to {_configured_backup_dir2(context)}."
-        else:
-            body = "Replaced local files were not backed up (see the daemon log)."
-        notify_user(f"Resync of {key}: {sync_result}", body)
-
+        report_resync(key, local_path, context, sync_result, safety, copies, stamp)
     return sync_result, result.returncode
+
+
+def keep_remote_versions(key, remote_path, local_path, context, stamp):
+    """Copy down every remote file the resync may replace. Returns the folder, or None when the job
+    sets its own backup_dir1. Raises when it cannot be done: then there is no resync."""
+    if _configured(context, "backup_dir1") is not None:
+        return None
+    root = backup_folder(key, local_path, context)
+    if root is None:
+        return None
+    options = _resync_options(context)
+
+    def run(args):
+        return run_rclone_command(args, context)
+
+    folder = os.path.join(root, "remote-pending")
+    try:
+        remote_files = list_files(remote_path, options, context.exclusion_rules_file, run)
+        local_files = list_files(local_path, options, context.exclusion_rules_file, run)
+        copy_down(remote_path, local_path, on_both_sides(remote_files, local_files), options,
+                  folder, os.path.join(root, f"{stamp}-remote-earlier"), run)
+    except (SyncError, OSError) as e:
+        msg = (f"Not started, nothing was changed: the remote's versions of files that differ on both "
+               f"sides have to be saved first, and that failed ({e}). The next run tries again.")
+        notify_user(f"Resync of {key}: waiting", msg)
+        raise SyncError(msg)
+    return folder
+
+
+def _some(names):
+    return ", ".join(names[:5]) + (" ..." if len(names) > 5 else "")
+
+
+def report_resync(key, local_path, context, sync_result, safety, copies, stamp):
+    """Tell the user which files a resync replaced, on both sides, and where the old versions are."""
+    parts = []
+    backup, replaced = list_backed_up_files(safety)
+    for rel in replaced:
+        log_message(f"Resync of {key} replaced local file {rel}; previous version in {backup}",
+                    logging.WARNING)
+    if replaced:
+        parts.append(f"{len(replaced)} local file(s) replaced; previous versions kept in {backup}: "
+                     + _some(replaced))
+    elif not backup and _configured(context, "backup_dir2") is not None:
+        parts.append(f"Replaced local files, if any, were moved to {_configured(context, 'backup_dir2')}.")
+    elif not backup:
+        parts.append("Replaced local files were not backed up (see the daemon log).")
+
+    if copies and sync_result == "COMPLETED":
+        final = os.path.join(os.path.dirname(copies), f"{stamp}-remote")
+        remote_replaced = settle(copies, final, local_path)
+        for rel in remote_replaced:
+            log_message(f"Resync of {key} replaced remote file {rel}; previous version in {final}",
+                        logging.WARNING)
+        if remote_replaced:
+            parts.append(f"{len(remote_replaced)} remote file(s) replaced; previous versions kept in "
+                         f"{final}: " + _some(remote_replaced))
+    elif copies and os.path.isdir(copies):
+        parts.append(f"The remote's versions of files that differ are kept in {copies}.")
+    elif _configured(context, "backup_dir1") is not None:
+        parts.append(f"Replaced remote files, if any, were moved to {_configured(context, 'backup_dir1')}.")
+    elif not copies:
+        parts.append("Replaced remote files were not backed up (see the daemon log).")
+    notify_user(f"Resync of {key}: {sync_result}", " ".join(parts) or "No file was replaced.")
 
 
 def get_rclone_args(operation_type, context):
@@ -397,18 +450,7 @@ def get_rclone_args(operation_type, context):
     else:
         merged_options.pop('force', None)
 
-    for opt_key, opt_value in merged_options.items():
-        option_key = f"--{str(opt_key).replace('_', '-')}"
-        if opt_value is None:
-            args.append(option_key)
-        elif isinstance(opt_value, bool):
-            if opt_value:
-                args.append(option_key)
-        elif isinstance(opt_value, list):
-            for item in opt_value:
-                args.extend([option_key, str(item)])
-        else:
-            args.extend([option_key, str(opt_value)])
+    args.extend(option_args(merged_options))
 
     if context.exclusion_rules_file and os.path.exists(context.exclusion_rules_file):
         # --filters-file, not --exclude-from: bisync hashes the filters file and aborts if it

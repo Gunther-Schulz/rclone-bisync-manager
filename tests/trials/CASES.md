@@ -37,6 +37,9 @@ remote's change being the OLDER of the two unless said otherwise.
 | filters-file | synced; both changed; the filters file is changed while the daemon runs, no reload; two runs | both versions kept | LOST silent |
 | filter-reload-midrun | daemon syncs a big file; meanwhile a file grows over 1M and `max_size: 1M` is set and reloaded; one more run | the resync that is owed is not forgotten; the remote's copy is not deleted | CHECK: the running sync overwrites the note, the remote's copy is deleted |
 | manual-resync | synced; both changed; `sync --resync` | both versions kept | LOST silent |
+| remote-root (added before the repairs) | manual-resync over SFTP, the job is the remote's root folder | both versions kept | KEPT with the repair |
+| stop-resync (added before the repairs) | synced; both changed; the daemon is stopped in the middle of an owed resync, after the remote's version was replaced; start, two runs | both versions kept, the notice names the file though an earlier run replaced it | KEPT with the repair |
+| backup-no-room (added before the repairs) | manual-resync, the local disk has no room for the copy of the remote's version | no resync, both versions stay where they are, told | KEPT with the repair |
 | stop-bisync | daemon stopped while a bisync uploads; both changed; start, two runs | nothing lost, the job syncs again | plain LOST silent, example KEPT |
 | kill-bisync | manager and rclone killed (power cut) while a bisync uploads; both changed; up to four runs | nothing lost, the job syncs again or the user is told | plain LOST silent, example KEPT |
 | kill-first | killed during the first resync; both changed; up to four runs | nothing lost, the job syncs again or the user is told | plain: stuck on rclone's lock |

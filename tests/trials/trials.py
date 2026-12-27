@@ -260,6 +260,9 @@ class World:
                 word = re.compile(rf"(?<![\w.]){re.escape(f)}(?![\w])")
                 how = "told" if word.search(shown) else "log only" if word.search(log) else "silent"
                 result = f"LOST ({how}): {label}" if result == "KEPT" else f"{result}; ({how}) {label}"
+            elif all("rclone-bisync-backups" in p or "/backups/" in p for p in where):
+                self.expect(re.search(rf"(?<![\w.]){re.escape(label.split()[0])}(?![\w])", shown),
+                            f"the user is told where {label} is")
         if self.failed:
             result = ("CHECK: " if result == "KEPT" else result + " | also: ") + "; ".join(self.failed)
         print("--- local:", self.names(self.local))
@@ -378,6 +381,36 @@ def filter_reload_midrun(w):
 @case
 def manual_resync(w):
     w.seed(); w.both_changed(); w.sync("--resync", "job")
+
+
+@case
+def remote_root(w):
+    w.remote = w.remote_root
+    w.job["remote"] = ""
+    w.serve("sftp"); w.seed(); w.both_changed(); w.sync("--resync", "job")
+
+
+@case
+def stop_resync(w):
+    w.seed(); w.both_changed(); w.slow()
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 12_000_000))
+    w.job["rclone_options"] = {"exclude": ["*.other"]}
+    w.daemon(); w.ask(wait=False); w.wait_transfer(); w.stop()
+    print("  f01 on the remote now:", w.read(f"{w.remote}/f01").strip(), "|", w.state())
+    w.want("f04 changed on the remote after that", w.put(w.remote, "f04", "f04 later", 300))
+    w.slow(False); w.daemon(); w.ask(); w.ask(); w.stop()
+    w.expect("big.dat" in w.names(w.remote), "the job syncs again")
+
+
+@case
+def backup_no_room(w):
+    os.rmdir(w.local); os.mkdir("/small/job"); w.base = w.cfg["local_base_path"] = "/small"; w.local = "/small/job"
+    w.seed()
+    w.want("f01 as changed on the remote", w.put(w.remote, "f01", "f01 remote edit", 100, 4_000_000))
+    w.want("f01 as changed locally", w.put(w.local, "f01", "f01 local edit!", 200, 4_000_000))
+    a = w.sync("--resync", "job"); b = w.sync()
+    w.expect(a.returncode and b.returncode and "f01" in w.names(w.remote), "refused both times")
+    w.expect(w.read(f"{ROOT}/notify.log").count("\n") > 1, "the user is told")
 
 
 @case
