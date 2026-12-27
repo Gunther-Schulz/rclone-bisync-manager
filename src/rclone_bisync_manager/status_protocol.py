@@ -1,7 +1,7 @@
 """Single source of truth for status JSON keys (server builds with these; tray/CLI consume with these)."""
 
 import enum
-from typing import Any, TypedDict
+from typing import Any, Optional, TypedDict
 
 # Top-level keys (success response)
 VERSION = "version"
@@ -13,6 +13,7 @@ CONFIG_INVALID = "config_invalid"
 CONFIG_ERROR_MESSAGE = "config_error_message"
 CURRENTLY_SYNCING = "currently_syncing"
 QUEUED_PATHS = "queued_paths"
+PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed}
 CONFIG_CHANGED_ON_DISK = "config_changed_on_disk"
 CONFIG_FILE_LOCATION = "config_file_location"
 LOG_FILE_LOCATION = "log_file_location"
@@ -51,6 +52,7 @@ class StatusResponse(TypedDict, total=False):
     config_error_message: str | None
     currently_syncing: str | None
     queued_paths: list
+    progress: Optional[dict]
     config_changed_on_disk: bool
     config_file_location: str
     log_file_location: str | None

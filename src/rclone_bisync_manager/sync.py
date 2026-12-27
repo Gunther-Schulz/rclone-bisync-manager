@@ -11,8 +11,9 @@ from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
 )
 from rclone_bisync_manager.config import crossing_filters, options_for
-from rclone_bisync_manager import tray_link
+from rclone_bisync_manager import runs, tray_link
 from rclone_bisync_manager.exceptions import SyncError
+from rclone_bisync_manager.reasons import describe
 from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
@@ -267,14 +268,23 @@ def perform_sync_operations(key, context=None):
     """Run resync/bisync for one job. Requires context (from build_sync_context); force flags come from context.force_bisync/context.force_resync. Returns whether the job was synced; raises when it could not start or its resync failed. Caller should set config_obj._last_log_position = context.log_state.last_log_position after return."""
     SAID.discard(key)
     earlier = _recorded_error(context)
+    recorder = runs.begin(key, context) if context is not None else None
+    good = False
     try:
-        return _perform(key, context)
+        if recorder is not None:
+            context.recorder = recorder
+        good = _perform(key, context)
+        return good
     except Exception as e:
         tell_failure(key, e)
         # rclone's own code and reason, where this run has recorded them, say more.
         now = _recorded_error(context)
         _record_failure(key, context, None if now is not None and now is not earlier else str(e))
         raise
+    finally:
+        runs.end(recorder, "ok" if good else "stopped" if _shutting_down() else "failed",
+                 None if good or context is None else describe(
+                     _recorded_error(context), os.path.join(context.local_base_path, context.job.local)))
 
 
 def _recorded_error(context):
@@ -807,7 +817,13 @@ def run_rclone_command(rclone_args, context):
         # A run is several rclone calls. Only the one under way is stopped at shutdown; do not start the next.
         SAID.add(context.job_key)
         raise SyncError("the daemon is shutting down")
+    recorder = getattr(context, "recorder", None) if rclone_args[1:2] == ["bisync"] else None
+    listening = {}
+    if recorder is not None:
+        rclone_args = rclone_args + recorder.before(rclone_args)
+        listening = {"listen": recorder.hear}
     result = execute_rclone_command(
+        **listening,
         rclone_args=rclone_args,
         cpulimit_percent=context.max_cpu_usage_percent,
         max_cpu_usage_percent=context.max_cpu_usage_percent,

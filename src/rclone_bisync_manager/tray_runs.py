@@ -1,0 +1,213 @@
+"""What the Log page says about the kept runs (runs.py): the list, one run in words, the search for a file, and the
+text for somebody else."""
+
+import os
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+from rclone_bisync_manager import runs, tray_text
+from rclone_bisync_manager import status_protocol as sp
+
+HITS = 300
+
+
+@dataclass
+class Row:
+    state: str          # as in tray_text: ok, bad, wait, run; "" for what is only counted
+    text: str
+    path: str = ""      # the kept run, or the folder of a running one
+    name: str = ""      # the file that was looked for
+    when: str = ""      # to sort by
+
+
+class Kept:
+    """The kept runs on disk. A file does not change under its name but where runs are only counted, so what was
+    read once is not read again."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def of(self, keys):
+        """[(path, run)] of these jobs, the newest first."""
+        found = {}
+        for key in keys:
+            for path in runs.files(runs.folder(key)):
+                try:
+                    stamp = os.stat(path).st_mtime_ns
+                except OSError:
+                    continue
+                run = self.seen[path][1] if path in self.seen and self.seen[path][0] == stamp else runs.read(path)
+                if run:
+                    found[path] = (stamp, run)
+        self.seen.update(found)
+        return sorted(((p, r) for p, (_, r) in found.items()), key=lambda x: x[1].get("ended") or "", reverse=True)
+
+
+def progress(p):
+    """What a running sync is doing, as far as rclone has said so."""
+    if not p:
+        return ""
+    if p.get("copied") or p.get("queued"):
+        return f"copying {min(p['copied'] + 1, p['queued'])} of {p['queued']}" if p.get("queued") else \
+            f"copied {tray_text.files(p['copied'])} so far"
+    return f"comparing, {p['listed']:,} files and folders looked at" if p.get("listed") else "comparing both sides"
+
+
+def _done(run):
+    """3 copied, 1 deleted"""
+    counts = {"new": 0, "replaced": 0, "deleted": 0, "conflict": 0}
+    for what, _, _ in run.get("changes") or ():
+        counts[what] += 1
+    words = [f"{counts[w]} {t}" for w, t in (("new", "copied"), ("replaced", "updated"), ("deleted", "deleted"),
+                                             ("conflict", "kept twice, changed on both sides")) if counts[w]]
+    if run.get("count", 0) > len(run.get("changes") or ()):
+        return f"{run['count']:,} changes"
+    return ", ".join(words) or "nothing to do"
+
+
+def trouble(run):
+    """(title, text) of a failed run, in the words of the Jobs page."""
+    job = {sp.SYNC_STATUS: "FAILED", sp.JOB_ERROR: run.get("error"), sp.LOCAL: run.get("local"), sp.REMOTE: run.get("remote")}
+    view = tray_text.job_view(run["job"], job, {})
+    view.text = view.text.replace("Both buttons show the names first and ask.", "The buttons for that are on the Jobs page.")
+    return view.title, view.text if run.get("error") else "The reason was not written down. rclone's words below may tell."
+
+
+def row(path, run, now=None, with_job=True):
+    at = tray_text.when(run.get("ended"), now)
+    name = f"{tray_text.shorten(run['job'])}: " if with_job else ""
+    if run["result"] == "quiet":
+        n, since = run.get("times", 1), tray_text.when(run.get("started"), now)
+        return Row("", f"{at}  {name}" + ("1 run, nothing to do" if n == 1 else f"{n} runs since {since}, nothing to do"),
+                   path, when=run.get("ended") or "")
+    if run["result"] == "failed":
+        text = trouble(run)[0] + (f" ({run['times']} times since {tray_text.when(run['first'], now)})" if run.get("times", 1) > 1 else "")
+    elif run["result"] == "cut":
+        text = "Cut off: the program ended in the middle of it"
+    elif run["result"] == "stopped":
+        text = "Stopped together with the daemon"
+    else:
+        text = ("Dry run, nothing was changed" if run.get("dry") else
+                ("Resync: " if run.get("kind") == "resync" else "") + _done(run))
+    state = {"failed": "bad", "cut": "wait", "stopped": "wait"}.get(run["result"], "ok")
+    return Row(state, f"{at}  {name}{text}", path, when=run.get("ended") or "")
+
+
+def place(run, side):
+    return "this computer" if side == "local" else str(run.get("remote"))
+
+
+def said(run, what, side, name):
+    """One change in words. The side is where it happened."""
+    here, other = place(run, side), place(run, "remote" if side == "local" else "local")
+    return {"new": f"copied to {here}", "replaced": f"updated on {here} with the version of {other}",
+            "deleted": f"deleted on {here}, because it was gone on {other}",
+            "conflict": f"changed on both sides; the version of {here} was kept under this name"}[what]
+
+
+def changes(run):
+    """The changes in blocks, one per kind and side."""
+    heads = {}
+    for what, side, name in run.get("changes") or ():
+        heads.setdefault((what, side), []).append(name)
+    order = ("conflict", "deleted", "replaced", "new")
+    lines = []
+    for (what, side), names in sorted(heads.items(), key=lambda x: order.index(x[0][0])):
+        text = said(run, what, side, "")
+        lines += [f"{tray_text.files(len(names))} {text}:", *(f"    {n}" for n in names), ""]
+    more = run.get("count", 0) - len(run.get("changes") or ())
+    if more > 0:
+        lines += [f"… and {more:,} more changes that are not listed here.", ""]
+    return lines
+
+
+def is_error(line):
+    return bool(re.search(r"\b(ERROR|CRITICAL)\s*:|Failed to bisync", line))
+
+
+def words(text):
+    return [("✖ " if is_error(line) else "   ") + line for line in text.splitlines()]
+
+
+def describe(run, now=None):
+    """One run, the reason first."""
+    since, until = tray_text.when(run.get("started"), now), tray_text.when(run.get("ended"), now)
+    if run["result"] == "quiet":
+        n = run.get("times", 1)
+        return (f"{run['job']}: {'one run' if n == 1 else f'{n} runs'} from {since} to {until}. Both sides were the "
+                f"same, so nothing was copied or deleted."
+                + ("" if run.get("named", True) else f"\n\n{_UNNAMED}"))
+    lines = [f"{run['job']}, {'resync' if run.get('kind') == 'resync' else 'sync'} from {since} to {until}",
+             f"{run.get('local')}  ↔  {run.get('remote')}", ""]
+    if run["result"] == "failed":
+        title, text = trouble(run)
+        lines += [title.upper(), text, ""]
+        if run.get("times", 1) > 1:
+            lines += [f"The same happened {run['times']} times since {tray_text.when(run['first'], now)}.", ""]
+    elif run["result"] == "cut":
+        lines += ["CUT OFF", "The program or the computer ended in the middle of this run. No file is lost by that. "
+                  "The next run goes on, if need be with a resync.", ""]
+    elif run["result"] == "stopped":
+        lines += ["STOPPED", "The daemon was stopped during this run. The job goes on at its next run.", ""]
+    elif run.get("dry"):
+        lines += ["Dry run: nothing was changed. rclone's words below say what it would have done.", ""]
+    found = changes(run)
+    if found:
+        lines += (["What was done before it ended:", ""] if run["result"] != "ok" else []) + found
+    elif not run.get("named", True):
+        lines += [_UNNAMED, ""]
+    elif run["result"] == "ok" and not run.get("dry"):
+        lines += ["Nothing had to be copied or deleted.", ""]
+    if run.get("words"):
+        lines += ["— What rclone said (errors are marked with ✖) —", "", *words(run["words"])]
+    return "\n".join(lines)
+
+
+_UNNAMED = ("rclone did not name the files: log_level, quiet or use_json_log in the config file keeps it from that. "
+            "Without them, or with log_level: INFO, each file is listed here.")
+
+
+def live(key, now_running, progress_text, tail):
+    head = f"{key} is syncing" + (f": {progress_text}" if progress_text else "") + "."
+    if not now_running.get("alive", True):
+        head = f"{key}: this run was cut off, the program or the computer ended in the middle of it."
+    return "\n".join([head, "", *words(tail)]) if tail else head + "\n\nrclone has said nothing yet."
+
+
+def _same(text):
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def search(kept, word, now=None):
+    """Rows for each file whose name holds `word`, the newest run first; and a sentence on how far that reaches."""
+    word, rows, more = _same(word.strip()), [], 0
+    for path, run in kept:
+        for what, side, name in run.get("changes") or ():
+            if word in _same(name):
+                if len(rows) >= HITS:
+                    more += 1
+                    continue
+                state = {"deleted": "bad", "conflict": "wait"}.get(what, "ok")
+                rows.append(Row(state, f"{tray_text.when(run.get('ended'), now)}  {tray_text.shorten(run['job'])}: {name}\n"
+                                       f"{said(run, what, side, name)}", path, name, run.get("ended") or ""))
+    oldest = min((r.get("first") or r.get("started") or "" for _, r in kept), default="")
+    reach = (f"Looked through the runs kept since {tray_text.when(oldest, now)}: of each job the last {runs.KEEP} in which "
+             f"something happened." if kept else "No run is kept yet. They are written down from the next sync on.")
+    if any(r.get("count", 0) > len(r.get("changes") or ()) for _, r in kept):
+        reach += f" Of runs with more than {runs.NAMES:,} changes only the first {runs.NAMES:,} are listed."
+    if any(not r.get("named", True) for _, r in kept):
+        reach += " In some runs rclone did not name the files."
+    if more:
+        reach += f" {more} more hits are not shown."
+    return rows, reach
+
+
+def copy(run, version, system):
+    """A run for somebody who is asked for help: versions, the settings that matter, and the run with all names."""
+    options = ", ".join(f"{k}: {'(on)' if v is None else v}" for k, v in (run.get("options") or {}).items())
+    more = ", ".join(run.get("more_options") or ())
+    return "\n".join(x for x in (
+        f"rclone-bisync-manager {version}, {system}", f"rclone: {run.get('rclone')}" if run.get("rclone") else "",
+        f"Settings: {options or 'none of those that matter here'}",
+        f"Other settings (values left out): {more}" if more else "", "", describe(run)) if x or x == "") + "\n"

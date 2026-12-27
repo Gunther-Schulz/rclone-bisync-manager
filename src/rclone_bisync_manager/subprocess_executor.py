@@ -27,8 +27,23 @@ _current_child_lock = threading.Lock()
 _current_child: Optional[subprocess.Popen] = None
 
 
+def _listen(proc, listen):
+    """communicate(), with each line of stderr handed to `listen` as it comes."""
+    out, err = [], []
+    reader = threading.Thread(target=lambda: out.append(proc.stdout.read()), daemon=True)
+    reader.start()
+    for line in proc.stderr:
+        err.append(line)
+        listen(line)
+    reader.join()
+    proc.wait()
+    proc.stdout.close()
+    proc.stderr.close()
+    return "".join(out), "".join(err)
+
+
 def _run_tracked(command: List[str], timeout: Optional[float] = None,
-                 cpulimit_percent: Optional[int] = None) -> subprocess.CompletedProcess:
+                 cpulimit_percent: Optional[int] = None, listen=None) -> subprocess.CompletedProcess:
     """Run a command as a tracked child in its own process group.
 
     Its own session means terminate_current_child() can signal the whole group.
@@ -41,7 +56,9 @@ def _run_tracked(command: List[str], timeout: Optional[float] = None,
         command,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        # Names of files in the output can be in any encoding.
+        encoding="utf-8",
+        errors="replace",
         start_new_session=True,
     )
     with _current_child_lock:
@@ -55,7 +72,7 @@ def _run_tracked(command: List[str], timeout: Optional[float] = None,
         except OSError as e:
             log_error(f"cpulimit did not start, running without CPU limiting: {e}")
     try:
-        stdout, stderr = proc.communicate(timeout=timeout)
+        stdout, stderr = _listen(proc, listen) if listen else proc.communicate(timeout=timeout)
     finally:
         with _current_child_lock:
             _current_child = None
@@ -255,6 +272,7 @@ def run_with_cpulimit(
     command: List[str],
     cpulimit_percent: int,
     timeout: Optional[float] = None,
+    listen=None,
 ) -> subprocess.CompletedProcess:
     """Run a command with cpulimit watching it, to limit CPU usage.
     
@@ -275,7 +293,7 @@ def run_with_cpulimit(
         raise SubprocessError(error_msg)
     
     try:
-        result = _run_tracked(command, timeout=timeout, cpulimit_percent=cpulimit_percent)
+        result = _run_tracked(command, timeout=timeout, cpulimit_percent=cpulimit_percent, listen=listen)
 
         # Return the CompletedProcess whatever the exit code: it is rclone's, and only the
         # caller can classify it. Raising here skipped handle_rclone_exit_code entirely, so a
@@ -298,11 +316,13 @@ def run_with_cpulimit(
 # The first rclone whose bisync knows --resync-mode and --backup-dir2, without which a resync may lose files.
 MIN_RCLONE = (1, 66)
 _rclone_problem = {}
+rclone_seen = ""        # "rclone v1.76.1", once rclone_problem has looked
 
 
 def rclone_problem() -> Optional[str]:
     """Why the installed rclone cannot be used, or None. Several distros ship one that is too old. Asked
     again only when the program file has changed."""
+    global rclone_seen
     path = shutil.which("rclone")
     if not path:
         return None         # execute_rclone_command says so
@@ -313,6 +333,7 @@ def rclone_problem() -> Optional[str]:
         except (OSError, subprocess.SubprocessError):
             return None
         found = re.search(r"rclone v(\d+)\.(\d+)\S*", out or "")
+        rclone_seen = found[0] if found else ""
         _rclone_problem[key] = None if not found or (int(found[1]), int(found[2])) >= MIN_RCLONE else (
             f"{found[0]} ({path}) is too old: version {MIN_RCLONE[0]}.{MIN_RCLONE[1]} or newer is needed. If your "
             f"distribution has none, install it from https://rclone.org/install/")
@@ -324,6 +345,7 @@ def execute_rclone_command(
     cpulimit_percent: Optional[int] = None,
     max_cpu_usage_percent: int = 100,
     timeout: Optional[float] = None,
+    listen=None,
 ) -> subprocess.CompletedProcess:
     """Execute an rclone command with standardized options.
     
@@ -331,7 +353,8 @@ def execute_rclone_command(
         rclone_args: List of rclone arguments
         cpulimit_percent: Optional CPU limit percentage (overrides max_cpu_usage_percent)
         max_cpu_usage_percent: Maximum CPU usage percentage (default: 100)
-        timeout: Optional timeout in seconds
+        timeout: Optional timeout in seconds (not together with listen)
+        listen: Called with each line of stderr as it comes
     
     Returns:
         CompletedProcess object
@@ -350,7 +373,7 @@ def execute_rclone_command(
     # every single run through cpulimit.
     if cpulimit_percent is not None and 0 < cpulimit_percent < 100:
         if check_command_exists("cpulimit"):
-            return run_with_cpulimit(rclone_args, cpulimit_percent, timeout)
+            return run_with_cpulimit(rclone_args, cpulimit_percent, timeout, *([listen] if listen else []))
         # cpulimit not installed: degrade gracefully and run without CPU limiting
         # rather than aborting the sync. Install cpulimit to enforce the limit.
         log_message(
@@ -360,7 +383,7 @@ def execute_rclone_command(
 
     # No cpulimit (not requested, or not available), run directly -- still tracked, so shutdown
     # can stop it.
-    return _run_tracked(rclone_args, timeout=timeout)
+    return _run_tracked(rclone_args, timeout=timeout, **({"listen": listen} if listen else {}))
 
 
 def check_access_marker(path: str, test_file_name: str) -> Optional[str]:

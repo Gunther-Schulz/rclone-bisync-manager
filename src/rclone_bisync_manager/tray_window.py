@@ -5,13 +5,13 @@ import os
 import platform
 
 from PySide6.QtCore import Qt, QTimer, qVersion
-from PySide6.QtGui import QFontMetrics, QGuiApplication, QPainter, QPalette
+from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPalette, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
-    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+    QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from rclone_bisync_manager import status_protocol as sp
-from rclone_bisync_manager import tray_text
+from rclone_bisync_manager import runs, tray_runs, tray_text
 from rclone_bisync_manager.tray_watch import version
 
 COLOURS = {     # on light, on dark
@@ -64,6 +64,25 @@ class Name(QLabel):
         shown = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, space.width())
         self.setToolTip(html.escape(self.text()) if shown != self.text() else "")
         QPainter(self).drawText(space, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
+
+
+class Errors(QSyntaxHighlighter):
+    """Lines marked with ✖ in red."""
+
+    def __init__(self, view):
+        super().__init__(view.document())
+        self.view = view
+
+    def highlightBlock(self, text):
+        if text.startswith("✖"):
+            red = QTextCharFormat()
+            red.setForeground(QColor(COLOURS["bad"][is_dark(self.view)]))
+            self.setFormat(0, len(text), red)
+
+
+def system():
+    return (f"{platform.platform()}, Python {platform.python_version()}, Qt {qVersion()}, "
+            f"{QGuiApplication.platformName()}")
 
 
 def button(text, action, tip=None):
@@ -263,32 +282,163 @@ class Window(QMainWindow):
         box = QVBoxLayout(page)
         row = QHBoxLayout()
         self.which = QComboBox()
-        self.which.addItem("What the program did", sp.LOG_FILE_LOCATION)
-        self.which.addItem("What rclone said", sp.RCLONE_LOG_LOCATION)
+        self.which.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.which.setMinimumContentsLength(20)
+        self.which.setAccessibleName("What to show")
         self.which.currentIndexChanged.connect(lambda _: self.read_log(True))
         self.only = QLineEdit()
-        self.only.setPlaceholderText("Only lines with …")
         self.only.setClearButtonEnabled(True)
         self.only.textChanged.connect(lambda _: self.read_log(True))
         row.addWidget(self.which)
         row.addWidget(self.only, 1)
-        row.addWidget(button("Open folder", lambda: self.app.open(os.path.dirname(self._log_file() or ""))))
         box.addLayout(row)
+        self.reach = label(dim=True)
+        box.addWidget(self.reach)
+        self.runs = QListWidget()
+        self.runs.setAccessibleName("Runs")
+        self.runs.setWordWrap(True)
+        self.runs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.runs.currentItemChanged.connect(lambda *_: self._show_run())
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.log.setTabChangesFocus(True)
         font = self.log.font()
         font.setFamilies(["monospace"])
         self.log.setFont(font)
-        box.addWidget(self.log)
-        self.log_seen = None
+        Errors(self.log)
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.runs)
+        split.addWidget(self.log)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
+        box.addWidget(split, 1)
+        row = QHBoxLayout()
+        self.copy_run = button("Copy this run (with file names)", self._copy_run,
+                               "For a question to somebody else: versions, settings and this run. The names and folders of "
+                               "your files are in it, so look through it before you post it.")
+        self.log_folder = button("Open folder", lambda: self.app.open(os.path.dirname(self._log_file() or "")))
+        row.addStretch()
+        row.addWidget(self.copy_run)
+        row.addWidget(self.log_folder)
+        box.addLayout(row)
+        self.log_seen, self.kept, self.rows, self.shown_run = None, tray_runs.Kept(), [], None
+        self._which_items([])
         self.tabs.addTab(page, "Log")
 
+    def _which_items(self, keys):
+        """Runs of all jobs or of one, then the two log files."""
+        wanted = [("All jobs", ("runs", None)), *((k, ("runs", k)) for k in keys),
+                  ("Log file: what the program did", ("file", sp.LOG_FILE_LOCATION)),
+                  ("Log file: what rclone said", ("file", sp.RCLONE_LOG_LOCATION))]
+        if [self.which.itemData(i) for i in range(self.which.count())] == [d for _, d in wanted]:
+            return
+        now = self.which.currentData()
+        self.which.blockSignals(True)
+        self.which.clear()
+        for text, data in wanted:
+            self.which.addItem(tray_text.shorten(text), data)
+        self.which.setCurrentIndex(max(0, next((i for i, (_, d) in enumerate(wanted) if d == now), 0)))
+        self.which.blockSignals(False)
+
     def _log_file(self):
-        return (self.app.watch.status or self.app.last_status or {}).get(self.which.currentData())
+        kind, what = self.which.currentData()
+        return (self.app.watch.status or self.app.last_status or {}).get(what) if kind == "file" else None
+
+    def _job_keys(self):
+        return list(((self.app.watch.status or self.app.last_status or {}).get(sp.SYNC_JOBS) or {}))
 
     def read_log(self, anew=False):
         if self.tabs.currentIndex() != 1 or not self.isVisible():
             return
+        if not self.which.view().isVisible():
+            self._which_items(self._job_keys())
+        as_runs = self.which.currentData()[0] == "runs"
+        for w in (self.runs, self.copy_run, self.reach):
+            w.setVisible(as_runs)
+        self.log_folder.setVisible(not as_runs)
+        self.only.setPlaceholderText("Find a file by its name …" if as_runs else "Only lines with …")
+        if as_runs:
+            self._read_runs(anew)
+        else:
+            self._read_file(anew)
+
+    def _read_runs(self, anew):
+        one = self.which.currentData()[1]
+        keys = [one] if one else self._job_keys()
+        kept, word = self.kept.of(keys), self.only.text().strip()
+        if word:
+            rows, reach = tray_runs.search(kept, word)
+            reach = reach if rows else f"No file with \"{word}\" in its name. {reach}"
+        else:
+            rows, reach = [tray_runs.row(p, r, with_job=not one) for p, r in kept], ""
+            s = self.app.watch.status or {}
+            for key in keys:
+                now = runs.running(runs.folder(key))
+                if now and (not now["alive"] or s.get(sp.CURRENTLY_SYNCING) in (key, None)):
+                    doing = tray_runs.progress(s.get(sp.PROGRESS)) if s.get(sp.CURRENTLY_SYNCING) == key else ""
+                    rows.insert(0, tray_runs.Row("run" if now["alive"] else "wait", (
+                        f"now  {tray_text.shorten(key)}: syncing" + (f", {doing}" if doing else "") if now["alive"] else
+                        f"{tray_text.when(now['started'])}  {tray_text.shorten(key)}: cut off"), f"now:{key}"))
+            if not rows:
+                reach = "No run is kept yet. They are written down from the next sync on."
+        self.reach.setText(reach)
+        self.reach.setVisible(bool(reach))
+        if rows != self.rows or anew:
+            old = self.runs.currentItem().data(Qt.ItemDataRole.UserRole) if self.runs.currentItem() and not anew else None
+            top = self.runs.verticalScrollBar().value()
+            self.runs.blockSignals(True)
+            self.runs.clear()
+            for r in rows:
+                item = QListWidgetItem(f"{tray_text.SYMBOLS.get(r.state, ' ')}  {r.text}")
+                item.setData(Qt.ItemDataRole.UserRole, (r.path, r.name))
+                if r.state in COLOURS and r.state != "ok":
+                    item.setForeground(QColor(COLOURS[r.state][is_dark(self)]))
+                self.runs.addItem(item)
+            self.rows = rows
+            again = next((i for i, r in enumerate(rows) if (r.path, r.name) == old), 0)
+            if rows:
+                self.runs.setCurrentRow(again)
+                if old and not anew:
+                    self.runs.verticalScrollBar().setValue(top)
+            self.runs.blockSignals(False)
+        self._show_run()
+
+    def _show_run(self):
+        item = self.runs.currentItem()
+        path, name = item.data(Qt.ItemDataRole.UserRole) if item else ("", "")
+        self.copy_run.setEnabled(bool(path) and not path.startswith("now:"))
+        if path.startswith("now:"):
+            key = path[4:]
+            place, s = runs.folder(key), self.app.watch.status or {}
+            text = tray_runs.live(key, runs.running(place) or {}, tray_runs.progress(
+                s.get(sp.PROGRESS)) if s.get(sp.CURRENTLY_SYNCING) == key else "", tray_text.tail(os.path.join(place, "now.log"), 60_000))
+        else:
+            run = self.kept.seen.get(path, (0, None))[1]
+            text = tray_runs.describe(run) if run else ""
+        same = self.shown_run == (path, name)
+        if same and self.log.toPlainText() == text:
+            return
+        bar = self.log.verticalScrollBar()
+        at_end, place = bar.value() >= bar.maximum() - 2, bar.value()
+        self.log.setPlainText(text)
+        if same:
+            bar.setValue(bar.maximum() if at_end and path.startswith("now:") else place)
+        elif path.startswith("now:"):
+            bar.setValue(bar.maximum())
+        elif name:
+            self.log.find(name)
+        self.shown_run = (path, name)
+
+    def _copy_run(self):
+        item = self.runs.currentItem()
+        run = self.kept.seen.get(item.data(Qt.ItemDataRole.UserRole)[0], (0, None))[1] if item else None
+        if run:
+            QGuiApplication.clipboard().setText(tray_runs.copy(run, version(), system()))
+            self.statusBar().showMessage("Copied. The names and folders of your files are in it: look through it before "
+                                         "you post it.", 15000)
+
+    def _read_file(self, anew):
         path = self._log_file()
         try:
             s = os.stat(path)
@@ -297,25 +447,28 @@ class Window(QMainWindow):
             seen = (path, None, None)
         if seen == self.log_seen and not anew:
             return
-        self.log_seen = seen
+        self.log_seen, self.shown_run = seen, None
         if seen[1] is None:
-            text = (f"There is no log file {path} yet." if path else "The daemon has not said where its log is."
-                    if not self.app.watch.status else "rclone has no log file of its own. What it said is in "
-                    "\"What the program did\"; redirect_rclone_log_output in the config file changes that.")
+            text = (f"There is no log file {path} yet. What rclone said is kept with each run, see \"All jobs\"." if path
+                    else "The daemon has not said where its log is." if not self.app.watch.status else
+                    "rclone has no log file of its own. What it said is kept with each run, see \"All jobs\".")
         else:
             text = tray_text.tail(path)
             word = self.only.text().strip().lower()
             if word:
                 text = "\n".join(line for line in text.splitlines() if word in line.lower()) \
-                    or f"No line with \"{self.only.text().strip()}\" in the last part of this log. It does not name the files that were copied."
+                    or f"No line with \"{self.only.text().strip()}\" in the last part of this log. Files are found under \"All jobs\"."
         bar = self.log.verticalScrollBar()
         at_end, place = bar.value() >= bar.maximum() - 2, bar.value()
         self.log.setPlainText(text)
         bar.setValue(bar.maximum() if at_end or anew else place)
 
     def show_log(self, key):
-        self.which.setCurrentIndex(0)
-        self.only.setText(key)
+        """The runs of a job, the newest one open; without a job the log file."""
+        self._which_items(self._job_keys())
+        wanted = ("runs", key) if key else ("file", sp.LOG_FILE_LOCATION)
+        self.only.clear()
+        self.which.setCurrentIndex(max(0, next((i for i in range(self.which.count()) if self.which.itemData(i) == wanted), 0)))
         self.tabs.setCurrentIndex(1)
         self.read_log(True)
 
@@ -359,7 +512,7 @@ class Window(QMainWindow):
     def _copy_details(self):
         QGuiApplication.clipboard().setText(tray_text.details(
             self.app.watch.status, self.app.watch.start_error, version(), self.app.config_file(),
-            f"{platform.platform()}, Python {platform.python_version()}, Qt {qVersion()}, {QGuiApplication.platformName()}"))
+            system()))
         self.statusBar().showMessage("Copied: versions, state and the paths of config and log file.", 10000)
 
     def _show_program(self, watch, icon_shown):

@@ -10,13 +10,14 @@ from rclone_bisync_manager.runtime_paths import get_status_socket_path
 
 from pydantic import BaseModel
 from rclone_bisync_manager.preview import missing_drive
-from rclone_bisync_manager.reasons import kind_of, local_side_is_empty
+from rclone_bisync_manager.reasons import describe
 from rclone_bisync_manager.sync_context import rclone_log_path
 from rclone_bisync_manager.sync_state_store import get_sync_state_store
 from typing import Any
 from datetime import datetime, date
 
 from rclone_bisync_manager.logging_utils import log_error, log_message
+from rclone_bisync_manager import runs
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.status_protocol import StatusResponse
 
@@ -211,6 +212,8 @@ def generate_status_report(state=None, config=None):
             sp.RCLONE_LOG_LOCATION: rclone_log_path(str(c_config.log_file_path)) if c_config else None,
             sp.SYNC_ERRORS: dict(store.sync_errors)
         }
+        recorder = runs.CURRENT
+        status[sp.PROGRESS] = recorder.progress() if recorder is not None and status[sp.CURRENTLY_SYNCING] else None
         started = getattr(s, "current_sync_start_time", None)
         status[sp.SYNC_STARTED] = started.isoformat() if started else None
 
@@ -274,11 +277,9 @@ def json_serializer(obj: Any) -> Any:
 def _job_error(error, local):
     if not isinstance(error, dict):
         return None
-    message = str(error.get("message") or "")
-    kind, here = kind_of(message), local_side_is_empty(message, local)
-    return {"kind": kind, "side": "local" if here else "remote", "message": message,
-            "missing_drive": LATER.get(("drive", local), lambda: missing_drive(local)) if kind == "empty" and here else None,
-            "timestamp": error.get("timestamp")}
+    found = describe(error, local)
+    away = found["kind"] == "empty" and found["side"] == "local"
+    return {**found, "missing_drive": LATER.get(("drive", local), lambda: missing_drive(local)) if away else None}
 
 
 class _Later:

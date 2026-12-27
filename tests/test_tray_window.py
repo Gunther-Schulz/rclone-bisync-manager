@@ -147,8 +147,19 @@ def test_the_buttons_of_a_card(window, tmp_path):
     log = tmp_path / "log"
     log.write_text("about calm\nabout x\n")
     window.app.last_status["log_file_location"] = str(log)
+    from rclone_bisync_manager import runs
+    at = {"started": "2026-12-27T22:00:00", "ended": "2026-12-27T22:01:00"}
+    runs.keep({"job": "x", "kind": "sync", **at, "result": "failed", "error": {"kind": "other", "message": "why it failed"},
+               "changes": [["new", "local", "song.txt"]], "count": 1, "words": "ERROR : bad", "local": "/b/x", "remote": "nas:x"})
     press(card, "Log")
-    assert window.tabs.currentIndex() == 1 and window.log.toPlainText() == "about x"
+    assert window.tabs.currentIndex() == 1 and window.runs.count() == 1
+    assert "why it failed" in window.log.toPlainText() and "✖ ERROR" in window.log.toPlainText()
+    window.only.setText("SONG")
+    assert "copied to this computer" in window.runs.item(0).text() and window.log.textCursor().selectedText() == "song.txt"
+    window.only.setText("nothere")
+    assert window.runs.count() == 0 and "No file with" in window.reach.text()
+    window.show_log("")
+    assert window.log.toPlainText() == "about calm\nabout x\n"
 
 
 def test_a_card_changes_only_with_its_job_and_keeps_the_focus(window):

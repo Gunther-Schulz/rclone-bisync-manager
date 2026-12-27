@@ -1,0 +1,367 @@
+"""The last runs of each job: what was copied, replaced or deleted where, and what rclone said. The sync writes
+them, the window reads them. All of it is taken from rclone's own words; nothing here has a say in a sync, and
+what cannot be written is left out."""
+
+import gzip
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+import time
+from datetime import datetime
+
+from rclone_bisync_manager import subprocess_executor
+from rclone_bisync_manager.config import get_state_dir, options_for
+from rclone_bisync_manager.logging_utils import log_error, log_message
+
+KEEP = 20               # runs per job in which something happened
+NAMES = 5000            # changes listed per run; their number is always the whole
+WORDS = 200_000         # characters of rclone's words per run
+# What matters for a question about a run. Other options are named without their value: it may be a password.
+TELLING = ("compare", "conflict_resolve", "conflict_loser", "conflict_suffix", "max_delete", "resync_mode", "resilient",
+           "recover", "max_lock", "check_access", "create_empty_src_dirs", "ignore_listing_checksum", "checksum",
+           "size_only", "log_level", "dry_run", "max_size", "min_size", "max_age", "min_age", "transfers", "checkers")
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_LINE = re.compile(r"^(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d )?(?:INFO|NOTICE|ERROR|DEBUG|WARNING|CRITICAL)\s*: (.*)$")
+_SIDES = re.compile(r'^Synching Path1 "(.*)" with Path2 "(.*)"$')
+_ON = re.compile(r"^- Path([12])\s+(Do queued copies to|Resync is copying files to|Queue copy to Path([12])|Renaming Path[12] copy)"
+                 r"\s+- (.*)$")
+_BOTH = re.compile(r"^- WARNING\s+New or changed in both paths\s+- (.*)$")
+_COPIED = re.compile(r"^(.*): (?:Multi-thread )?Copied \(([^()]*(?:\([^()]*\))?[^()]*)\)(?: to: .*)?$")
+_MOVED = re.compile(r"^(.*): Moved \(server-side\)(?: to: .*)?$|^(.*): Moved into backup dir$")
+_DELETED = re.compile(r"^(.*): Deleted$")
+_LISTED = re.compile(r"^Checks:.*\bListed (\d+)")
+SIDE = {"1": "remote", "2": "local"}
+
+
+class Words:
+    """Reads rclone's lines as they come. `changes`: [what, side, name] with what = new, replaced, deleted (the
+    side it happened on) or conflict (the side whose version got the name)."""
+
+    def __init__(self):
+        self.changes, self.count = [], 0
+        self.queued = self.copied = self.listed = 0
+        self.started = self.failed_lines = False
+        self._side, self._roots, self._moved, self._seen = None, {}, set(), set()
+
+    def _name(self, path):
+        for root in self._roots.values():
+            if path.startswith(root):
+                return path[len(root):]
+        return path
+
+    def _add(self, what, side, name):
+        if (what, side, name) in self._seen:
+            return
+        self.count += 1
+        if len(self.changes) < NAMES:
+            self._seen.add((what, side, name))
+            self.changes.append([what, side, name])
+
+    def hear(self, line):
+        line = _ANSI.sub("", line).rstrip("\r\n")
+        m = _LISTED.match(line)
+        if m:
+            self.listed = max(self.listed, int(m[1]))
+        m = _LINE.match(line)
+        if not m:
+            return
+        said = m[1]
+        if said.startswith("- "):
+            on = _ON.match(said)
+            if not on:
+                return
+            if on[2].startswith(("Do queued", "Resync is")):
+                self._side, self._moved = SIDE.get(on[4].strip()[-1:]), set()
+            elif on[2].startswith("Queue copy"):
+                self.queued += 1
+            else:
+                self._add("conflict", SIDE[on[1]], self._name(on[4]))
+            return
+        sides = _SIDES.match(said)
+        if sides:
+            self.started = True
+            self._roots = {"remote": sides[1], "local": sides[2]}
+            return
+        if self._side is None:
+            return
+        m = _COPIED.match(said)
+        if m:
+            self.copied += 1
+            old = "replaced" in m[2] or m[1] in self._moved
+            return self._add("replaced" if old else "new", self._side, m[1])
+        m = _DELETED.match(said)
+        if m:
+            return self._add("deleted", self._side, m[1])
+        m = _MOVED.match(said)
+        if m:       # with a backup folder: the old version, before the new one is copied, or before a deletion
+            name = m[1] or m[2]
+            self._moved.add(name)
+            if m[2]:
+                self._add("deleted", self._side, name)
+
+
+# -- on disk
+def folder(key=None):
+    """All runs, or those of one job. A name can be too long for a folder or hold a slash."""
+    base = os.path.join(get_state_dir(), "runs")
+    if key is None:
+        return base
+    plain = re.sub(r"[^\w-]+", "_", key)[:30]
+    return os.path.join(base, f"{plain}-{hashlib.sha256(key.encode('utf-8', 'surrogatepass')).hexdigest()[:12]}")
+
+
+def _write(path, data):
+    part = path + ".part"
+    try:
+        with gzip.open(part, "wt", encoding="utf-8", errors="replace", compresslevel=5) as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(part, path)
+    except OSError:
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        raise
+
+
+def read(path):
+    """A kept run, or None where it cannot be read (gone meanwhile, or damaged)."""
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, EOFError, ValueError):
+        return None
+
+
+def files(place):
+    """The kept runs in a job's folder, the oldest first."""
+    try:
+        return [os.path.join(place, n) for n in sorted(os.listdir(place)) if n.endswith((".run", ".quiet"))]
+    except OSError:
+        return []
+
+
+def running(place):
+    """What the run that is going on has written down about itself; also one that was cut off (`alive` False)."""
+    try:
+        with open(os.path.join(place, "now.json"), encoding="utf-8") as f:
+            now = json.load(f)
+        now["alive"] = _alive(now["pid"], now.get("since"))
+        return now
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _since_boot(pid):
+    """When a process was started, in the kernel's count. Tells it from a later one with the same number."""
+    with open(f"/proc/{pid}/stat") as f:
+        return f.read().rsplit(")", 1)[1].split()[19]
+
+
+def _alive(pid, since):
+    try:
+        return _since_boot(pid) == since
+    except (OSError, IndexError):
+        return False
+
+
+def _shortened(text):
+    if len(text) <= WORDS:
+        return text
+    head, tail = text[:WORDS // 4].rpartition("\n")[0], text[-WORDS * 3 // 4:].partition("\n")[2]
+    left_out = text.count("\n") - head.count("\n") - tail.count("\n")
+    return f"{head}\n\n[… {left_out} lines left out here …]\n\n{tail}"
+
+
+def _same_failure(a, b):
+    def words(run):
+        return re.sub(r"\d+", "#", (run.get("error") or {}).get("message") or "")
+    return a["result"] == b.get("result") == "failed" and not a["count"] and not b.get("count") and words(a) == words(b)
+
+
+def keep(run):
+    """Write a finished run down. One without a change is only counted, and so is the same failure again: neither
+    may push out the runs in which something happened."""
+    place = folder(run["job"])
+    os.makedirs(place, mode=0o700, exist_ok=True)
+    kept = files(place)
+    last = kept[-1] if kept else None
+    path = os.path.join(place, datetime.fromisoformat(run["started"]).strftime("%Y%m%d-%H%M%S-%f"))
+    if run["result"] == "ok" and not run["count"] and run["kind"] == "sync":
+        before = read(last) if last and last.endswith(".quiet") else None
+        entry = {k: run[k] for k in ("job", "started", "ended", "local", "remote", "named")}
+        if before:
+            entry.update(started=before["started"], times=before.get("times", 1) + 1)
+        return _write(last if before else path + ".quiet", {"result": "quiet", "times": 1, **entry})
+    before = read(last) if last and last.endswith(".run") else None
+    if before and _same_failure(run, before):
+        run.update(first=before.get("first") or before["started"], times=before.get("times", 1) + 1)
+        path = last[:-len(".run")]
+    _write(path + ".run", run)
+    kept = files(place)
+    real = [f for f in kept if f.endswith(".run")]
+    if len(real) >= KEEP:
+        for f in kept[:kept.index(real[-KEEP])]:
+            os.unlink(f)
+
+
+# -- while a job runs
+CURRENT = None      # the recorder of the run that is going on in this process
+
+
+def names_shown(options):
+    """Does rclone name the files it copies, with these options? None: the config does not say, so it can be told to."""
+    env = os.environ
+    if options.get("quiet") or options.get("use_json_log"):
+        return False
+    level = options.get("log_level") or env.get("RCLONE_LOG_LEVEL")
+    if level:
+        return str(level).upper() in ("INFO", "DEBUG")
+    if "verbose" in options or env.get("RCLONE_VERBOSE"):
+        return options.get("verbose") is not False
+    return False if env.get("RCLONE_QUIET") or env.get("RCLONE_USE_JSON_LOG") else None
+
+
+class Recorder:
+    """Follows one run of a job, from before the first rclone to the end. Its errors never reach the sync."""
+
+    def __init__(self, key, context):
+        self.key, self.words, self.text = key, Words(), []
+        self.lock, self.reading = threading.Lock(), threading.Lock()
+        self.kind = "sync"
+        self.log_path = context.rclone_log_file_path if context.redirect_rclone_log_output else None
+        self.log_at, self.live, self.broken, self.length = None, None, False, 0
+        self.started = datetime.now()
+        options = options_for("bisync", context, context.job)
+        self.shown = names_shown(options)
+        self.about = {"local": os.path.join(context.local_base_path, context.job.local),
+                      "remote": f"{context.job.rclone_remote}:{context.job.remote}", "dry": bool(context.dry_run),
+                      "options": {k: options[k] for k in TELLING if k in options},
+                      "more_options": sorted(k for k in options if k not in TELLING)}
+        self.place = folder(key)
+        self._safely(self._begin)
+
+    def _safely(self, act):
+        if self.broken:
+            return
+        try:
+            act()
+        except Exception as e:      # a full disk, a damaged file: the sync goes on without a record
+            self.broken = True
+            log_error(f"The run of {self.key} cannot be recorded for the window: {e}")
+
+    def _begin(self):
+        os.makedirs(self.place, mode=0o700, exist_ok=True)
+        earlier = running(self.place)
+        if earlier and not earlier["alive"]:
+            self._keep_cut_off(earlier)
+        now = {"job": self.key, "started": self.started.isoformat(), "pid": os.getpid(), "since": _since_boot(os.getpid()),
+               **{k: self.about[k] for k in ("local", "remote", "dry")}}
+        with open(os.path.join(self.place, "now.json"), "w", encoding="utf-8") as f:
+            json.dump(now, f)
+        self.live = open(os.path.join(self.place, "now.log"), "w", encoding="utf-8", errors="replace", buffering=1)
+
+    def _keep_cut_off(self, earlier):
+        words = Words()
+        try:
+            with open(os.path.join(self.place, "now.log"), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            words.hear(line)
+        log = os.path.join(self.place, "now.log")
+        ended = os.path.getmtime(log) if os.path.exists(log) else time.time()
+        keep({"job": self.key, "kind": earlier.get("kind", "sync"), "started": earlier["started"],
+              "ended": datetime.fromtimestamp(ended).isoformat(), "result": "cut", "error": None,
+              "changes": words.changes, "count": words.count, "words": _shortened(text), "named": True,
+              "local": earlier.get("local"), "remote": earlier.get("remote")})
+
+    def before(self, args):
+        """rclone is about to be started with these arguments. Returns those to add: only more words, and only where
+        the config says nothing about how much rclone is to say."""
+        if "--resync" in args:
+            self.kind = "resync"
+        self.catch_up()
+        self._safely(self._note_log)
+        return ["-v"] if self.shown is None else []
+
+    def _note_log(self):
+        if self.log_path:
+            self.log_at = os.path.getsize(self.log_path) if os.path.exists(self.log_path) else 0
+
+    def hear(self, line):
+        def act():
+            with self.lock:
+                self.text.append(_ANSI.sub("", line))
+                self.words.hear(line)
+                self.length += len(line)
+                if self.live and self.length < 50_000_000:
+                    self.live.write(self.text[-1])
+        self._safely(act)
+
+    def catch_up(self):
+        """rclone writes into its own log file: read on from where the last look ended."""
+        def act():
+            if self.log_at is None or not os.path.exists(self.log_path):
+                return
+            with self.reading, open(self.log_path, "rb") as f:
+                f.seek(self.log_at)
+                new = f.read()
+                new = new[:new.rfind(b"\n") + 1]
+                self.log_at += len(new)
+                for line in new.decode("utf-8", errors="replace").splitlines(True):
+                    self.hear(line)
+        self._safely(act)
+
+    def progress(self):
+        self.catch_up()
+        w = self.words
+        return {"kind": self.kind, "copied": w.copied, "queued": w.queued, "listed": w.listed}
+
+    def end(self, result, error=None):
+        self.catch_up()
+
+        def act():
+            text = "".join(self.text)
+            keep({"job": self.key, "kind": self.kind, "started": self.started.isoformat(),
+                  "ended": datetime.now().isoformat(), "result": result, "error": error, "changes": self.words.changes,
+                  "count": self.words.count, "words": _shortened(text), "named": self.shown is not False,
+                  "rclone": subprocess_executor.rclone_seen, **self.about})
+        self._safely(act)
+        self._clean_up()
+
+    def _clean_up(self):
+        if self.live:
+            self.live.close()
+        for name in ("now.json", "now.log"):
+            try:
+                os.unlink(os.path.join(self.place, name))
+            except OSError:
+                pass
+
+
+def begin(key, context):
+    """The recorder for a run, or None: then nothing is recorded and the sync goes its way."""
+    global CURRENT
+    try:
+        CURRENT = Recorder(key, context)
+    except Exception as e:
+        CURRENT = None
+        log_message(f"The run of {key} is not recorded for the window: {e}", logging.WARNING)
+    return CURRENT
+
+
+def end(recorder, result, error=None):
+    global CURRENT
+    CURRENT = None
+    if recorder is not None:
+        try:
+            recorder.end(result, error)
+        except Exception as e:
+            log_error(f"The run of {recorder.key} was not recorded for the window: {e}")

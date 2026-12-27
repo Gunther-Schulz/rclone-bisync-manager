@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"Delete them on the other side too"** after `max_delete` stopped a job: shows the files, then allows these deletions and no others. The tray's "Force Sync" switched the guard off altogether; it is gone from the tray, `sync JOB --force-bisync` stays.
 - **"Bring the files back" and "Fill it from ..."** instead of a bare "Resync", which ran without a question. All of them compare first, name the files and ask; so does stopping the daemon.
 - **Notifications have a button** that opens the window at the job, while the window or the icon is running.
+- **The Log page shows the last runs of each job**: why one failed, which files were copied, updated or deleted and where, what a running sync is doing, and a search for a file by its name. "Copy this run" is for a question to somebody else. The last 20 runs per job in which something happened are kept in `~/.local/state/rclone-bisync-manager/runs/`, at most 5,000 names each. rclone is run with `-v` for that where the config does not say how much it logs; with `redirect_rclone_log_output` its log file grows faster.
 - **The icon has a badge**, so that no state is told by colour alone.
 
 ### Changed

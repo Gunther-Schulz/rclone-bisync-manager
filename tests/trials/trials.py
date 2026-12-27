@@ -839,6 +839,44 @@ def record_lost(w):
     w.expect(w.read(f"{ROOT}/notify.log").count("Resync of job") == 2, "also with the program's own record lost")
 
 
+def kept_runs(w):
+    code = ("import json,sys\nfrom rclone_bisync_manager import runs\n"
+            "print(json.dumps([runs.read(p) for p in runs.files(runs.folder('job'))]))")
+    p = subprocess.run(["/venv/bin/python3", "-c", code], env=w.env, text=True, capture_output=True)
+    return json.loads(p.stdout or "[]")
+
+
+@case
+def runs_are_recorded(w):
+    """What the window says a run did is what the files say."""
+    w.seed()
+    first = kept_runs(w)[-1]
+    w.expect(first["kind"] == "resync" and sorted(c[2] for c in first["changes"]) == w.names(w.local)
+             and {tuple(c[:2]) for c in first["changes"]} == {("new", "local")}, "the first sync, file by file")
+    w.sync()
+    w.sync()
+    w.put(w.local, "ü new (1): Copied (new)", "x", 300)
+    w.put(w.remote, "f02", "f02 changed on the remote", 300)
+    os.remove(f"{w.local}/f03")
+    w.both_changed("f04")
+    w.wanted.clear()
+    w.sync()
+    quiet, run = kept_runs(w)[-2:]
+    w.expect(quiet["result"] == "quiet" and quiet["times"] == 2, "runs without a change are counted")
+    got = {tuple(c) for c in run["changes"]}
+    print("  ", got)
+    w.expect({("new", "remote", "ü new (1): Copied (new)"), ("replaced", "local", "f02"), ("deleted", "remote", "f03")} <= got,
+             "copied, replaced, deleted")
+    w.expect(any(c[2].startswith("f04") for c in got), "the conflict")
+    w.expect({c[2] for c in got} <= set(w.names(w.local)) | {"f03"}, "and nothing that is not there")
+    for n in w.names(w.local)[:9]:
+        os.remove(f"{w.local}/{n}")
+    w.sync()
+    w.sync()
+    run = kept_runs(w)[-1]
+    w.expect(run["result"] == "failed" and run["times"] == 2 and run["error"]["kind"] == "deletions", "the failure, counted")
+
+
 @case
 def dry_run_option(w):
     w.cfg["rclone_options"]["dry_run"] = True

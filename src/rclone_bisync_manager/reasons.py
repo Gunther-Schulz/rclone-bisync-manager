@@ -18,6 +18,15 @@ def kind_of(message):
     return next((kind for kind, words in KINDS if words in (message or "")), "other")
 
 
+def describe(error, local):
+    """A recorded error (sync_errors) for the window: {kind, side, message, timestamp}, or None."""
+    if not isinstance(error, dict):
+        return None
+    message = str(error.get("message") or "")
+    return {"kind": kind_of(message), "side": "local" if local_side_is_empty(message, local) else "remote",
+            "message": message, "timestamp": error.get("timestamp")}
+
+
 def gone(message):
     """For kind `deletions`: (number, of how many, "local" or "remote" or None), or None if the message has no numbers."""
     found = re.search(r"(\d+) of (\d+)\)", message or "")

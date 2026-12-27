@@ -124,9 +124,11 @@ def job_view(key, job, status, now=None):
             view.text = "The next run does it again."
     if status.get(sp.CURRENTLY_SYNCING) == key:
         view.state, view.title, view.short = "run", "Syncing" + _since(status.get(sp.SYNC_STARTED), now), "syncing"
-        view.text, view.when, view.actions = "", f"last good run {good}" if good else "", []
+        from rclone_bisync_manager.tray_runs import progress
+        doing = progress(status.get(sp.PROGRESS))
+        view.text, view.when, view.actions = doing[:1].upper() + doing[1:], f"last good run {good}" if good else "", []
         if key in (status.get(sp.QUEUED_PATHS) or []):
-            view.text = "Runs once more afterwards."
+            view.text = f"{view.text}. Runs once more afterwards.".lstrip(". ")
     elif key in (status.get(sp.QUEUED_PATHS) or []):
         turn = status[sp.QUEUED_PATHS].index(key)
         view.state, view.short, view.actions = "queue", "waiting its turn", []
