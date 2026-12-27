@@ -290,14 +290,18 @@ def _configured(context, name):
 def backup_folder(key, local_path, context, job_paths=None):
     """The job's folder for files a resync replaces: under local_base_path but outside every job's
     path. rclone refuses a backup dir inside the job it resyncs, and one inside any job's tree would
-    be synced up as data. None where a job's path contains it (a job at the base path)."""
-    backup = os.path.realpath(os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME, key))
-    paths = [local_path] + list(job_paths if job_paths is not None else _configured_job_paths(context))
-    containing = [p for p in map(os.path.realpath, paths) if os.path.commonpath([backup, p]) == p]
-    if containing:
-        log_error(f"Resync of {key}: job path {containing[0]} contains {backup}.")
-        return None
-    return backup
+    be synced up as data. Where a job's path contains it (a job at the base path), the manager's state
+    directory is used. None where that lies inside a job too."""
+    from rclone_bisync_manager.config import get_state_dir
+
+    paths = [os.path.realpath(p) for p in
+             [local_path] + list(job_paths if job_paths is not None else _configured_job_paths(context))]
+    for root in (os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME),
+                 os.path.join(get_state_dir(), "backups")):
+        backup = os.path.realpath(os.path.join(root, key))
+        if not any(os.path.commonpath([backup, p]) == p for p in paths):
+            return backup
+    return None
 
 
 def resync_safety_args(key, local_path, context, stamp, job_paths=None):
@@ -331,6 +335,13 @@ def resync(key, remote_path, local_path, context):
                 (" - Performing a dry run" if context.dry_run else ""))
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if not context.dry_run and backup_folder(key, local_path, context) is None and None in (
+            _configured(context, "backup_dir1"), _configured(context, "backup_dir2")):
+        msg = (f"Not started, nothing was changed: there is no place for the files it would replace, because "
+               f"every folder for them lies inside a synced folder. Set backup_dir1 (on the remote) and "
+               f"backup_dir2 (local) in the resync_options of {key}, both outside the synced folders.")
+        notify_user(f"Resync of {key}: waiting", msg)
+        raise SyncError(msg)
     safety = resync_safety_args(key, local_path, context, stamp)
     copies = None if context.dry_run else keep_remote_versions(key, remote_path, local_path, context, stamp)
     rclone_args = ['rclone', 'bisync', remote_path, local_path, '--resync']
@@ -355,8 +366,6 @@ def keep_remote_versions(key, remote_path, local_path, context, stamp):
     if _configured(context, "backup_dir1") is not None:
         return None
     root = backup_folder(key, local_path, context)
-    if root is None:
-        return None
     options = _resync_options(context)
 
     def run(args):
@@ -392,8 +401,6 @@ def report_resync(key, local_path, context, sync_result, safety, copies, stamp):
                      + _some(replaced))
     elif not backup and _configured(context, "backup_dir2") is not None:
         parts.append(f"Replaced local files, if any, were moved to {_configured(context, 'backup_dir2')}.")
-    elif not backup:
-        parts.append("Replaced local files were not backed up (see the daemon log).")
 
     if copies and sync_result == "COMPLETED":
         final = os.path.join(os.path.dirname(copies), f"{stamp}-remote")
@@ -408,8 +415,6 @@ def report_resync(key, local_path, context, sync_result, safety, copies, stamp):
         parts.append(f"The remote's versions of files that differ are kept in {copies}.")
     elif _configured(context, "backup_dir1") is not None:
         parts.append(f"Replaced remote files, if any, were moved to {_configured(context, 'backup_dir1')}.")
-    elif not copies:
-        parts.append("Replaced remote files were not backed up (see the daemon log).")
     notify_user(f"Resync of {key}: {sync_result}", " ".join(parts) or "No file was replaced.")
 
 

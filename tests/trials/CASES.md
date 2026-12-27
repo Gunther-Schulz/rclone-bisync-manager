@@ -32,6 +32,7 @@ remote's change being the OLDER of the two unless said otherwise.
 | first-local-older | the same, local older | both kept, local one in the backup, told | KEPT |
 | first-same-time | the same, equal times, different size | both kept | KEPT |
 | first-base-job | first-local-older with a job on the base folder itself (`local: .`) | both kept, or refused | LOST told: "not backed up" |
+| home-job (added before the repairs) | first-local-older, the job is the whole home folder, so every place for a backup lies inside it | no resync, told what to set | KEPT with the repair |
 | filter-added | synced; both changed; an `exclude` for other files is added; sync twice | both versions kept; excluded files stay on both sides | LOST silent, by the forced resync |
 | filter-removed | synced with `*.txt2` excluded, such a file differs on both sides; the exclude is removed; sync | both versions kept | LOST silent |
 | filters-file | synced; both changed; the filters file is changed while the daemon runs, no reload; two runs | both versions kept | LOST silent |

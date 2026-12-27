@@ -333,6 +333,15 @@ def first_base_job(w):
 
 
 @case
+def home_job(w):
+    w.job["local"] = "."
+    os.rmdir(f"{w.base}/job")
+    w.base = w.local = w.cfg["local_base_path"] = w.env["HOME"]
+    first(w, 200, 100)
+    w.expect("backup_dir1" in w.read(f"{ROOT}/notify.log"), "refused, and told what to set")
+
+
+@case
 def filter_added(w):
     w.put(w.remote, "note.txt2", "note", 1); w.seed(); w.both_changed()
     w.job["rclone_options"] = {"exclude": ["*.txt2"]}
@@ -387,7 +396,10 @@ def manual_resync(w):
 def remote_root(w):
     w.remote = w.remote_root
     w.job["remote"] = ""
-    w.serve("sftp"); w.seed(); w.both_changed(); w.sync("--resync", "job")
+    w.serve("sftp"); w.seed(); w.both_changed()
+    w.server_dies(); w.serve("sftp")      # it remembers files and would not see the change made behind it
+    w.sync("--resync", "job")
+    w.expect(w.names(w.local) == w.names(w.remote) and w.state()["resync"] == "COMPLETED", "the resync ran")
 
 
 @case

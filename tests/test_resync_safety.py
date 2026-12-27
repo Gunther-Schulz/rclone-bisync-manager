@@ -142,13 +142,22 @@ def test_configured_resync_mode_and_backup_dir_are_respected(tmp_path):
     assert "--backup-dir2" not in args
 
 
-def test_no_backup_dir_when_the_job_is_the_base_path(tmp_path):
-    """A job whose local path IS the base would contain the backup dir; skip it rather than
-    hand rclone an overlapping path (it would abort the resync)."""
+def test_backup_lies_outside_a_job_at_the_base_path(tmp_path, monkeypatch):
+    """A job whose local path IS the base would contain the usual backup dir, and rclone refuses that."""
+    monkeypatch.setenv("XDG_STATE_HOME", "/state")
     ctx = make_context(tmp_path, FakeStore())
     args = resync_safety_args("j1", str(tmp_path), ctx, stamp="x")
-    assert "--backup-dir2" not in args
-    assert args[args.index("--resync-mode") + 1] == "newer"
+    assert args[args.index("--backup-dir2") + 1] == "/state/rclone-bisync-manager/backups/j1/x"
+
+
+def test_no_resync_without_any_place_for_a_backup(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    notes = []
+    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "run_rclone_command", lambda *a: pytest.fail("rclone was started"))
+    with pytest.raises(sync.SyncError):
+        sync.resync("j1", "r:job1", str(tmp_path), make_context(tmp_path, FakeStore()))
+    assert "backup_dir1" in notes[0]
 
 
 # --- review round on 8b02c0c ------------------------------------------------------------------
@@ -202,12 +211,13 @@ def test_hyphenated_option_keys_count_as_configured(tmp_path):
     assert "--backup-dir2" not in args
 
 
-def test_no_backup_dir_inside_another_jobs_tree(tmp_path):
+def test_no_backup_dir_inside_another_jobs_tree(tmp_path, monkeypatch):
     """A job at the base path (`local: "."`) would sync every other job's backups up as data."""
+    monkeypatch.setenv("XDG_STATE_HOME", "/state")
     ctx = make_context(tmp_path, FakeStore())
     args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx, stamp="x",
                               job_paths=[os.path.join(str(tmp_path), "job1"), str(tmp_path)])
-    assert "--backup-dir2" not in args
+    assert args[args.index("--backup-dir2") + 1].startswith("/state/")
 
 
 def test_configured_backup_dir_is_reported_not_denied(tmp_path, monkeypatch):
