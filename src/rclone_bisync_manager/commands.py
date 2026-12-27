@@ -181,7 +181,10 @@ def run_sync(args, config_obj):
                 print(f"Error: The following sync job(s) do not exist: {', '.join(invalid_jobs)}")
                 return 1
 
-        resync_jobs = set(getattr(args, "resync", None) or [])
+        resync_jobs = getattr(args, "resync", None)
+        if resync_jobs == [] and specific:
+            resync_jobs = specific      # `sync JOB --resync`: the job is named already
+        resync_jobs = set(resync_jobs or [])
         force_bisync_global = getattr(args, "force_operation", False) or getattr(args, "force_bisync", False)
         # None, not False, without the flag: False would overrule `dry_run: true` in the config and sync for real.
         dry_run_override = getattr(args, "dry_run", False) or None

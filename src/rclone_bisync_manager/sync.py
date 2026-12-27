@@ -295,7 +295,7 @@ def perform_sync_operations(key, context=None):
                         f"Bisync for {key} aborted with exit {bisync_code} and rclone's output "
                         f"says neither '{RESYNC_REQUIRED_MARKER}' nor "
                         f"'{RESYNC_NOT_REQUIRED_MARKER}'. Not resyncing automatically: check the "
-                        f"rclone log, then run `rclone-bisync-manager sync {key} --resync` if needed."
+                        f"rclone log, then run `rclone-bisync-manager sync {key} --resync {key}` if needed."
                     )
                     log_error(msg)
                     notify_user(f"Bisync {key}: aborted, needs a look", msg)
