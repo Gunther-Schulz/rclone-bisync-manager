@@ -1,0 +1,2 @@
+#!/bin/bash
+ev "global.get_window_actors().map(a=>a.meta_window.get_title()).join(' | ')"

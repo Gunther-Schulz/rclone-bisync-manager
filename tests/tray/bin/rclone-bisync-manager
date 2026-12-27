@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/python3 -c "import sys; sys.argv[0]=\"rclone-bisync-manager\"; from rclone_bisync_manager.main import main; sys.exit(main())" "$@"

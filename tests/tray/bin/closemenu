@@ -1,0 +1,2 @@
+#!/bin/bash
+ev "Main.panel.closeMenu?.(); let k=Object.keys(Main.panel.statusArea).find(k=>k.startsWith('appindicator')); Main.panel.statusArea[k].menu.close(); Main.messageTray.getSources().forEach(s=>s.destroy())" >/dev/null

@@ -1,0 +1,7 @@
+CFG=/tmp/t/home/.config/rclone-bisync-manager/config.yaml; D=/tmp/t/data
+tray() { rclone-bisync-manager-tray --log-level DEBUG "$@" >> /tmp/t/tray.log 2>&1 & TRAY=$!; }
+say() { echo; echo "## $*"; }
+rbm() { rclone-bisync-manager "$@" > /tmp/t/cli.txt 2>&1; grep -v -E "config file|Configuration load|INFO:" /tmp/t/cli.txt; }
+st() { python3 -c "
+from rclone_bisync_manager.daemon_client import request_status as r
+s=r() or {}; print({k:s.get(k) for k in ('running','in_limbo','config_invalid','currently_syncing','queued_paths','sync_errors')}); print({k:(v['sync_status'],v['resync_status'],v['last_sync']) for k,v in (s.get('sync_jobs') or {}).items()})"; }

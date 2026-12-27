@@ -1,0 +1,4 @@
+#!/bin/bash
+# the real rclone, slowed down for bisync while /tmp/t/slow exists; every bisync call is written down
+if [ "$1" = bisync ]; then echo "$(date +%T) $*" >> /tmp/t/calls; for i in $(seq 120); do [ -e /tmp/t/slow ] || break; sleep .5; done; fi
+exec /usr/bin/rclone "$@"

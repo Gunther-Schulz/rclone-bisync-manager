@@ -1,0 +1,33 @@
+#!/usr/bin/python3
+"""menu            print the tray's menu; menu click A/B/C   click an entry by the start of its labels"""
+import sys, time
+from gi.repository import Gio, GLib
+b = Gio.bus_get_sync(Gio.BusType.SESSION)
+def call(n, p, i, m, a=None): return b.call_sync(n, p, i, m, a, None, 0, 5000, None).unpack()
+def prop(n, p, i, k): return call(n, p, 'org.freedesktop.DBus.Properties', 'Get', GLib.Variant('(ss)', (i, k)))[0]
+path = '/org/ayatana/NotificationItem/rclone_bisync_manager'
+for name in call('org.freedesktop.DBus', '/', 'org.freedesktop.DBus', 'ListNames')[0]:
+    if name[0] == ':':
+        pid = call('org.freedesktop.DBus', '/', 'org.freedesktop.DBus', 'GetConnectionUnixProcessID', GLib.Variant('(s)', (name,)))[0]
+        if b'system_tray' in open(f'/proc/{pid}/cmdline', 'rb').read():
+            try: prop(name, path, 'org.kde.StatusNotifierItem', 'Menu'); break
+            except GLib.Error: pass
+else: sys.exit('no tray icon')
+mp = prop(name, path, 'org.kde.StatusNotifierItem', 'Menu')
+call(name, mp, 'com.canonical.dbusmenu', 'AboutToShow', GLib.Variant('(i)', (0,)))
+tree = call(name, mp, 'com.canonical.dbusmenu', 'GetLayout', GLib.Variant('(iias)', (0, -1, [])))[1]
+def show(n, d=0):
+    for c in n[2]:
+        p = c[1]
+        t = '----' if p.get('type') == 'separator' else p.get('label', '?')
+        print('   ' * d + t + ('' if p.get('enabled', True) or t == '----' else '   (grey)')); show(c, d + 1)
+if len(sys.argv) < 2: show(tree); sys.exit()
+n = tree
+for part in sys.argv[2].split('/'):
+    hit = [c for c in n[2] if part.lower() in c[1].get('label', '').lower().replace('_', '')]
+    if not hit: sys.exit(f'no entry {part}')
+    n = hit[0]
+if not n[1].get('enabled', True): sys.exit(f'{sys.argv[2]} is grey')
+t = time.time()
+call(name, mp, 'com.canonical.dbusmenu', 'Event', GLib.Variant('(isvu)', (n[0], 'clicked', GLib.Variant('s', ''), 0)))
+print('clicked', sys.argv[2], f'{time.time()-t:.1f}s')

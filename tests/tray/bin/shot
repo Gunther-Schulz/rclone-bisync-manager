@@ -1,0 +1,2 @@
+#!/bin/bash
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell/Screenshot --method org.gnome.Shell.Screenshot.Screenshot false false "/tmp/t/shots/$1.png" >/dev/null

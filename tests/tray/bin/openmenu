@@ -1,0 +1,4 @@
+#!/bin/bash
+# openmenu [LABEL...]: open the tray menu and the submenus whose labels contain these words
+ev "let k=Object.keys(Main.panel.statusArea).find(k=>k.startsWith('appindicator')); let m=Main.panel.statusArea[k].menu; m.open(); let all=m=>m._getMenuItems().flatMap(i=>[i,...(i.menu?all(i.menu):[]),...(i._getMenuItems?all(i):[])]); let r=[]; for (let w of '$*'.split('|').filter(x=>x)) { let i=all(m).find(i=>i.menu&&i.label&&i.label.text.includes(w)); if(i){i.menu.open(); r.push(w)} } r.join()"
+sleep .7

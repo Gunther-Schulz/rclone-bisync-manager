@@ -1,0 +1,2 @@
+#!/bin/bash
+ev "Main.messageTray.getSources().flatMap(s=>s.notifications.map(n=>n.title+': '+n.body)).join(' || ')"
