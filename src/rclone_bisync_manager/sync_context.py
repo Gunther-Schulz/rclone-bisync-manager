@@ -18,6 +18,17 @@ def rclone_log_path(daemon_log_file_path: str) -> str:
     return os.path.join(os.path.dirname(daemon_log_file_path) or ".", "rclone.log")
 
 
+def dry_run_in_options(c, job) -> bool:
+    """`dry_run` written among the rclone options, where it does not belong but is easily put. The whole
+    job is dry then, whichever of the option groups holds it: a rehearsal must never sync for real."""
+    for groups in ((c.rclone_options, c.bisync_options, job.rclone_options, job.bisync_options),
+                   (c.rclone_options, c.resync_options, job.rclone_options, job.resync_options)):
+        merged = {str(k).replace('_', '-'): v for options in groups for k, v in (options or {}).items()}
+        if 'dry-run' in merged and str(merged['dry-run']).strip().lower() not in ('false', '0', 'no', 'off'):
+            return True
+    return False
+
+
 @dataclass
 class LogState:
     """Mutable log state updated during sync (last_log_position, hash_warnings)."""
@@ -64,7 +75,8 @@ def build_sync_context(
     _store = state_store if state_store is not None else get_sync_state_store()
     # A job's own dry_run must be honored: it was defined, documented and offered in the
     # config editor, but never read, so `dry_run: true` on a job ran a real bisync.
-    dry_run = dry_run_override if dry_run_override is not None else (c.dry_run or job.dry_run)
+    dry_run = dry_run_override if dry_run_override is not None else (
+        c.dry_run or job.dry_run or dry_run_in_options(c, job))
     force_bisync = force_bisync_override if force_bisync_override is not None else job.force_operation
     force_resync = force_resync_override if force_resync_override is not None else job.force_resync
     return SyncContext(

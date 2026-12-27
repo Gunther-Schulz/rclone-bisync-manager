@@ -558,6 +558,7 @@ def get_rclone_args(operation_type, context):
         # --filters-file, not --exclude-from: bisync hashes the filters file and aborts if it
         # changed without a resync. It does not track --exclude-from at all, so a changed file
         # would silently propagate the newly-excluded files as deletions.
+    merged_options.pop('dry-run', None)
         args.extend(['--filters-file', context.exclusion_rules_file])
 
     if context.redirect_rclone_log_output and context.rclone_log_file_path:

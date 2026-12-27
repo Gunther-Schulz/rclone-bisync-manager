@@ -110,3 +110,19 @@ def test_log_file_underscore_is_rejected(tmp_path):
                 remote: some/path
                 schedule: "0 0 * * *"
         """)
+
+
+@pytest.mark.parametrize("line,dry", [("dry_run: true", True), ("dry-run: null", True), ("dry_run: false", False)])
+@pytest.mark.parametrize("group", ["rclone_options", "bisync_options", "resync_options"])
+def test_dry_run_among_the_options_is_a_dry_run(tmp_path, group, line, dry):
+    cfg = _load(tmp_path, """
+        local_base_path: {local}
+        GROUP:
+          LINE
+        sync_jobs:
+          j1:
+            local: box
+            rclone_remote: r
+            remote: some/path
+    """.replace("GROUP", group).replace("LINE", line))
+    assert build_sync_context("j1", cfg).dry_run is dry
