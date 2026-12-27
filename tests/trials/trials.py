@@ -822,6 +822,24 @@ def approved_then_same_name_in_capitals(w):
 
 
 @case
+def record_lost(w):
+    """rclone's cache is gone: what was deleted since comes back, and the user is told of the resync."""
+    w.seed()
+    w.expect("Resync of job" not in w.read(f"{ROOT}/notify.log"), "a first sync is not told")
+    os.remove(f"{w.local}/f01")
+    shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
+    w.sync()        # finds that out
+    w.sync()
+    w.expect("f01" in w.names(w.local), "it comes back")
+    w.expect(w.read(f"{ROOT}/notify.log").count("Resync of job") == 1, "the resync is told")
+    os.remove(f"{w.local}/f02")
+    shutil.rmtree(w.env['XDG_CACHE_HOME'])
+    w.sync()
+    w.expect("f02" in w.names(w.local), "it comes back")
+    w.expect(w.read(f"{ROOT}/notify.log").count("Resync of job") == 2, "also with the program's own record lost")
+
+
+@case
 def dry_run_option(w):
     w.cfg["rclone_options"]["dry_run"] = True
     w.put(w.remote, "f01", "f01", 1)

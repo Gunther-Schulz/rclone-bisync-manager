@@ -658,6 +658,7 @@ def resync(key, remote_path, local_path, context):
         tell_once(key, f"Resync of {key}: waiting", msg)
         raise SyncError(msg)
     safety = resync_safety_args(key, local_path, context)
+    first = not expects_files(key, context)
     if not context.dry_run:
         try:
             report_cut_off(key, local_path, context, stamp)
@@ -666,6 +667,8 @@ def resync(key, remote_path, local_path, context):
             tell_once(key, f"Resync of {key}: waiting", msg)
             raise SyncError(msg)
         copies, hidden, local_backup = keep_versions(key, remote_path, local_path, context, stamp)
+        if has_files(local_path) and (copies or _configured(context, "backup_dir1") is not None):
+            first = False       # files on both sides: the whole cache may be lost, and deleted files come back
     rclone_args = ['rclone', 'bisync', remote_path, local_path, '--resync']
     rclone_args.extend(get_rclone_args('resync', context))
     rclone_args.extend(safety)
@@ -684,7 +687,7 @@ def resync(key, remote_path, local_path, context):
     if not context.dry_run:
         drop_unneeded(hidden, local_path, local_backup)
         report_resync(key, local_path, context, sync_result, copies, stamp,
-                      reason or f"rclone stopped with exit {result.returncode}: {last_words(said)}.")
+                      reason or f"rclone stopped with exit {result.returncode}: {last_words(said)}.", first)
     return sync_result, result.returncode
 
 
@@ -732,7 +735,7 @@ def _some(names):
     return ", ".join(map(printable, names[:5])) + (" ..." if len(names) > 5 else "")
 
 
-def report_resync(key, local_path, context, sync_result, copies, stamp, reason=None):
+def report_resync(key, local_path, context, sync_result, copies, stamp, reason=None, first=False):
     """Tell the user which files a resync replaced, on both sides, and where the old versions are."""
     parts = [reason] if sync_result != "COMPLETED" else []
     own_folder = _configured(context, "backup_dir2")
@@ -760,7 +763,7 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
     if sync_result == "COMPLETED":
         body = " ".join(["Both sides are the same now. What was missing on one of them was copied from the other.",
                          body or "No file was replaced."])
-        if parts or context.force_resync:
+        if parts or context.force_resync or not first:
             notify_user(title, body)
         else:       # a first sync, which nobody has to be told of: with many jobs that is a flood
             log_message(f"{title}. {body}")
