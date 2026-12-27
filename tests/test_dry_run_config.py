@@ -1,7 +1,6 @@
 """dry_run must never be silently turned OFF: a user asking for a rehearsal must not get a
 real, deleting bisync."""
 
-import os
 import argparse
 import textwrap
 
@@ -127,15 +126,3 @@ def test_dry_run_among_the_options_is_a_dry_run(tmp_path, group, line, dry):
             remote: some/path
     """.replace("GROUP", group).replace("LINE", line))
     assert build_sync_context("j1", cfg).dry_run is dry
-
-
-def test_a_run_knows_the_folders_of_all_jobs(tmp_path):
-    """The backups of a resync must not lie in any of them."""
-    cfg = _load(tmp_path, """
-        local_base_path: {local}
-        sync_jobs:
-          j1: {{local: box, rclone_remote: r, remote: a}}
-          all: {{local: ., rclone_remote: r, remote: b}}
-    """)
-    base = str(cfg._config.local_base_path)
-    assert [os.path.normpath(p) for p in build_sync_context("j1", cfg).job_paths] == [os.path.join(base, "box"), base]

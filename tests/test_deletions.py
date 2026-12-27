@@ -4,9 +4,7 @@ import os
 
 import pytest
 
-from rclone_bisync_manager.deletions import (
-    Watch, had_files, listings_folder, make_listings_folder, read_listing, tidy_listings,
-)
+from rclone_bisync_manager.deletions import Watch, listing_file, read_listing
 
 
 def write(path, files):
@@ -18,18 +16,19 @@ def write(path, files):
 def job(tmp_path, monkeypatch):
     """run(before, after, gone_locally, options) -> result of a watched run."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    folder = tmp_path / "j"
+    monkeypatch.delenv("RCLONE_CACHE_DIR", raising=False)
+    folder = tmp_path / "cache" / "rclone" / "bisync"
     folder.mkdir(parents=True)
     local = tmp_path / "my job"
     local.mkdir()
-    listing = folder / "whatever rclone calls it.path2.lst"
+    listing = folder / ("r_x.." + str(local).strip("/").replace("/", "_").replace(" ", "_") + ".path2.lst")
 
     def run(before, after, gone_locally=(), options=None):
         write(listing, before)
         for name, *_ in before:
             if name not in gone_locally:
                 (local / name).write_text("x")
-        watch = Watch(str(folder), str(local), options or {})
+        watch = Watch(str(local), options or {})
         write(listing, after)
         return watch.result()
     return run
@@ -57,7 +56,7 @@ def test_a_renamed_folder_is_no_deletion(job):
 
 
 def test_no_listing_no_notice(tmp_path):
-    watch = Watch(str(tmp_path), str(tmp_path), {})
+    watch = Watch(str(tmp_path), {"workdir": str(tmp_path)})
     assert watch.result() is None
 
 
@@ -67,62 +66,46 @@ def test_names_are_unquoted(tmp_path):
     assert list(read_listing(str(p))) == ['q"u o.txt']
 
 
-def test_of_several_listings_the_one_that_was_written_is_watched(tmp_path):
-    folder = tmp_path / "j"
-    folder.mkdir()
+def test_the_listing_of_another_job_with_the_same_local_folder_is_not_taken(tmp_path):
+    def find(remote_path):
+        found = listing_file(remote_path, "/l", {"workdir": str(tmp_path)})
+        return found and os.path.basename(found).split("..")[0]
+
+    for name in ("r_old_docs", "r{aB1x}_a_b", "mnt_x_photos"):
+        write(tmp_path / f"{name}..l.path2.lst", FILES)
+    assert find("r:other") is None
+    assert find("r:old/docs") == "r_old_docs"
+    assert find("r:/a b/") == "r{aB1x}_a_b"
+    assert find("alias:photos") == find("mnt:photos") == "mnt_x_photos"
+
+
+def test_letters_of_other_alphabets_are_told_apart(tmp_path):
+    write(tmp_path / "r_Документы..l_Документы.path2.lst", FILES)
+    options = {"workdir": str(tmp_path)}
+    write(tmp_path / "r_C++..l_C++.path2.lst", FILES)
+    write(tmp_path / "r_दादा..l_दादा.path2.lst", FILES)
+    write(tmp_path / "r_a..b..l_a..b.path2.lst", FILES)
+    for name in ("C#", "दादी", "a-b"):
+        assert listing_file(f"r:{name}", f"/l/{name}", options) is None
+    for name in ("C++", "दादा", "a..b"):
+        assert listing_file(f"r:{name}", f"/l/{name}", options)
+    assert listing_file("alias:C++", "/l/C++", options) and not listing_file("alias:C++", "/l/C++", options, exact_only=True)
+    assert listing_file("r:Фото", "/l/Фото", options) is None
+    assert listing_file("r:Документы", "/l/Документы", options)
+
+
+def test_of_two_jobs_with_one_local_folder_the_one_that_ran_is_watched(tmp_path):
     for name in ("r_a", "r_b"):
-        write(folder / f"{name}..l.path2.lst", FILES)
-    watch = Watch(str(folder), "/l", {})
+        write(tmp_path / f"{name}..l.path2.lst", FILES)
+    watch = Watch("/l", {"workdir": str(tmp_path)})
     assert watch.result() is None
     write(tmp_path / "new", FILES[4:])
-    os.replace(tmp_path / "new", folder / "r_a..l.path2.lst")
+    os.replace(tmp_path / "new", tmp_path / "r_a..l.path2.lst")
     assert watch.result() == (["f0", "f1", "f2", "f3"], [])
 
 
-def test_every_pair_of_folders_has_a_listings_folder_of_its_own(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    monkeypatch.delenv("RCLONE_WORKDIR", raising=False)
-    names = ["a", "a/b", "Fotos 2024", "Fotos_2024", "Fotos {alt}", "Fotos {neu}", "Фото"]
-    folders = {listings_folder(f"/l/{n}", f"r:{m}", {}) for n in names for m in names}
-    assert len(folders) == len(names) ** 2
-    assert {os.path.dirname(f) for f in folders} == {str(tmp_path / "rclone/bisync/rclone-bisync-manager")}
-    assert listings_folder("/l/a/", "r:a/", {}) == listings_folder("/l/./a", "r:a", {})
-    assert listings_folder("/l/a", "r:/a", {}) != listings_folder("/l/a", "r:a", {}), "two places over SFTP"
-    assert listings_folder("/l/a", "r:a", {"workdir": "/w"}).startswith("/w/rclone-bisync-manager/")
-
-
-def test_listings_of_older_versions_are_taken_over_once(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    monkeypatch.delenv("RCLONE_WORKDIR", raising=False)
-    shared = tmp_path / "rclone" / "bisync"
-    shared.mkdir(parents=True)
-    for name in ("r_a..l_a", "r_b..l_b"):
-        for ending in ("path1.lst", "path2.lst", "path2.lst-old"):
-            write(shared / f"{name}.{ending}", FILES)
-        os.utime(shared / f"{name}.path2.lst", (1, 1))
-    (shared / "r_a..l_a.lck").write_text("x")
-    folder, new = str(tmp_path / "own"), str(tmp_path / "other")
-    make_listings_folder(new, {}, take_over=False)
-    assert os.listdir(new) == []
-    make_listings_folder(folder, {}, take_over=True)
-    assert len(os.listdir(folder)) == 6 and had_files(folder)
-
-    write(tmp_path / "written", FILES)
-    own = os.path.join(folder, "r_a..l_a.path2.lst")
-    os.replace(tmp_path / "written", own)
-    assert tidy_listings(folder) is True
-    assert sorted(os.listdir(folder)) == ["r_a..l_a.path1.lst", "r_a..l_a.path2.lst", "r_a..l_a.path2.lst-old"]
-    make_listings_folder(folder, {}, take_over=True)
-    assert len(os.listdir(folder)) == 3 and len(os.listdir(shared)) == 7 and len(read_listing(own)) == 10
-
-    # an older version, or rclone by hand, has run since
-    write(shared / "r_a..l_a.path2.lst", FILES[1:])
-    os.utime(shared / "r_a..l_a.path2.lst", (4e9, 4e9))
-    make_listings_folder(folder, {}, take_over=False)
-    assert len(read_listing(own)) == 9 and len(os.listdir(folder)) == 3
-
-
-def test_had_files_is_unknown_without_a_listing(tmp_path):
-    assert had_files(str(tmp_path)) is None and tidy_listings(str(tmp_path)) is None
-    write(tmp_path / "r_a..l.path2.lst", [])
-    assert had_files(str(tmp_path)) is False
+def test_the_listing_is_found_with_an_option_for_local_folders(tmp_path):
+    """rclone then names the local side `local:/path`."""
+    write(tmp_path / "r_docs..local__l_docs.path2.lst", FILES)
+    assert listing_file("r:docs", "/l/docs", {"workdir": str(tmp_path)}, exact_only=True)
+    assert listing_file("r:docs", "/x/docs", {"workdir": str(tmp_path)}) is None

@@ -25,12 +25,12 @@ def first_stop_local(w):
     w.daemon(); w.ask(wait=False); w.wait_transfer(); w.stop()
     print("  f01 local now:", w.read(f"{w.local}/f01").strip()); print("  NOTE after stop:", w.read(NOTE))
     w.slow(False); w.daemon(); w.ask(); w.ask(); w.stop(); told_f01(w)
-def twins(w, a, b, workdir=None):
+def twins(w, a, b, apart=False):
     """Two jobs whose listings rclone writes into one file; both stood still with "too many deletes" in 2446322.
-    Since jobs have folders of their own for the listings both run. A file is moved from one to the other."""
+    Now both are refused with the reason. A file is moved from one to the other."""
     w.local, w.remote = f"{w.base}/{a}", f"{w.remote_root}/{a}"; w.job.update(local=a, remote=a)
     w.cfg["sync_jobs"]["two"] = {**w.job, "local": b, "remote": b}
-    if workdir: w.cfg["rclone_options"]["workdir"] = workdir
+    if apart: w.cfg["sync_jobs"]["two"]["rclone_options"] = {"workdir": "/t/two"}
     for i in range(1, 9): w.put(f"{w.remote_root}/{b}", f"p{i}", f"p{i}", i); w.put(w.remote, f"f{i:02}", f"f{i:02}", i)
     for d in (a, b): os.makedirs(f"{w.base}/{d}", exist_ok=True)
     w.cli("sync"); w.cli("sync")
@@ -38,7 +38,8 @@ def twins(w, a, b, workdir=None):
     if os.path.exists(p1):
         w.want("p1, moved to the other job", open(p1, "rb").read()); os.rename(p1, f"{w.local}/p1")
     w.cli("sync", "two"); w.cli("sync", "job"); w.cli("sync"); print("  NOTES:", w.read(NOTE))
-    print("  LIST", rc.listings(w), glob.glob("/t/two/*/*/*"))
+    print("  LIST", rc.listings(w), glob.glob("/t/two/*"))
+    if "cannot tell" in w.read(NOTE) and not apart: return
     w.expect("p1" in w.names(w.local) and "p1" in w.names(w.remote) and "p1" not in w.names(f"{w.base}/{b}"), "the moved file arrives")
     w.expect(len(w.names(w.local)) == 9 and len(w.names(f"{w.base}/{b}")) == 7 and "failed" not in w.read(NOTE), "both jobs run")
 @case
@@ -46,9 +47,9 @@ def twin_braces(w): twins(w, "Fotos {alt}", "Fotos {neu}")
 @case
 def twin_blank(w): twins(w, "Fotos 2024", "Fotos_2024")
 @case
-def twin_workdir(w):
-    """one workdir in the config for all jobs"""
-    twins(w, "Fotos 2024", "Fotos_2024", workdir="/t/two")
+def twin_apart(w):
+    """the way out the refusal names: a workdir for one of the two"""
+    twins(w, "Fotos 2024", "Fotos_2024", apart=True)
 def update_two(w, moved=False, workdir=None):
     """0.4.0b5 with two jobs and an always empty one; then the update. Nothing changes in job two."""
     rc.old(w); w.cfg["sync_jobs"]["two"] = {**w.job, "local": "b", "remote": "b"}; w.cfg["sync_jobs"]["leer"] = {**w.job, "local": "e", "remote": "e"}
@@ -58,12 +59,10 @@ def update_two(w, moved=False, workdir=None):
     for i in range(1, 9): w.put(f"{w.remote_root}/b", f"p{i}", f"p{i}", i)
     w.seed(); w.cli("sync"); rc.new(w); n = len(w.read(NOTE))
     w.both_changed("f02"); os.remove(f"{w.local}/f03"); w.cli("sync"); w.cli("sync"); told = w.read(NOTE)[n:]
-    print("  NOTES:", told, "\n  LIST", *rc.listings(w), *glob.glob("/t/two/*/*/*"), sep="\n  ")
+    print("  NOTES:", told, "\n  LIST", *rc.listings(w), *glob.glob("/t/two/*"), sep="\n  ")
     w.expect("f03" not in w.names(w.remote), "a deletion is carried over"); w.expect("Resync of job" not in told and "Resync of two" not in told, "no resync by the update")
     os.remove(f"{w.base}/b/p1"); w.put(w.remote, "later", "later", 300); w.cli("sync")
     w.expect("p1" not in w.names(f"{w.remote_root}/b") and "later" in w.names(w.local), "goes on")
-    for d in glob.glob(f"{w.env['XDG_CACHE_HOME']}/rclone/bisync/rclone-bisync-manager/*"):
-        if "..t_base_e." not in " ".join(os.listdir(d)): w.expect(len({n.split(".path")[0] for n in os.listdir(d)}) == 1, f"only its own listing is left in {d}")
 @case
 def update_two_jobs(w): update_two(w)
 @case

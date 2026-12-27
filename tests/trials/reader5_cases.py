@@ -20,7 +20,10 @@ def redits(w):
     w.want("f01 changed on the remote", w.put(w.remote, "f01", "f01 remote edit", 100)); w.want("fresh01 new on the remote", w.put(w.remote, "fresh01", "fresh", 101))
 def two(w):
     w.cfg["sync_jobs"]["two"] = {**w.job, "local": "b", "remote": "b"}; w.put(f"{w.remote_root}/b", "p1", "p1", 1); w.put(f"{w.remote_root}/b", "p2", "p2", 1)
-def tail(w): w.sync(); w.sync(); w.expect("f05" in w.names(w.local), "f05 arrives locally")
+FIX = False     # in the cases NAME-then-resync: a resync by hand before anything else, as the README advises
+def tail(w):
+    if FIX: w.sync("--resync", "job")
+    w.sync(); w.sync(); w.expect("f05" in w.names(w.local), "f05 arrives locally")
 def L(w): print("  listings:", [(p[len(C(w))+15:], round(os.path.getmtime(p)%10000,1)) for p in sorted(rc.listings(w)) if p.endswith((".path2.lst", ".path2.lst-err"))])
 def rollback(w, first, many=True):
     old(w)
@@ -90,7 +93,10 @@ def option_back_updated(w):
 def two_spellings(w):
     """two jobs on the same folders by two names of the remote"""
     remote2(w, False); w.cfg["sync_jobs"]["two"] = {**w.job, "rclone_remote": "r2"}; w.seed(); w.sync(); w.cli("sync", "two"); w.cli("sync", "two"); gone5(w); w.sync(); chk(w); restore5(w); w.cli("sync", "two"); w.sync(); w.expect("f05" in w.names(w.local), "f05 arrives")
-def at(w): w.sync(); w.sync(); redits(w); w.sync(); back(w); w.sync(); w.sync()
+def at(w):
+    w.sync(); w.sync(); redits(w); w.sync(); back(w)
+    if FIX: w.sync("--resync", "job")
+    w.sync(); w.sync()
 @case
 def names_swapped_away(w):
     """a job with files and an always empty one swap their names, drive away"""
@@ -158,6 +164,14 @@ def second_filter_job(w):
 
 @case
 def second_filter_job_sftp(w): w.serve("sftp", "--dir-cache-time", "0s"); second_filter_job(w)
+
+def then_resync(f):
+    def g(w):
+        global FIX
+        FIX = True; f(w)
+    return g
+for n in ("option-back", "remote-name-back-sftp", "base-moved-back", "workdir-back", "names-swapped-away", "pair-back-away", "caches-gone-away"):
+    T.CASES[n + "-then-resync"] = then_resync(T.CASES[n])
 
 if __name__ == "__main__":
     if sys.argv[1] == "--list": print(*T.CASES); sys.exit()

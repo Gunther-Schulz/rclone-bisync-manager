@@ -30,6 +30,9 @@ None of these loses a file.
 
 
 - [ ] **A request during a run is answered OK and dropped** (`handle_add_sync_request`), a resync from the tray too.
-- [ ] **A job that was always empty in 0.4.0b5, beside one with files, waits at its first file after the update**, and the message wrongly says that it had files. Once per job; a resync by hand helps.
+- [ ] **A setting changed and changed back, or the caches gone while a drive is away, can lose files silently** (README, "What it does not protect you from"; cases option-back, remote-name-back-sftp, base-moved-back, workdir-back, names-swapped-away, pair-back-away, caches-gone-away). Idea for all but the last, not tried: resync a job whenever its folders, `workdir` or an option that changes the listing's name differ from its last run. A folder of its own for each job's listings was tried and given up (28a4885): it lost files in five kinds of cases that this version keeps, see `tests/trials/RESULTS.md`.
+- [ ] **A replaced local file nobody can read blocks every later resync** of its job until it is moved out of `local-pending`; told (case unreadable-local).
+- [ ] **rclone's own environment variables** (`RCLONE_MAX_SIZE`, `RCLONE_FILTERS_FILE` ...) are a second place for options that the manager does not read, except for the folder of the listings: a changed filter there leads to no resync.
 - [ ] **A second daemon starts with another `XDG_RUNTIME_DIR`.** rclone's lock kept the two apart.
+- [ ] **The same two folders under a new job name, with one side empty, wait for a resync by hand**, because rclone's old listing says there were files. On purpose: after a loss of `sync_state.json` a drive that is away looks the same.
 - [ ] Suspected, not shown: with `download_hash` on a remote that has times but no hashes, two versions of the same size and time are not told apart by the copy before a resync (copying everything would need the space of the whole remote); an rclone that hangs holds up all jobs without a notice; another program with the old PID is taken for the daemon; a job name with a slash.

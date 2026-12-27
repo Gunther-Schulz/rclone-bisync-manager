@@ -261,6 +261,11 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 - **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
 - **WebDAV servers without file times** (`vendor = other`). A change that leaves the size as it was is not seen; see [WebDAV](#5-webdav-options-it-needs).
 - **Filters in rclone's environment variables** (`RCLONE_MAX_SIZE`, `RCLONE_FILTERS_FILE` and the like). The manager does not read them: it does not warn about them, and a changed one leads to no resync. Put filters into the config.
+- **A setting changed and later changed back**: a job's remote, `local_base_path`, `workdir`, or an option like `copy_links`. rclone then goes on from the record it had before the first change. A file that was deleted meanwhile and put back with its old date is deleted again, without a word.
+- **Jobs that swap names, or a job pointed at other folders and back, while a drive is not mounted**, and **`~/.cache` emptied while a drive is not mounted.** The empty folder can then be refilled from the other side, and when the drive comes back its old files overwrite newer ones and new files are deleted.
+
+  In both cases a resync by hand helps, if it is the first run after the change back, or after the drive is back: stop the daemon, make the change or mount the drive, run `rclone-bisync-manager sync JOB --resync`, start the daemon again. It keeps the newer version of every file and brings back what is missing on one side, also files you had deleted since. Better still: change jobs only while all drives are mounted.
+- **`rclone bisync` run by hand that fails midway**, with `resilient` or `recover` set: the same as after a setting changed back. Do a resync.
 - **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
 
 If a job needs repairing, a resync is almost always the thing you want (`Resync + Sync Now` in the tray, or `rclone-bisync-manager sync JOB --resync`) — **not** `--force`.
@@ -270,7 +275,6 @@ If a job needs repairing, a resync is almost always the thing you want (`Resync 
 - **Global** – Apply to all jobs unless overridden.
 - **Per job** – Merge with or override global options.
 - **Disallowed keys** (reserved by the manager): `resync`, `bisync`, `log-file`. Do not put these in option dicts.
-- `workdir` is the folder in which every job gets a folder for rclone's listings; without it that is `~/.cache/rclone/bisync/`. If you run `rclone bisync` by hand on a job's folders, stop the daemon first: the two do not see each other's lock. The manager goes on from what that run did.
 - Names can be written with `_` or `-` (`max_size`, `max-size`); it is the same option. Twice in one block is an error.
 - Use `null` for flags that take no value (e.g. `recover: null`). See [rclone documentation](https://rclone.org/flags/).
 
