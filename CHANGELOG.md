@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Failures before rclone starts were only logged** (`check_access` markers missing, rclone not found). They are told and shown in the status.
 - **A missing `local_base_path` (drive not mounted) kept the daemon from starting, or in limbo after a reload.** It is no longer an error of the config: the jobs wait and go on when the folder is there.
 - **`sync JOB --resync`** without a second name was an ordinary run. It resyncs the named jobs.
+- **A missing `exclusion_rules_file` meant syncing without its rules**, so excluded files were uploaded, with only a line in the log. No job runs without the file now; you are told, and the jobs go on when it is back. If your config names a file that never existed, create it (it may be empty) or remove the line.
+- **`force_resync` and `force_operation` in the config do nothing**, and never did in the last versions. Reading the config says so now; the README named them as if they worked.
 - **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Resync + Sync Now" in the tray).
 
 ## [0.4.0b6] - Beta (2026-12-27)

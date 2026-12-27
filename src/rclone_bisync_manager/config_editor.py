@@ -67,8 +67,8 @@ SYNC_JOB_TOOLTIPS = {
     "schedule": "Cron expression, e.g. '*/30 * * * *' for every 30 minutes. Use the preset dropdown or enter custom.",
     "active": "Whether this job is enabled for scheduled runs.",
     "dry_run": "Dry run for this job only.",
-    "force_resync": "If true, next run will do a full resync (--resync) before bisync.",
-    "force_operation": "If true, next run will use --force for bisync.",
+    "force_resync": "Does nothing. Use Resync + Sync Now in the tray, or `sync JOB --resync`.",
+    "force_operation": "Does nothing. Use `sync JOB --force-bisync` for a single run.",
 }
 
 # Schedule presets: (cron_value, display_label)

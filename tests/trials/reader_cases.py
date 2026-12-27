@@ -128,16 +128,15 @@ T.CASES["cpulimit-fedora"] = cpulimit("fedora"); T.CASES["cpulimit-debian"] = cp
 
 @case
 def force_options(w):
-    w.seed()
+    """they do nothing, on purpose, and the config says so"""
+    w.seed(); before = len(w.names(w.remote))
     w.job["force_operation"] = True
     for i in range(1, 8): os.remove(f"{w.local}/f{i:02}")
-    w.sync(); w.expect(len(w.names(w.remote)) == 3, "sync: force_operation passes --force")
-    w.daemon(); w.ask(); w.expect(len(w.names(w.remote)) == 3, "daemon: force_operation passes --force"); w.stop()
+    w.sync(); w.expect(len(w.names(w.remote)) == before, "sync: the deletion guard holds"); w.expect("`force_operation` in the config does nothing" in w.printed, "said")
+    w.daemon(); w.ask(); w.expect(len(w.names(w.remote)) == before, "daemon: the deletion guard holds"); w.stop()
     del w.job["force_operation"]; w.job["force_resync"] = True
-    n = notes(w).count("Resync of job"); w.sync()
-    w.expect(w.read("/t/notify.log").count("Resync of job") > n, "sync: force_resync in the config resyncs")
-    w.daemon(); w.ask(); w.expect(w.read("/t/notify.log").count("Resync of job") > n, "daemon: force_resync in the config resyncs"); w.stop()
-    print("  remote", w.names(w.remote), "local", w.names(w.local))
+    n = notes(w).count("Resync of job"); w.sync(); w.daemon(); w.ask(); w.stop()
+    w.expect(w.read("/t/notify.log").count("Resync of job") == n, "no resync"); w.expect("`force_resync` in the config does nothing" in w.printed, "said")
 
 @case
 def advice_resync(w):
@@ -283,8 +282,24 @@ def ignore_marker_one_side(w):
 def filters_file_vanishes(w):
     open("/t/filters", "w").write("- private/**\n"); w.cfg["exclusion_rules_file"] = "/t/filters"
     w.seed(); w.put(w.local, "private/secret", "secret", 1); w.sync(); w.expect("private/secret" not in w.names(w.remote), "excluded at first")
-    os.remove("/t/filters"); p = w.sync(); print("  exit", p.returncode); notes(w)
+    n = w.read("/t/notify.log"); os.remove("/t/filters"); p = w.sync(); print("  exit", p.returncode); w.sync("--resync", "job")
     w.expect("private/secret" not in w.names(w.remote), "excluded files are not uploaded because the filters file is gone")
+    w.daemon()
+    for _ in range(3): w.ask()
+    t = notes(w)[len(n):]; w.expect(p.returncode and "exclusion_rules_file" in t, "told")
+    w.expect(w.status()["sync_jobs"]["job"]["sync_status"] == "FAILED", "the status shows it")
+    w.put(w.local, "later", "later", 300); n = w.read("/t/notify.log"); open("/t/filters", "w").write("- private/**\n"); w.ask()
+    w.expect("later" in w.names(w.remote) and "private/secret" not in w.names(w.remote), "goes on once the file is back")
+    w.expect("Resync" not in w.read("/t/notify.log")[len(n):], "the same file again needs no resync")
+    os.remove("/t/filters"); w.ask(); open("/t/filters", "w").write("- private/**\n- later2\n"); w.put(w.local, "later2", "x", 300); w.ask()
+    w.expect("later2" not in w.names(w.remote) and w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "a changed file is used"); w.stop()
+
+@case
+def webdav_window(w):
+    w.cfg["rclone_options"]["modify_window"] = "1s"
+    for s in (w.local, w.remote): w.put(s, "f01", "f01", 1); w.put(s, "sub/x01", "x01", 1)
+    w.serve("webdav"); w.sync(); w.sync(); w.put(w.local, "f02", "f02", 5); w.sync()
+    w.both_changed("f01"); w.sync(); w.expect("f02" in w.names(w.remote) and w.state()["sync"] == "COMPLETED", "the job syncs with modify_window")
 
 @case
 def missed_jobs_start(w):

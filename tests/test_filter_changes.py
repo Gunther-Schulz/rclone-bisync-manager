@@ -77,3 +77,26 @@ def test_underscore_and_hyphen_spellings_are_the_same_filter():
     a = compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options={"min_size": "1M"}))
     b = compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options={"min-size": "1M"}))
     assert a == b
+
+
+def test_a_missing_rules_file_stops_the_job_and_is_no_filter_change(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rclone_bisync_manager import sync, utils
+
+    monkeypatch.setattr(sync, "run_rclone_command", lambda *a: pytest.fail("rclone was started"))
+    monkeypatch.setattr(utils, "_mark_changed_filters", lambda *a: pytest.fail("fingerprints were touched"))
+    gone = str(tmp_path / "gone")
+    monkeypatch.setattr(utils, "get_config", lambda: SimpleNamespace(_config=FakeConfig(exclusion_rules_file=gone)))
+    utils.handle_filter_changes()
+    context = SimpleNamespace(local_base_path=str(tmp_path), exclusion_rules_file=gone,
+                              job=SimpleNamespace(local="l", remote="x", rclone_remote="r", active=True))
+    with pytest.raises(sync.SyncError, match="is not there"):
+        sync._perform("job", context)
+
+
+def test_rules_file_problem(tmp_path):
+    from rclone_bisync_manager.utils import rules_file_problem
+    (tmp_path / "f").write_text("")
+    assert rules_file_problem(None) is None and rules_file_problem(str(tmp_path / "f")) is None
+    assert rules_file_problem(str(tmp_path)) and rules_file_problem(str(tmp_path / "x"))

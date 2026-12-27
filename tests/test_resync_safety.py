@@ -80,7 +80,7 @@ def make_context(tmp_path, store):
     return SimpleNamespace(
         job_key="j1", job=job, local_base_path=str(tmp_path), dry_run=False,
         force_bisync=False, force_resync=False, state_store=store,
-        rclone_options={}, bisync_options={}, resync_options={},
+        rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None,
         log_state=SimpleNamespace(last_log_position=0, hash_warnings={}),
     )
 

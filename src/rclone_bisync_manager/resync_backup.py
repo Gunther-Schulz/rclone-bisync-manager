@@ -72,7 +72,7 @@ def list_files(path, options, filters_file, run):
             args += ['--filter-from', str(value)]
         elif _name(key) not in NOT_FOR_COPY:
             args += option_args({key: value})
-    if filters_file and os.path.exists(filters_file):
+    if filters_file:
         args += ['--filter-from', str(filters_file)]
     result = run(args)
     if result.returncode == 3:      # directory not found

@@ -66,6 +66,18 @@ def compute_filter_fingerprint(job, cfg):
     return hashlib.md5("\n".join(parts).encode('utf-8')).hexdigest()
 
 
+def rules_file_problem(path):
+    """What keeps the exclusion_rules_file from being used, or None. No job may run without it: what it
+    excludes would be uploaded, or downloaded."""
+    if not path:
+        return None
+    if not os.path.exists(path) or os.path.isdir(path):
+        return f"The exclusion_rules_file {path} is not there"
+    if not os.access(path, os.R_OK):
+        return f"The exclusion_rules_file {path} cannot be read"
+    return None
+
+
 def handle_filter_changes():
     """Force a resync of any job whose filtering changed since its last run.
 
@@ -82,8 +94,10 @@ def handle_filter_changes():
     if not cfg._config:
         return
     rules_file = cfg._config.exclusion_rules_file
-    if rules_file and not os.path.exists(rules_file):
-        log_message(f"Exclusion rules file not found: {rules_file}")
+    if rules_file_problem(rules_file):
+        # The jobs wait. The fingerprints stay as they are: a file that comes back unchanged is no change.
+        log_error(f"{rules_file_problem(rules_file)}. No job runs until it is back.")
+        return
 
     store = get_sync_state_store()
     changed = []

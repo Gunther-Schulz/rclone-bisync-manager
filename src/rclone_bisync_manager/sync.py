@@ -9,6 +9,7 @@ from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
 )
 from rclone_bisync_manager.exceptions import SyncError
+from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files
 from rclone_bisync_manager.resync_backup import (
@@ -250,6 +251,11 @@ def _perform(key, context):
     if not os.path.isdir(context.local_base_path):
         raise SyncError(f"{context.local_base_path} (local_base_path) is not there. Is a drive not mounted? "
                         f"Nothing was changed; the job goes on by itself once it is back.")
+
+    problem = rules_file_problem(context.exclusion_rules_file)
+    if problem:
+        raise SyncError(f"{problem}. Nothing was synced, because what it excludes would be synced too; the job goes "
+                        f"on by itself once the file is back. If you need no rules, remove the line from the config.")
 
     check_enabled, marker_file = resolve_access_check(context)
     if check_enabled:
@@ -678,7 +684,7 @@ def get_rclone_args(operation_type, context):
 
     args.extend(option_args(merged_options))
 
-    if context.exclusion_rules_file and os.path.exists(context.exclusion_rules_file):
+    if context.exclusion_rules_file:       # also when it has vanished since the check: rclone then refuses
         # --filters-file, not --exclude-from: bisync hashes the filters file and aborts if it
         # changed without a resync. It does not track --exclude-from at all, so a changed file
         # would silently propagate the newly-excluded files as deletions.

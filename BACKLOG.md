@@ -28,11 +28,8 @@ Current behavior: every STATUS response includes full `current_config` (entire c
 
 None of these loses a file.
 
-- [ ] **WebDAV with the smallest config stops after its first resync** ("all files were changed", told at once; 0.4.0b5 does the same). It works with the options of the example config. Cause not looked into; probably a server that keeps no file times.
 
-- [ ] **`force_resync` and `force_operation` in the config do nothing:** `sync` and the daemon pass False, which overrules them. Decide first whether they should: a lasting `force_operation` switches the deletion guard off, a lasting `force_resync` resyncs at every run.
 - [ ] **A request during a run is answered OK and dropped** (`handle_add_sync_request`), a resync from the tray too.
 - [ ] **Local files replaced by a resync that was then killed are never named.** Their old versions are in the backup folder.
-- [ ] **A vanished `exclusion_rules_file`:** the job goes on without filters and uploads what was excluded; only a log line.
 - [ ] **A second daemon starts with another `XDG_RUNTIME_DIR`.** rclone's lock kept the two apart.
 - [ ] Suspected, not shown: an rclone that hangs holds up all jobs without a notice; another program with the old PID is taken for the daemon; a job name with a slash.

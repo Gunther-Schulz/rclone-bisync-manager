@@ -109,3 +109,12 @@ def test_filters_that_can_hide_one_side_are_named():
     from rclone_bisync_manager.config import crossing_filters
     assert crossing_filters({"max_size": "1M"}, {"exclude": ["*.tmp"]}, None, {"min-age": "1d"}) == ["max-size", "min-age"]
     assert crossing_filters({"max_delete": 5, "max_depth": 2, "max_lock": "2m"}) == []
+
+
+def test_force_options_in_the_config_are_said_to_do_nothing(monkeypatch):
+    from rclone_bisync_manager import config
+    said = []
+    monkeypatch.setattr(config, "log_message", lambda text, *a: said.append(text))
+    config.Config._warn_about_dead_options(None, {"sync_jobs": {"a": {"force_resync": True, "force_operation": False}, "b": None}})
+    config.Config._warn_about_dead_options(None, None)
+    assert len(said) == 1 and "force_resync" in said[0] and "does nothing" in said[0]

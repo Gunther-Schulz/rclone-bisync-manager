@@ -199,7 +199,7 @@ That's all you need. Deletions are guarded out of the box by bisync's `--max-del
 | Option | Description |
 |--------|-------------|
 | `local_base_path` | Base directory for all local sync paths (required). |
-| `exclusion_rules_file` | Optional path to an rclone **filters file**. Every rule must start with `-` (exclude) or `+` (include) — e.g. `- *.tmp`. Passed to rclone as `--filters-file`. If it changes, the affected jobs resync before syncing again. |
+| `exclusion_rules_file` | Optional path to an rclone **filters file**. Every rule must start with `-` (exclude) or `+` (include) — e.g. `- *.tmp`. Passed to rclone as `--filters-file`. If it changes, the affected jobs resync before syncing again. If it is missing or cannot be read, no job runs until it is back, and you are told. |
 | `max_cpu_usage_percent` | CPU limit for sync (0–100). Requires cpulimit; ignored if not installed. 100 means no limit (cpulimit is not used at all). Default: 100. |
 | `redirect_rclone_log_output` | Write rclone's output to `rclone.log`, next to the daemon log. It is deliberately a separate file: rclone holds its log open for the whole run, so sharing the daemon's rotating log meant rotation renamed the file out from under it. Rotated at 50 MB between runs. Default: false. |
 | `run_missed_jobs` | On daemon start, run jobs whose scheduled time passed while the daemon was stopped. A job that has never synced has not "missed" anything and is not included — it is simply scheduled at its next cron time. Default: false. |
@@ -221,8 +221,8 @@ Each job is a key (e.g. `documents`) with:
 | `schedule` | Cron expression (e.g. `0 * * * *` = hourly). |
 | `active` | If true, job is scheduled. Default: true. |
 | `dry_run` | Job-level dry run. Default: false. |
-| `force_resync` | Next run does a full resync before bisync. |
-| `force_operation` | Every run of this job passes `--force` to bisync, which **disables rclone's `--max-delete` safety check** — deletions become unlimited. This is persistent: it stays in effect until you remove it from the config. It does **not** repair a job that needs a resync; use `force_resync` for that. |
+| `force_resync` | Does nothing in the config, and reading the config says so. For a resync use `Resync + Sync Now` in the tray or `sync JOB --resync`. |
+| `force_operation` | Does nothing in the config, and reading the config says so. `sync JOB --force-bisync` passes `--force` for a single run, which **disables rclone's `--max-delete` safety check** — deletions become unlimited. It does **not** repair a job that needs a resync. |
 | `rclone_options` | Job-specific rclone options (override global). |
 | `bisync_options` | Job-specific bisync options. |
 | `resync_options` | Job-specific resync options. |
@@ -246,7 +246,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 | `max_delete` | **50** (rclone's default) | **A PERCENTAGE, not a file count.** If more than this share of files on either side would be deleted, rclone aborts the run without changing anything. This is what saves you when a drive fails to mount and a folder suddenly looks empty. Setting `max_delete: 5` means 5%, not 5 files. |
 | `check_access` | off | Requires an `RCLONE_TEST` marker on both sides before syncing. A second, stricter layer — see [Setting up a sync target](#setting-up-a-sync-target). |
 | Filter-change resync | always on | Changing what you filter (the filters file, or any `exclude`/`include`/`min-size`/`max-age` option) makes previously-synced files drop out of rclone's listings — which bisync would read as deletions and propagate. Affected jobs are forced to resync first. |
-| `force_operation` / `--force-bisync` | off | **Turns `max_delete` OFF.** Deletions become unlimited. Only use it when you have decided that a large deletion is correct. |
+| `--force-bisync` | off | **Turns `max_delete` OFF.** Deletions become unlimited. Only use it when you have decided that a large deletion is correct. |
 | Resync only on rclone's word | always on | A bisync that aborts with exit 7 is resynced only if rclone says `Must run --resync to recover`. Missing prior listings count as needing one too (under `--resilient` rclone calls them retryable, but no bisync can recreate them — changing a job's `remote` or `local` causes this). If rclone says the error is `retryable without --resync` (e.g. a dropped listing call), the next run simply retries the bisync; three such aborts in a row raise a desktop notification. If it says neither, nothing is resynced and you get a desktop notification. |
 | Resync keeps the newer file | `resync_mode: newer` | A resync keeps one version of every file that differs. Plain `--resync` means `--resync-mode path1` — the **remote** — which replaces local edits not yet uploaded with older remote copies. Unless a job sets `resync_mode` itself, the newer file wins. |
 | Empty or missing side | always on | A job that had files is not resynced by itself while one side is empty or missing (a drive that is not mounted). It waits and tells you; ask for a resync yourself if the side is meant to be refilled. |
@@ -347,11 +347,20 @@ look for that name instead.
 
 - Some backends (e.g. HiDrive) don’t allow writing at root. Use a writable subpath (e.g. `users/yourusername/MySync`).
 
-### 5. Optional: exclusion rules file
+### 5. WebDAV: set `modify_window`
+
+```yaml
+rclone_options:
+  modify_window: 1s
+```
+
+WebDAV servers keep file times in whole seconds. After a resync rclone notes the server's times for the local files too, takes all of them for changed at the next run and stops with "all files were changed". With `modify_window: 1s` it does not. Other options (`compare`, `resilient`) are no sure help. (Seen with rclone 1.76.1.)
+
+### 6. Optional: exclusion rules file
 
 - If `exclusion_rules_file` is set, the path must exist (create an empty file if you have no rules yet).
 
-### 6. Test with dry run
+### 7. Test with dry run
 
 ```bash
 rclone-bisync-manager sync myjob --config /path/to/config.yaml -d

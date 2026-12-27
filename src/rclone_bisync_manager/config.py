@@ -333,6 +333,9 @@ class Config:
             log_error(error_message)
             raise ValueError(error_message)
 
+        # Before the merge: the command line sets the same keys.
+        self._warn_about_dead_options(config_data)
+
         # Merge CLI arguments into config_data
         self._merge_cli_args(config_data, args)
 
@@ -354,6 +357,15 @@ class Config:
         self._warn_about_crossing_filters()
         self._populate_status_file_paths()
         self._update_internal_fields(args)
+
+    def _warn_about_dead_options(self, config_data):
+        jobs = (config_data or {}).get('sync_jobs') if isinstance(config_data, dict) else None
+        for key, job in (jobs.items() if isinstance(jobs, dict) else ()):
+            for option, instead in (('force_resync', f"`sync {key} --resync`"),
+                                    ('force_operation', f"`sync {key} --force-bisync`")):
+                if isinstance(job, dict) and job.get(option):
+                    log_message(f"Job {key}: `{option}` in the config does nothing; use {instead} for a single run.",
+                                logging.WARNING)
 
     def _warn_about_crossing_filters(self):
         c = self._config
