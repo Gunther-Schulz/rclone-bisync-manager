@@ -1,3 +1,15 @@
+# Back to the code of 96b755f, 2026-12-27 (branch `review`, commit 4b25adb)
+
+`src` is that of 96b755f, without a difference. All cases on it, both settings: 444 runs (442 in one go, and
+hand-failed-then-resync added after). **Silent losses only in the kinds known from the table below**, each of which 0.4.0b5
+has as well: option-back, option-back-updated, remote-name-back-sftp, base-moved-back, workdir-back, names-swapped-away,
+pair-back-away, caches-gone-away, and hand-failed in example only. The README names them. **A resync by hand helps in every
+one** if it is the first run after the change back or after the drive is back (the cases `...-then-resync`, all KEPT).
+
+Lost but told or warned of: filter-hides-in-bisync, half-drive, half-drive-links. CHECKs without a loss: add-sync-dropped,
+excluded-only-old, subfolder-webdav, two-jobs-one-folder, two-runtime-dirs, unreadable-local, up-killed (plain; a lock left by
+the kill), and two in which a job waits and says so: retarget-new-empty, second-filter-job-sftp.
+
 # After a sixth reader's finds, 2026-12-27 (28a4885 read, nothing repaired)
 
 A sixth reader went through 28a4885 with the listing folder as its subject and found silent losses by the new folders.

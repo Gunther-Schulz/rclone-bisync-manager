@@ -170,7 +170,7 @@ def then_resync(f):
         global FIX
         FIX = True; f(w)
     return g
-for n in ("option-back", "remote-name-back-sftp", "base-moved-back", "workdir-back", "names-swapped-away", "pair-back-away", "caches-gone-away"):
+for n in ("hand-failed", "option-back", "remote-name-back-sftp", "base-moved-back", "workdir-back", "names-swapped-away", "pair-back-away", "caches-gone-away"):
     T.CASES[n + "-then-resync"] = then_resync(T.CASES[n])
 
 if __name__ == "__main__":
