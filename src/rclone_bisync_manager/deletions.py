@@ -23,15 +23,25 @@ def _plain(text):
     return re.sub(r'[\s\\/:?*]', '_', text.strip('/\\'))
 
 
-def _listings(local_path, options, endings=('.path2.lst',)):
-    """rclone's listings of all jobs with this local folder: {file: the remote's part of its name}."""
+def listings_folder(options):
     cache = options.get('cache_dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
         os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone')
-    folder = options.get('workdir') or os.path.join(cache, 'bisync')
-    local = '..' + _plain(os.path.abspath(local_path))
-    return {f: name[:-len(local)] for ending in endings
-            for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
-            for name in [_plain(os.path.basename(f)[:-len(ending)])] if name.endswith(local)}
+    return str(options.get('workdir') or os.environ.get('RCLONE_WORKDIR') or os.path.join(cache, 'bisync'))
+
+
+def same_listing_name(path, other):
+    """Does rclone write both paths the same way into the name of a listing?"""
+    return _plain(path) == _plain(other)
+
+
+def _listings(local_path, options, endings=('.path2.lst',)):
+    """rclone's listings of all jobs with this local folder: {file: the remote's part of its name}."""
+    local = _plain(os.path.abspath(local_path))
+    # With an option for local folders (copy_links, one_file_system, local_...) rclone writes `local:/path`.
+    ends = ('..' + local, '..local__' + local)
+    return {f: name[:-len(end)] for ending in endings
+            for f in glob.glob(os.path.join(glob.escape(listings_folder(options)), '*..*' + ending))
+            for name in [_plain(os.path.basename(f)[:-len(ending)])] for end in ends if name.endswith(end)}
 
 
 def listing_file(remote_path, local_path, options, endings=('.path2.lst',), exact_only=False):

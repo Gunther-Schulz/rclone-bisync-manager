@@ -99,3 +99,11 @@ def test_rules_file_problem(tmp_path):
     (tmp_path / "f").write_text("")
     assert rules_file_problem(None) is None and rules_file_problem(str(tmp_path / "f")) is None
     assert rules_file_problem(str(tmp_path)) and rules_file_problem(str(tmp_path / "x"))
+
+
+def test_a_filter_of_the_bisync_is_seen_beside_another_value_for_the_resync():
+    def of(bisync, resync):
+        return compute_filter_fingerprint(FakeJob(), FakeConfig(
+            bisync_options={"max_size": bisync}, resync_options={"max_size": resync}))
+    assert of("5M", "5M") != of("1M", "5M")
+    assert of("5M", "5M") == compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options={"max_size": "5M"}))

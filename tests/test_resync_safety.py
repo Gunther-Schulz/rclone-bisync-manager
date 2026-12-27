@@ -123,16 +123,16 @@ def test_abort_without_verdict_does_not_resync_and_tells_the_user(run_after_exit
 
 def test_resync_defaults_to_newer_wins(tmp_path):
     ctx = make_context(tmp_path, FakeStore())
-    args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx, stamp="20261103_083001")
+    args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx)
     assert args[args.index("--resync-mode") + 1] == "newer"
 
 
 def test_resync_backs_up_replaced_local_files_outside_the_job(tmp_path):
     local = os.path.join(str(tmp_path), "job1")
     ctx = make_context(tmp_path, FakeStore())
-    args = resync_safety_args("j1", local, ctx, stamp="20261103_083001")
+    args = resync_safety_args("j1", local, ctx)
     backup = args[args.index("--backup-dir2") + 1]
-    assert backup == os.path.join(str(tmp_path), RESYNC_BACKUP_DIRNAME, "j1", "20261103_083001")
+    assert backup == os.path.join(str(tmp_path), RESYNC_BACKUP_DIRNAME, "j1", sync.LOCAL_PENDING)
     # rclone refuses an overlapping backup dir, and one inside the job would sync up as data.
     assert os.path.commonpath([backup, local]) != local
 
@@ -140,7 +140,7 @@ def test_resync_backs_up_replaced_local_files_outside_the_job(tmp_path):
 def test_configured_resync_mode_and_backup_dir_are_respected(tmp_path):
     ctx = make_context(tmp_path, FakeStore())
     ctx.job.resync_options = {"resync_mode": "path1", "backup_dir2": "/elsewhere"}
-    args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx, stamp="x")
+    args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx)
     assert "--resync-mode" not in args
     assert "--backup-dir2" not in args
 
@@ -149,8 +149,8 @@ def test_backup_lies_outside_a_job_at_the_base_path(tmp_path, monkeypatch):
     """A job whose local path IS the base would contain the usual backup dir, and rclone refuses that."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path.parent / "state"))
     ctx = make_context(tmp_path, FakeStore())
-    args = resync_safety_args("j1", str(tmp_path), ctx, stamp="x")
-    assert args[args.index("--backup-dir2") + 1] == str(tmp_path.parent / "state/rclone-bisync-manager/backups/j1/x")
+    args = resync_safety_args("j1", str(tmp_path), ctx)
+    assert args[args.index("--backup-dir2") + 1] == str(tmp_path.parent / "state/rclone-bisync-manager/backups/j1/local-pending")
 
 
 def test_no_resync_without_any_place_for_a_backup(tmp_path, monkeypatch):
@@ -217,7 +217,7 @@ def test_no_backup_dir_inside_another_jobs_tree(tmp_path, monkeypatch):
     """A job at the base path (`local: "."`) would sync every other job's backups up as data."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path.parent / "state"))
     ctx = make_context(tmp_path, FakeStore())
-    args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx, stamp="x",
+    args = resync_safety_args("j1", os.path.join(str(tmp_path), "job1"), ctx,
                               job_paths=[os.path.join(str(tmp_path), "job1"), str(tmp_path)])
     assert args[args.index("--backup-dir2") + 1].startswith(str(tmp_path.parent / "state") + "/")
 
@@ -438,3 +438,37 @@ def test_a_second_job_on_a_synced_folder_is_new(tmp_path, monkeypatch):
     assert sync._shares_folder("j2", ctx, state)
     state.sync_status = {}
     assert not sync._shares_folder("j2", ctx, state)
+
+
+def test_a_resync_that_was_cut_off_names_the_local_files_at_the_next_one(tmp_path, monkeypatch):
+    ctx, notes = make_context(tmp_path, FakeStore()), []
+    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    local = tmp_path / "job1"
+    pending = tmp_path / RESYNC_BACKUP_DIRNAME / "j1" / sync.LOCAL_PENDING
+    pending.mkdir(parents=True)
+    for name, now in (("replaced", "new"), ("still-there", "old")):
+        (pending / name).write_text("old")
+        (local / name).write_text(now)
+    sync.report_cut_off("j1", str(local), ctx, "T")
+    assert "1 local file" in notes[0] and "replaced" in notes[0] and "still-there" not in notes[0]
+    assert (pending.parent / "T-cut-off" / "replaced").read_text() == "old" and not pending.exists()
+    sync.report_cut_off("j1", str(local), ctx, "U")
+    assert len(notes) == 1
+
+
+def test_jobs_rclone_cannot_tell_apart_are_found(tmp_path, monkeypatch):
+    from rclone_bisync_manager import config
+
+    def twin(local, remote, **options):
+        ctx = make_context(tmp_path, FakeStore())
+        ctx.job.local, ctx.job.remote = "Fotos {neu}", "Fotos {neu}"
+        other = SimpleNamespace(local=local, rclone_remote="r", remote=remote, rclone_options=options,
+                                bisync_options={}, resync_options={})
+        monkeypatch.setattr(config, "_config_ref", [SimpleNamespace(
+            _config=SimpleNamespace(sync_jobs={"j1": ctx.job, "two": other}))])
+        return sync.twin_job("j1", ctx)
+
+    assert twin("Fotos {alt}", "Fotos {alt}") == "two"
+    assert twin("Fotos {alt}", "Fotos {alt}", workdir="/w") is None
+    assert twin("Fotos {alt}", "Musik") is None
+    assert twin("Fotos {neu}", "Fotos {neu}/") is None, "the same folders twice are one job under two names"

@@ -102,3 +102,10 @@ def test_of_two_jobs_with_one_local_folder_the_one_that_ran_is_watched(tmp_path)
     write(tmp_path / "new", FILES[4:])
     os.replace(tmp_path / "new", tmp_path / "r_a..l.path2.lst")
     assert watch.result() == (["f0", "f1", "f2", "f3"], [])
+
+
+def test_the_listing_is_found_with_an_option_for_local_folders(tmp_path):
+    """rclone then names the local side `local:/path`."""
+    write(tmp_path / "r_docs..local__l_docs.path2.lst", FILES)
+    assert listing_file("r:docs", "/l/docs", {"workdir": str(tmp_path)}, exact_only=True)
+    assert listing_file("r:docs", "/x/docs", {"workdir": str(tmp_path)}) is None

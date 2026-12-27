@@ -4,7 +4,7 @@ import hashlib
 import psutil
 from rclone_bisync_manager.env_helpers import env_dir
 from rclone_bisync_manager.logging_utils import log_message, log_error
-from rclone_bisync_manager.config import get_config, is_filter
+from rclone_bisync_manager.config import get_config, is_filter, options_for
 from rclone_bisync_manager.runtime_paths import get_lock_file_path, get_sync_lock_file_path
 from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
@@ -48,6 +48,11 @@ def compute_filter_fingerprint(job, cfg):
     for key in sorted(merged):
         if is_filter(key):
             parts.append(f"opt:{str(key).replace('_', '-')}={merged[key]!r}")
+    # A value that only the bisync has, because the resync options hold another one. Added only then: the rest
+    # has to stay as earlier versions wrote it.
+    for key, value in sorted(options_for('bisync', cfg, job).items()):
+        if is_filter(key) and value != merged.get(key) and not (key == 'filters_file' and cfg.exclusion_rules_file):
+            parts.append(f"bisync:{key}={value!r}")
 
     return hashlib.md5("\n".join(parts).encode('utf-8')).hexdigest()
 
