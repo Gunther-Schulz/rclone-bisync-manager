@@ -61,7 +61,7 @@ def test_a_one_off_sync_leaves_dry_run_to_the_config_unless_asked(monkeypatch, f
     monkeypatch.setattr(commands, "acquire_sync_lock", lambda: (1, None))
     monkeypatch.setattr(commands, "release_sync_lock", lambda fd: None)
     monkeypatch.setattr(commands, "handle_filter_changes", lambda: None)
-    monkeypatch.setattr(commands, "perform_sync_operations", lambda *a, **k: None)
+    monkeypatch.setattr(commands, "perform_sync_operations", lambda *a, **k: True)
     monkeypatch.setattr(commands, "build_sync_context", lambda *a, **k: seen.append(k["dry_run_override"])
                         or SimpleNamespace(log_state=SimpleNamespace(last_log_position=0)))
     config = SimpleNamespace(_config=SimpleNamespace(sync_jobs={"j": SimpleNamespace(active=True)}))

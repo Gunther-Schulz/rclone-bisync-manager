@@ -178,7 +178,7 @@ def resolve_access_check(context):
 
 
 def perform_sync_operations(key, context=None):
-    """Run resync/bisync for one job. Requires context (from build_sync_context); force flags come from context.force_bisync/context.force_resync. Caller should set config_obj._last_log_position = context.log_state.last_log_position after return."""
+    """Run resync/bisync for one job. Requires context (from build_sync_context); force flags come from context.force_bisync/context.force_resync. Returns whether the job was synced; raises when it could not start or its resync failed. Caller should set config_obj._last_log_position = context.log_state.last_log_position after return."""
     from rclone_bisync_manager.exceptions import ValidationError
 
     if context is None:
@@ -304,7 +304,7 @@ def perform_sync_operations(key, context=None):
 
         if context.dry_run:
             log_message(f"Dry run for {key}: results are not written to the sync state.")
-            return
+            return "FAILED" not in (resync_result, bisync_result)
 
         store = context.state_store or get_sync_state_store()
         if bisync_result == "COMPLETED":
@@ -453,6 +453,7 @@ def resync(key, remote_path, local_path, context):
     log_message(f"Resync status for {local_path}: {sync_result}")
 
     if not context.dry_run:
+        drop_unneeded(hidden, local_path, local_backup)
         report_resync(key, local_path, context, sync_result, safety, copies, stamp, reason)
     return sync_result, result.returncode
 
@@ -464,7 +465,6 @@ def keep_versions(key, remote_path, local_path, context, stamp):
     options = _resync_options(context)
 
     def run(args):
-        drop_unneeded(hidden, local_path, local_backup)
         return run_rclone_command(args, context)
 
     try:
@@ -558,6 +558,7 @@ def get_rclone_args(operation_type, context):
         **job_op_options,
     }
 
+    merged_options.pop('dry-run', None)
     merged_options['dry_run'] = context.dry_run
 
     if context.force_bisync and operation_type == 'bisync':
@@ -578,7 +579,6 @@ def get_rclone_args(operation_type, context):
         # --filters-file, not --exclude-from: bisync hashes the filters file and aborts if it
         # changed without a resync. It does not track --exclude-from at all, so a changed file
         # would silently propagate the newly-excluded files as deletions.
-    merged_options.pop('dry-run', None)
         args.extend(['--filters-file', context.exclusion_rules_file])
 
     if context.redirect_rclone_log_output and context.rclone_log_file_path:

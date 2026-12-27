@@ -52,3 +52,28 @@ def test_handle_rclone_exit_code_unknown_code_returns_failed(tmp_path: Path, mon
     result = handle_rclone_exit_code(99, "/path", "Bisync")
     assert result == "FAILED"
     assert "unknown" in store.sync_errors["/path"]["message"].lower()
+
+
+def test_sync_command_fails_when_one_job_fails_and_still_runs_the_others(monkeypatch, capsys):
+    from types import SimpleNamespace
+    from rclone_bisync_manager import commands
+
+    ran = []
+
+    def perform(key, context):
+        ran.append(key)
+        if key == "b":
+            raise RuntimeError("resync failed")
+        return key != "a"
+
+    for name, value in {"daemon_is_running": lambda: False, "acquire_sync_lock": lambda: (None, None),
+                        "handle_filter_changes": lambda: None, "perform_sync_operations": perform,
+                        "build_sync_context": lambda key, *a, **k: SimpleNamespace(
+                            log_state=SimpleNamespace(last_log_position=0))}.items():
+        monkeypatch.setattr(commands, name, value)
+    jobs = {k: SimpleNamespace(active=True) for k in "abc"}
+    config = SimpleNamespace(_config=SimpleNamespace(sync_jobs=jobs), specific_sync_jobs=None)
+    assert commands.run_sync(SimpleNamespace(), config) == 1
+    assert ran == ["a", "b", "c"] and "not synced: a, b" in capsys.readouterr().out
+    config._config.sync_jobs = {"c": jobs["c"]}
+    assert commands.run_sync(SimpleNamespace(), config) == 0
