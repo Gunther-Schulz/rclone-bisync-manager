@@ -290,7 +290,7 @@ def test_no_automatic_resync_onto_a_side_that_is_suddenly_empty(owed_resync, rem
 
 def test_an_empty_side_is_filled_when_asked_for_or_new_or_always_empty(owed_resync):
     assert owed_resync(["a"], [], force=True)[0]
-    assert owed_resync(["a"], [], sync_status={})[0]
+    assert owed_resync(["a"], [], sync_status={}, had_files={})[0]
     assert owed_resync(["a"], [], had_files={"j1": False})[0]
 
 

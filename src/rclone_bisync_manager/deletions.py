@@ -19,15 +19,14 @@ def _plain(text):
     return re.sub(r'[^A-Za-z0-9]', '_', text).strip('_')
 
 
-def listing_file(local_path, options):
+def listing_file(local_path, options, endings=('.path2.lst',)):
     """rclone's listing of the job's last run. It is named after both paths; the remote's part depends on
     the backend, so the local part decides, and the newest file where a job has had several remotes."""
     options = {str(k).replace('_', '-'): v for k, v in options.items()}
     cache = options.get('cache-dir') or os.environ.get('RCLONE_CACHE_DIR') or os.path.join(
         os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'rclone')
     folder = options.get('workdir') or os.path.join(cache, 'bisync')
-    ending = '.path2.lst'
-    found = [f for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
+    found = [f for ending in endings for f in glob.glob(os.path.join(glob.escape(str(folder)), '*..*' + ending))
              if _plain(os.path.basename(f)[:-len(ending)].split('..', 1)[1]) == _plain(os.path.abspath(local_path))]
     return max(found, key=os.path.getmtime, default=None)
 
@@ -44,6 +43,13 @@ def read_listing(path):
                 except ValueError:
                     pass    # a name with bytes JSON does not know; it is then missing before and after
     return files
+
+
+def had_files(local_path, options):
+    """Were there files at the job's last run, by rclone's listing? None when there is no listing."""
+    # After an abort rclone keeps the last good listing under the second name.
+    path = listing_file(local_path, options, ('.path2.lst', '.path2.lst-err'))
+    return bool(read_listing(path)) if path else None
 
 
 class Watch:

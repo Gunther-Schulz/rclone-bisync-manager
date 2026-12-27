@@ -66,6 +66,7 @@ remote's change being the OLDER of the two unless said otherwise.
 | net-drop-midrun | the server dies during a transfer; both changed; server back; two runs | both versions kept | plain LOST silent, example KEPT |
 | no-modtimes | remote over WebDAV without file times; synced; changed locally; `sync --resync` | the local change survives | KEPT, in the backup |
 | state-broken | synced; `sync_state.json` is cut off; both changed; sync | both versions kept | LOST silent |
+| state-lost-away (added with the second reader's repairs) | local-unmounted, and `sync_state.json` is gone too | as local-unmounted | KEPT: rclone's listing of the last run still tells that there were files |
 | dry-run-option | never synced; `dry_run: true` stands in `rclone_options` instead of its own place; sync | nothing is changed, or the setting is refused | CHECK: syncs for real |
 
 ## Corrections to the trials after the first run

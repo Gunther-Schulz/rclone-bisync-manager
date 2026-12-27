@@ -257,7 +257,6 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 - **Size and age filters** (`max_size`, `min_age` and the like, also `exclude_if_present` with the marker on one side only). A file that crosses the limit on one side counts as deleted for rclone: it can be deleted on the other side, or be overwritten by the other side's version, without a backup. The manager warns about such filters when it reads the config. Filter by name (`exclude`) where you can.
 - **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
 - **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
-- **A lost `sync_state.json` while a drive is away.** The job then counts as new, and the empty folder is filled from the other side.
 
 If a job needs repairing, `force_resync` is almost always the thing you want — **not** `--force`.
 
@@ -526,7 +525,7 @@ journalctl --user -u rclone-bisync-manager.service
 
 - **Daemon log** – Location from config (`log_file_path`) or status/tray; supports rotation (`log_rotation_max_mb`, `log_rotation_backup_count`).
 - **Crash log** – Written on daemon crash; path is under the runtime base (see [Paths and environment](#paths-and-environment)), e.g. `.../rclone_bisync_manager_crash.log`.
-- **Limbo** – If the config becomes invalid while the daemon is running, a failed `daemon reload` puts it into a “limbo” state: it keeps running (with the last good config) until the config is fixed and reloaded. `daemon status` and `daemon stop` keep working even when the config on disk is invalid. (A config that is already invalid at `daemon start` is a hard failure — the daemon does not start.)
+- **Limbo** – If the config becomes invalid while the daemon is running, a failed `daemon reload` puts it into a “limbo” state: it keeps running but syncs nothing until the config is fixed and reloaded. `daemon status` and `daemon stop` keep working even when the config on disk is invalid. (A config that is already invalid at `daemon start` is a hard failure — the daemon does not start.)
 - **Hash warnings** – Special file types (e.g. some Live Photo formats) may be reported in status; they don’t stop the sync.
 - **Runtime paths** – Sockets, lock file, and crash log use the runtime base; empty env vars are ignored so the next option in the list is used.
 

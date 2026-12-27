@@ -10,7 +10,7 @@ from rclone_bisync_manager.subprocess_executor import (
 )
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.logging_utils import log_message, log_error
-from rclone_bisync_manager.deletions import Watch
+from rclone_bisync_manager.deletions import Watch, had_files
 from rclone_bisync_manager.resync_backup import (
     copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, option_args,
     printable, save_hidden_local, settle, without_filters,
@@ -133,13 +133,30 @@ def expects_files(key, context):
     """Has this job been synced before, with files in it? A bisync result is only ever recorded after a
     first resync that worked. Unknown (state of an older version) counts as yes."""
     state = (context.state_store or get_sync_state_store()).sync_state
-    return key in state.sync_status and state.had_files.get(key, True)
+    known = state.had_files.get(key)
+    if known is None:
+        known = had_files(os.path.join(context.local_base_path, context.job.local), _job_options(context))
+    if known is None:
+        known = key in state.sync_status
+    return known
+
+
+def remember_files(key, local_path, context):
+    """Note whether the job has files now, as rclone sees them: excluded ones do not count."""
+    known = had_files(local_path, _job_options(context))
+    store = context.state_store or get_sync_state_store()
+    store.sync_state.had_files[key] = has_files(local_path) if known is None else known
 
 
 def refuse_missing_side(key, path):
     """Stop before an empty or missing side is taken for the job's real folder. A resync would refill
     it, and once the real one is back its old files would count as the newest changes: they overwrite
     what changed meanwhile, and what is new on the other side is deleted."""
+def _job_options(context):
+    return {**context.rclone_options, **context.bisync_options,
+            **context.job.rclone_options, **context.job.bisync_options}
+
+
     msg = (f"{path} is empty or missing, but this job had files there. Is a drive not mounted? Nothing "
            f"was changed; the job goes on by itself once the files are back. If the folder is meant to be "
            f"empty and should be filled from the other side: choose 'Resync + Sync Now' in the tray, or "
@@ -244,7 +261,7 @@ def perform_sync_operations(key, context=None):
             elif resync_result == "COMPLETED":
                 log_message(f"Resync completed for {key}, proceeding with bisync.")
                 # Here too: rclone's bisync of an empty job fails, and must not count as "had files".
-                (context.state_store or get_sync_state_store()).sync_state.had_files[key] = has_files(local_path)
+                remember_files(key, local_path, context)
                 bisync_result, _, _ = bisync(key, remote_path, local_path, context)
                 write_status(key, sync_status=bisync_result, context=context)
             else:
@@ -309,7 +326,7 @@ def perform_sync_operations(key, context=None):
 
         store = context.state_store or get_sync_state_store()
         if bisync_result == "COMPLETED":
-            store.sync_state.had_files[key] = has_files(local_path)
+            remember_files(key, local_path, context)
         with STATE_LOCK:
             store.sync_state.update_job_state(key,
                                               sync_status=bisync_result,
@@ -355,7 +372,7 @@ def watch_deletions(local_path, context):
     options = {**context.rclone_options, **context.bisync_options,
                **context.job.rclone_options, **context.job.bisync_options}
     try:
-        return Watch(local_path, options)
+        return Watch(local_path, _job_options(context))
     except OSError as e:
         log_error(f"Deletions of this run are not counted: {e}")
         return None
@@ -425,7 +442,7 @@ def backup_folder(key, local_path, context, job_paths=None):
     for root in (os.path.join(str(context.local_base_path), RESYNC_BACKUP_DIRNAME),
                  os.path.join(get_state_dir(), "backups")):
         backup = os.path.realpath(os.path.join(root, key))
-        if not any(os.path.commonpath([backup, p]) == p for p in paths):
+        if _writable(backup) and not any(os.path.commonpath([backup, p]) == p for p in paths):
             return backup
     return None
 
@@ -452,6 +469,13 @@ def list_backed_up_files(args):
         for name in files:
             found.append(os.path.relpath(os.path.join(root, name), backup))
     return backup, sorted(found)
+def _writable(folder):
+    """Can the folder be made, or be written to when it is there?"""
+    while not os.path.exists(folder):
+        folder = os.path.dirname(folder)
+    return os.access(folder, os.W_OK | os.X_OK)
+
+
 
 
 def resync(key, remote_path, local_path, context):
@@ -464,7 +488,7 @@ def resync(key, remote_path, local_path, context):
     if not context.dry_run and backup_folder(key, local_path, context) is None and None in (
             _configured(context, "backup_dir1"), _configured(context, "backup_dir2")):
         msg = (f"Not started, nothing was changed: there is no place for the files it would replace, because "
-               f"every folder for them lies inside a synced folder. Set backup_dir1 (on the remote) and "
+               f"every folder for them lies inside a synced folder or cannot be written to. Set backup_dir1 (on the remote) and "
                f"backup_dir2 (local) in the resync_options of {key}, both outside the synced folders.")
         tell_once(key, f"Resync of {key}: waiting", msg)
         raise SyncError(msg)
@@ -519,7 +543,7 @@ def keep_versions(key, remote_path, local_path, context, stamp):
             everything = list_files(remote_path, without_filters(options), None, run)
             names += on_both_sides(missing_from(everything, remote_files), local_files)
         if names and not folder:
-            raise SyncError("every local folder for them lies inside a synced folder")
+            raise SyncError("every local folder for them lies inside a synced folder or cannot be written to")
         copy_down(remote_path, local_path, names, options,
                   folder, os.path.join(root or "", f"{stamp}-remote-earlier"), run)
         hidden = save_hidden_local(missing_from(remote_files, local_files), local_path, str(local_backup))

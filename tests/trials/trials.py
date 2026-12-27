@@ -693,6 +693,13 @@ def state_broken(w):
 
 
 @case
+def state_lost_away(w):
+    w.seed()
+    os.remove(f"{w.env['XDG_CACHE_HOME']}/rclone-bisync-manager/sync_state.json")
+    unmounted(w, w.local, w.remote)
+
+
+@case
 def dry_run_option(w):
     w.cfg["rclone_options"]["dry_run"] = True
     w.put(w.remote, "f01", "f01", 1)
