@@ -1,3 +1,28 @@
+# After a second reader's finds, 2026-12-27 (branch `review`, commit 9ec3b91)
+
+A reader who had not made the repairs found that they broke nearly every resync: `rclone copy` failed at a
+subfolder in which nothing differed. All earlier trials used flat folders, so none saw it; every seed has such a
+subfolder now. The reader also found two more ways to lose a file and several ways to stand still unnoticed.
+The cases are in `reader_cases.py` (image: Dockerfile.old).
+
+43 cases and the reader's 67 in both settings on that commit, 15 of the once losing ones a second time: 250 runs.
+Before them 334 runs on f0c69b4 with the same outcome, the losing and stopping ones three times. In those,
+two-jobs-one-folder showed a fault of the new repairs (the second job never started), repaired in 9ec3b91. Left:
+
+- **LOST: filter-hides-in-bisync** (both settings, warned of in advance) and **half-drive** (plain, told), as below.
+- Neither lost nor stopped, not repaired, see BACKLOG.md: two-runtime-dirs, add-sync-dropped, force-options,
+  filters-file-vanishes, killed-resync-local. In two-jobs-one-folder, example, `max_delete` stops the
+  run before a notice is due; that is no fault.
+- **subfolder-webdav, plain:** stops after the first resync, told. 0.4.0b5 does the same (subfolder-webdav-old).
+- **Update over 0.4.0b5** (up-*): all 34 keep every file and go on by themselves, in both settings.
+
+Large jobs, small files in memory, seconds for the whole command (0.4.0b5 in brackets, timed separately):
+
+| | 20,000 | 20,000 checksum | 100,000 | 100,000 checksum |
+|---|---|---|---|---|
+| resync, both sides equal | 1.9 (1.4) | 3.0 (2.3) | 8.2 (6.5) | 12.9 (11.2) |
+| ordinary, nothing changed | 0.5 (0.4) | 0.8 (0.6) | 2.0 (1.4) | 3.1 (2.6) |
+
 # After the repairs, 2026-12-27 (branch `review`, commit aa750df)
 
 All cases but the last two in both settings; the 13 that had lost a file, and the two in which a reload
