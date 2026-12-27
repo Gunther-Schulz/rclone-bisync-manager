@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`rclone-bisync-manager sync` ignored `dry_run: true` in the config** (of a job and the global one) and synced for real; only the daemon and the flag `-d` respected it.
 - **First `sync` failed with exit 1** when `redirect_rclone_log_output` was on and the daemon had never run: rclone does not create the folder of its log file. The manager creates it now.
 - **The reason of a failed run was lost:** only rclone's exit code was reported. What rclone said last is now in the error.
 - **`dry_run` on a job that never synced reported a fatal error** every time: the bisync after a dry resync has no listings to work with. It is left out now.

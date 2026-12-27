@@ -183,7 +183,8 @@ def run_sync(args, config_obj):
 
         resync_jobs = set(getattr(args, "resync", None) or [])
         force_bisync_global = getattr(args, "force_operation", False) or getattr(args, "force_bisync", False)
-        dry_run_override = getattr(args, "dry_run", False)
+        # None, not False, without the flag: False would overrule `dry_run: true` in the config and sync for real.
+        dry_run_override = getattr(args, "dry_run", False) or None
         for key in paths_to_sync:
             force_resync = (key in resync_jobs) or getattr(args, "force_resync", False)
             ctx = build_sync_context(

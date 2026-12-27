@@ -3,6 +3,8 @@
 import os
 from types import SimpleNamespace
 
+import pytest
+
 from rclone_bisync_manager import sync
 
 
@@ -42,9 +44,26 @@ def test_a_dry_first_sync_is_no_failure(tmp_path, monkeypatch):
     ctx, ran = make_context(tmp_path, FakeStore()), []
     monkeypatch.setattr(sync, "resync", lambda *a, **k: ("COMPLETED", 0))
     monkeypatch.setattr(sync, "bisync", lambda *a, **k: ran.append(1) or ("COMPLETED", 0, ""))
+    ctx.state_store.sync_state.resync_status["j1"] = "NONE"
     ctx.dry_run = True
     sync.perform_sync_operations("j1", context=ctx)
     assert ran == []
     ctx.dry_run = False
     sync.perform_sync_operations("j1", context=ctx)
     assert ran == [1]
+
+
+@pytest.mark.parametrize("flag,expected", [(False, None), (True, True)])
+def test_a_one_off_sync_leaves_dry_run_to_the_config_unless_asked(monkeypatch, flag, expected):
+    from rclone_bisync_manager import commands
+    seen = []
+    monkeypatch.setattr(commands, "daemon_is_running", lambda: False)
+    monkeypatch.setattr(commands, "acquire_sync_lock", lambda: (1, None))
+    monkeypatch.setattr(commands, "release_sync_lock", lambda fd: None)
+    monkeypatch.setattr(commands, "handle_filter_changes", lambda: None)
+    monkeypatch.setattr(commands, "perform_sync_operations", lambda *a, **k: None)
+    monkeypatch.setattr(commands, "build_sync_context", lambda *a, **k: seen.append(k["dry_run_override"])
+                        or SimpleNamespace(log_state=SimpleNamespace(last_log_position=0)))
+    config = SimpleNamespace(_config=SimpleNamespace(sync_jobs={"j": SimpleNamespace(active=True)}))
+    assert commands.run_sync(SimpleNamespace(dry_run=flag), config) == 0
+    assert seen == [expected]
