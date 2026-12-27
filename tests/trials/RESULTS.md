@@ -1,4 +1,19 @@
-# Results, 2026-12-27: version 0.4.0b6, rclone 1.76.1, Python 3.15, Fedora 45
+# After the repairs, 2026-12-27 (branch `review`, commit aa750df)
+
+All cases but the last two in both settings; the 13 that had lost a file, and the two in which a reload
+or a filter hides a file, three times. No loss in any of these 138 runs. What is left:
+
+- **two-runtime-dirs:** a second daemon still starts with another runtime folder. Nothing was lost; not repaired.
+- **filter-hides-in-bisync, both settings, 3 of 3: LOST.** With `max_size`, `max_age` and the like, an
+  ordinary bisync takes a file hidden on one side for deleted, and writes the other side's changed version
+  over it, without backup or notice. Only the resync is repaired.
+- **half-drive, plain, 3 of 3: LOST** (example KEPT). Fewer files missing than `max_delete` allows (50 % by
+  default) are deleted on the other side like any deletion.
+
+For the remote side the versions are copied down instead of using `--backup-dir1`: the copy needs no
+server-side move, no folder outside the job and no right to write there.
+
+# Before the repairs, 2026-12-27: version 0.4.0b6, rclone 1.76.1, Python 3.15, Fedora 45
 
 32 cases, each with the settings plain and example (see CASES.md), run once after the corrections.
 Both sides were folders on one disk; the network cases used rclone's own SFTP and WebDAV servers.

@@ -370,6 +370,25 @@ def filter_hides_one(w):
 
 
 @case
+def filter_hides_in_bisync(w):
+    w.job["rclone_options"] = {"max_size": "1M"}
+    w.put(w.remote, "lbig.dat", "lbig first", 1, 500_000)
+    w.seed()
+    w.want("lbig.dat grown locally", w.put(w.local, "lbig.dat", "grown", 200, 2_000_000))
+    w.want("lbig.dat changed on the remote", w.put(w.remote, "lbig.dat", "changed there", 100, 600_000))
+    w.sync(); w.sync()
+
+
+@case
+def half_drive(w):
+    w.seed()
+    for i in range(1, 5):
+        w.want(f"f{i:02} on the remote", open(f"{w.remote}/f{i:02}", "rb").read())
+        os.remove(f"{w.local}/f{i:02}")
+    w.sync(); w.sync()
+
+
+@case
 def filters_file(w):
     w.cfg["exclusion_rules_file"] = f"{ROOT}/filters"
     with open(f"{ROOT}/filters", "w") as f:
