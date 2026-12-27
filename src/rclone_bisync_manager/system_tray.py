@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 
-from PIL import Image
+import sys
+try:
+    from PIL import Image
+    from cairosvg import svg2png
+except ImportError as e:
+    sys.exit(f"The tray needs libraries that are not installed ({e}). Install the package with its "
+             "extra \"tray\", see \"Installation\" in the README. The daemon works without them.")
 import json
 import time
 import subprocess
 import os
 import tempfile
 from io import BytesIO
-from cairosvg import svg2png
 import argparse
 import logging
 import traceback
@@ -24,7 +29,6 @@ from rclone_bisync_manager.daemon_client import (
 from rclone_bisync_manager.config import get_default_config_file
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.status_protocol import DaemonState, status_to_display_state, _has_sync_issues
-import sys
 
 # AppIndicator3 (SNI) + GTK only; required for tray
 APPINDICATOR_AVAILABLE = False

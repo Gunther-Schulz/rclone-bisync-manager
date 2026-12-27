@@ -151,7 +151,10 @@ def perform_sync_operations(key, context=None):
             resync_result, _ = resync(key, remote_path, local_path, context)
             write_status(key, resync_status=resync_result, context=context)
 
-            if resync_result == "COMPLETED":
+            if resync_result == "COMPLETED" and context.dry_run:
+                # A dry resync leaves no listings, so a bisync after it can only abort ("must run --resync").
+                log_message(f"Dry run for {key}: the first sync was only tried, nothing was changed.")
+            elif resync_result == "COMPLETED":
                 log_message(f"Resync completed for {key}, proceeding with bisync.")
                 bisync_result, _, _ = bisync(key, remote_path, local_path, context)
                 write_status(key, sync_status=bisync_result, context=context)
@@ -414,7 +417,9 @@ def get_rclone_args(operation_type, context):
         args.extend(['--filters-file', context.exclusion_rules_file])
 
     if context.redirect_rclone_log_output and context.rclone_log_file_path:
-        # rclone's own log file, not the daemon's: see rclone_log_path().
+        # rclone's own log file, not the daemon's: see rclone_log_path(). rclone does not create the
+        # folder: a one-off `sync` before the first daemon start failed with exit 1 for want of it.
+        os.makedirs(os.path.dirname(context.rclone_log_file_path) or ".", exist_ok=True)
         args.extend(['--log-file', context.rclone_log_file_path])
 
     return args
@@ -422,12 +427,17 @@ def get_rclone_args(operation_type, context):
 
 def run_rclone_command(rclone_args, context):
     """Execute rclone command using subprocess executor module."""
-    return execute_rclone_command(
+    result = execute_rclone_command(
         rclone_args=rclone_args,
         cpulimit_percent=context.max_cpu_usage_percent,
         max_cpu_usage_percent=context.max_cpu_usage_percent,
         timeout=None,
     )
+    said = (getattr(result, "stderr", None) or "").strip().splitlines()
+    if result.returncode not in (0, 9) and said:
+        # Without this only the exit code is told, and its reason is lost where no log file exists.
+        log_error("rclone said: " + " | ".join(line.strip() for line in said[-3:]))
+    return result
 
 
 def handle_rclone_exit_code(result_code, local_path, sync_type, store=None):

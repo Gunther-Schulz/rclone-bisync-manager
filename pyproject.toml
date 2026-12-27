@@ -6,20 +6,18 @@ build-backend = "setuptools.build_meta"
 name = "rclone-bisync-manager"
 version = "0.4.0b5"
 description = "A daemon-based solution for automated, bidirectional synchronization of files using RClone"
-authors = [{ name = "Your Name", email = "your.email@example.com" }]
+authors = [{ name = "Gunther Schulz" }]
 license = { file = "LICENSE" }
 readme = "README.md"
 requires-python = ">=3.12"
-# For AUR: PKGBUILD uses Arch packages (see ARCH_AND_AUR_DEPENDENCIES.md). For pip/GitHub on other distros, these are installed from PyPI.
+# For AUR: PKGBUILD uses Arch packages (see ARCH_AND_AUR_DEPENDENCIES.md). For pip on other distros, these are installed from PyPI.
+# What only the tray needs is in the extra "tray": PyGObject has no wheel for Linux and is compiled at install.
 dependencies = [
     "croniter>=3.0.3",
     "pydantic>=2.8,<3",
     "python_daemon>=3.0.1",
     "PyYAML>=6.0.2",
     "psutil>=5.9.5",
-    "Pillow>=10.4.0",
-    "PyGObject>=3.46.0",
-    "CairoSVG>=2.7.1",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -44,6 +42,11 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 
 [project.optional-dependencies]
+tray = [
+    "Pillow>=10.4.0",
+    "PyGObject>=3.46.0",
+    "CairoSVG>=2.7.1",
+]
 dev = [
     "pytest>=7.0.0",
 ]

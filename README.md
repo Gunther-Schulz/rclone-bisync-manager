@@ -98,11 +98,28 @@ yay -S rclone-bisync-manager-git
 
 ### Other Linux (pip)
 
+The package is not on PyPI yet, so it is installed from GitHub, into an environment of its own
+(most distros refuse `pip install` outside one):
+
 ```bash
-pip install rclone-bisync-manager
+python3 -m venv ~/.local/share/rclone-bisync-manager-venv
+~/.local/share/rclone-bisync-manager-venv/bin/pip install "git+https://github.com/Gunther-Schulz/rclone-bisync-manager"
+ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager ~/.local/bin/
 ```
 
-The package includes the daemon, CLI, and system tray.
+This installs the daemon and the command line; nothing has to be compiled. It needs `git`.
+
+**With the system tray:** ask for the extra `tray`. PyGObject is compiled during the install, so a
+compiler and some headers are needed first. On Fedora:
+
+```bash
+sudo dnf install gcc pkgconf-pkg-config python3-devel cairo-devel cairo-gobject-devel \
+  gobject-introspection-devel gtk3 libappindicator-gtk3 libnotify
+~/.local/share/rclone-bisync-manager-venv/bin/pip install "rclone-bisync-manager[tray] @ git+https://github.com/Gunther-Schulz/rclone-bisync-manager"
+ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager-tray ~/.local/bin/
+```
+
+Other distros have the same packages under other names.
 
 ---
 
