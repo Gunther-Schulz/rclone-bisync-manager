@@ -1,3 +1,23 @@
+# After another reader's finds, 2026-12-27 (branch `review`, commit 2446322)
+
+A second independent reader looked only at the last repairs and asked what they broke. Found and repaired, each
+shown with the real rclone (cases in `reader2_cases.py`, 21 cases, both settings, all KEPT now):
+
+- **Never started:** a new job whose folder name has no Latin letters, beside another such job. It was taken for
+  one whose drive is away.
+- **Lost a file silently:** a resync with `exclusion_rules_file` and a `filters_file` of the job. rclone uses only
+  the last of the two; the backup used both.
+- **Stood still:** Ctrl-C on a one-off `sync` with a CPU limit left rclone paused for good, holding its lock.
+- **Not told:** many deletions, for some alias remotes and for two jobs with similar names.
+- **Misleading status:** rclone's reason was written over after a failed resync; `daemon stop` counted as a failed sync.
+
+Also changed since the run below: no job runs without its `exclusion_rules_file` (filters-file-vanishes);
+`force_resync` and `force_operation` in the config are said to do nothing (force-options); the options WebDAV
+needs are in the README (webdav-window). subfolder-webdav shows what happens without them.
+
+All 43 own cases and the first reader's 69 were run once more on that commit, both settings, 224 runs. Nothing new
+was lost or stopped; what is left is the list below, without force-options and filters-file-vanishes.
+
 # After a second reader's finds, 2026-12-27 (branch `review`, commit 9ec3b91)
 
 A reader who had not made the repairs found that they broke nearly every resync: `rclone copy` failed at a
