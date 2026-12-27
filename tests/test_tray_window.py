@@ -1,0 +1,191 @@
+"""The window without a desktop (Qt's offscreen screen), and what stands behind it. tests/tray tries the real one."""
+
+import os
+import socket
+from types import SimpleNamespace
+
+import pytest
+
+from rclone_bisync_manager import sync, tray_link, tray_text, tray_watch
+from rclone_bisync_manager.status_protocol import DaemonState as S
+
+
+def status(**job):
+    job = {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "last_sync": "2026-01-01T10:00:00", "local": "/b/x",
+           "remote": "nas:x", **job}
+    return {"running": True, "sync_jobs": {"calm": dict(job, error=None, sync_status="COMPLETED"), "x": job}, "queued_paths": []}
+
+
+BAD = {"sync_status": "FAILED", "error": {"kind": "deletions", "message": "than max_delete allows"}}
+
+
+# -- the line between daemon and window
+def test_the_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(tray_link, "get_window_socket_path", lambda: str(tmp_path / "w"))
+    got = []
+    assert not tray_link.tell("t", "b", "x")        # no window: notify-send has to do it
+    line = tray_link.Line(lambda m: got.append(m) or "tell" in m)
+    assert line.open() and not tray_link.Line(got.append).open()
+    assert tray_link.tell("t", "b", "x") and got == [{"tell": {"title": "t", "body": "b", "job": "x"}}]
+    assert not tray_link.send({"other": 1})
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(str(tmp_path / "w"))
+        s.sendall(b"no json\n")
+        assert s.recv(10) == b""
+    line.close()
+    assert not tray_link.tell("t", "b")
+    line.lock.close()
+    (tmp_path / "w").write_text("left by a crash")
+    again = tray_link.Line(lambda m: True)
+    assert again.open() and tray_link.tell("t", "b")
+    again.close()
+
+
+def test_the_daemon_tells_the_window_or_else_the_desktop(monkeypatch):
+    sent, told = [], []
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: sent.append(a) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(sync.tray_link, "tell", lambda *a: told.append(a) or True)
+    sync.TOLD.clear()
+    sync.tell_once("x", "t", "b")
+    assert told == [("t", "b", "x")] and not sent
+    monkeypatch.setattr(sync.tray_link, "tell", lambda *a: False)
+    monkeypatch.setattr("shutil.which", lambda n: n)
+    sync.notify_user("t", "b")
+    assert len(sent) == 1
+
+
+# -- what the window knows
+def test_the_watch_recovers_from_everything(monkeypatch):
+    monkeypatch.setattr(tray_watch, "read_crash_log", lambda: "crashed")
+    w = tray_watch.DaemonWatch()
+    assert w.state() == S.INITIAL
+    w.take(status())
+    w.take(None)
+    w.take({"status": "error", "message": "Server busy"})
+    assert w.status and w.state() == S.RUNNING          # two misses are none
+    w.take(None)
+    assert w.status is None and w.start_error == "crashed" and w.state() == S.FAILED
+    w.take(status())
+    assert w.start_error is None and w.state() == S.RUNNING
+    w.take(status(last_sync="2026-01-01T11:00:00"))
+    assert w.state() == S.SYNCING                       # so short a run is seen all the same
+
+
+def test_a_start_that_fails_says_why_once(monkeypatch):
+    monkeypatch.setattr(tray_watch, "daemon_command", lambda: "x")
+    monkeypatch.setattr(tray_watch, "request_status", lambda **k: None)
+
+    def run(command, stdout, **k):
+        assert command == ["x", "daemon", "start", "--config", "/c"]
+        stdout.write("bad cron\nbad cron\n\nusing /c\n")
+        return SimpleNamespace(returncode=1)
+    monkeypatch.setattr(tray_watch.subprocess, "run", run)
+    w = tray_watch.DaemonWatch("/c")
+    assert w.start() == "bad cron\nusing /c" == w.start_error and w.state() == S.FAILED and not w.starting
+
+
+def test_trouble_is_on_top_and_the_queue_has_an_order():
+    s = status(**BAD)
+    assert [j.key for j in tray_text.jobs_of(s)] == ["x", "calm"]
+    s = {**status(), "currently_syncing": "calm", "queued_paths": ["b", "x"]}
+    assert [j.title for j in tray_text.jobs_of(s)] == ["Syncing", "Waiting its turn, 1 before it"]
+
+
+def test_the_copied_details_name_no_job():
+    text = tray_text.details(status(**BAD), None, "1", "/c.yaml", "Linux")
+    assert "1 in sync, 1 stopped" in text and "calm" not in text and "nas" not in text
+
+
+def test_long_names():
+    assert tray_text.shorten("x" * 50 + "end") == "x" * 26 + "…" + "x" * 9 + "end"
+    long = "/a/" + "ü_" * 40
+    assert tray_text.breakable(long).replace("\u200b", "") == long and tray_text.breakable("short/path") == "short/path"
+
+
+# -- the window itself
+@pytest.fixture(scope="module")
+def qt():
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    widgets = pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+    yield widgets.QApplication.instance() or widgets.QApplication([])
+
+
+@pytest.fixture
+def window(qt, tmp_path):
+    from rclone_bisync_manager.tray_window import Window
+    done = []
+    note = lambda name: lambda *a: done.append((name, *a))      # noqa: E731
+    app = SimpleNamespace(window=None, watch=tray_watch.DaemonWatch(), last_status=None, config_file=lambda: "/c.yaml",
+                          **{n: note(n) for n in ("act", "open", "sync_all", "start_daemon", "stop_daemon", "open_config",
+                                                  "reload", "quit", "window_closed")})
+    app.window = Window(app)
+    app.window.done = done
+
+    def show(s, icon=True):
+        app.watch.take(s)
+        app.last_status = s
+        app.window.show_status(app.watch, tray_text.jobs_of(s), icon)
+        app.window.show()
+    app.window.feed = show
+    yield app.window
+    app.window.hide()
+
+
+def press(box, text):
+    from PySide6.QtWidgets import QPushButton
+    [b for b in box.findChildren(QPushButton) if b.text() == text and b.isVisible()][0].click()
+
+
+def test_the_buttons_of_a_card(window, tmp_path):
+    window.feed(status(**BAD))
+    card = window.cards["x"][1]
+    press(card, "Bring the files back…")
+    press(card, "Delete them on the other side too…")
+    for a in card.menu.actions():
+        a.trigger()
+    assert window.done == [("act", "x", "restore"), ("act", "x", "delete"), ("open", "/b/x"), ("act", "x", "resync")]
+    log = tmp_path / "log"
+    log.write_text("about calm\nabout x\n")
+    window.app.last_status["log_file_location"] = str(log)
+    press(card, "Log")
+    assert window.tabs.currentIndex() == 1 and window.log.toPlainText() == "about x"
+
+
+def test_a_card_changes_only_with_its_job_and_keeps_the_focus(window):
+    window.feed(status())
+    calm, x = window.cards["calm"][1], window.cards["x"][1]
+    window.feed(status(last_good="2026-01-01T12:00:00"))
+    window.feed(status(last_good="2026-01-01T12:00:00"))
+    assert window.cards["x"][1] is not x
+    assert calm is not window.cards["calm"][1]
+    same = window.cards["x"][1]
+    window.feed(status(last_good="2026-01-01T12:00:00"))
+    assert window.cards["x"][1] is same
+
+
+def test_the_questions_default_is_no(window):
+    window.feed(status())
+    said = []
+    window.ask(tray_text.Question("Delete?", "text", "Delete", True, [("Missing", ["a"], 3)]), lambda: said.append(1))
+    d = window.question
+    from PySide6.QtWidgets import QPushButton
+    assert [b.text() for b in d.findChildren(QPushButton) if b.isDefault()] == ["Cancel"]
+    press(d, "Cancel")
+    assert not said and window.question is None
+    window.ask(tray_text.Question("Delete?", "text", "Delete"), lambda: said.append(1))
+    press(window.question, "Delete")
+    assert said == [1]
+
+
+def test_no_daemon_and_no_icon(window):
+    for _ in range(3):
+        window.feed(None, icon=False)
+    assert window.notice_buttons["start"].isVisible() and window.no_icon.isVisible() and not window.cards
+    press(window.notice, "Start the daemon")
+    assert window.done == [("start_daemon",)]
+
+
+def test_every_state_has_its_picture(qt):
+    from rclone_bisync_manager.tray_icon import LOOKS, draw
+    assert set(LOOKS) == set(S) and len(set(LOOKS.values())) == 9
+    assert all(not draw(s, style).isNull() for s in S for style in (1, 2))

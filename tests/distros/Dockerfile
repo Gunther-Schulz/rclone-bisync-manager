@@ -10,6 +10,7 @@ RUN if command -v apt-get; then apt-get update -q && DEBIAN_FRONTEND=noninteract
 COPY pyproject.toml README.md LICENSE /src/
 COPY src /src/src
 # openSUSE names the version in its packages; elsewhere it is the plain python3
-RUN p=python3; command -v zypper && p=python3.13; $p -m venv --system-site-packages /venv && /venv/bin/pip install -q /src
+# Arch has Qt for Python in its packages, as the AUR package uses it
+RUN p=python3; command -v zypper && p=python3.13; if command -v pacman; then $p -m venv --system-site-packages /venv && /venv/bin/pip install -q /src; else $p -m venv /venv && /venv/bin/pip install -q "/src[tray]"; fi
 RUN getent passwd 1000 || echo "u:x:1000:1000::/tmp:/bin/sh" >> /etc/passwd
 COPY tests/distros/inside.sh /inside.sh

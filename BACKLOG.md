@@ -17,9 +17,9 @@ Current behavior: every STATUS response includes full `current_config` (entire c
 **Better architecture (no code yet)**
 
 - [ ] **Status = runtime only:** Change STATUS response so it does **not** include full config or full job definitions. Include only: version, pid, running, shutting_down, in_limbo, config_invalid, config_error_message, currently_syncing, queued_paths, config_file path, log_file path, sync_errors; and per job **only** last_sync, next_run, sync_status, resync_status, hash_warnings (no local/remote/schedule/options). Payload size then largely independent of config size.
-- [ ] **Full config elsewhere:** Tray/CLI get full config when needed from: (a) config file path (client reads from disk), or (b) existing GET_CONFIG request. Status window / config editor use that; polling stays small.
+- [ ] **Full config elsewhere:** Tray/CLI get full config when needed from: the config file path (client reads from disk); polling stays small.
 - [ ] **Server:** In `generate_status_report`, stop setting `status[sp.CURRENT_CONFIG]` and stop putting `model_to_dict(value)` (full job) into `status[sp.SYNC_JOBS][key]`; only add per-job runtime fields (last_sync, next_run, sync_status, resync_status, hash_warnings). Job keys/list can stay so client knows which jobs exist.
-- [ ] **Tray/CLI:** Where status is consumed, stop relying on status for job names/labels or full config; use config file or GET_CONFIG for display/editing. Verify status window, menu, and `daemon status` still have what they need (paths and runtime state from STATUS; details from config).
+- [ ] **Tray/CLI:** Where status is consumed, stop relying on status for job names/labels or full config; use the config file for display/editing. Verify status window, menu, and `daemon status` still have what they need (paths and runtime state from STATUS; details from config).
 
 
 ---
@@ -29,7 +29,6 @@ Current behavior: every STATUS response includes full `current_config` (entire c
 None of these loses a file.
 
 
-- [ ] **A request during a run is answered OK and dropped** (`handle_add_sync_request`), a resync from the tray too.
 - [ ] **A setting changed and changed back, or the caches gone while a drive is away, can lose files silently** (README, "What it does not protect you from"; cases option-back, remote-name-back-sftp, base-moved-back, workdir-back, names-swapped-away, pair-back-away, caches-gone-away). Idea for all but the last, not tried: resync a job whenever its folders, `workdir` or an option that changes the listing's name differ from its last run. A folder of its own for each job's listings was tried and given up (28a4885): it lost files in five kinds of cases that this version keeps, see `tests/trials/RESULTS.md`. The record of the last run outside the cache, together with what the run was made with, was tried on branch `state-record` (0184e7c) and given up after two readings: it kept all of these cases but lost files in rarer ones that this version keeps. Before a new attempt read RESULTS.md there; its cases (state_cases, reader6_cases, reader7_cases) have to pass.
 - [ ] **A replaced local file nobody can read blocks every later resync** of its job until it is moved out of `local-pending`; told (case unreadable-local).
 - [ ] **rclone's own environment variables** (`RCLONE_MAX_SIZE`, `RCLONE_FILTERS_FILE` ...) are a second place for options that the manager does not read, except for the folder of the listings: a changed filter there leads to no resync.

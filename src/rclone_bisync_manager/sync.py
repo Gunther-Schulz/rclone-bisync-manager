@@ -11,6 +11,7 @@ from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
 )
 from rclone_bisync_manager.config import crossing_filters, options_for
+from rclone_bisync_manager import tray_link
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
@@ -74,13 +75,15 @@ def resync_verdict(output):
     return "unknown"
 
 
-def notify_user(title, body):
+def notify_user(title, body, job=None):
     """Desktop notification from the daemon. Scheduled runs have no tray action behind them, so
     without this a resync or an unexplained abort is visible only to someone reading the log."""
     import shutil
     import subprocess
 
     log_message(f"NOTIFY: {title} -- {body}", logging.WARNING)
+    if tray_link.tell(title, body, job):
+        return      # the window shows it, with a button that leads to the job
     if not shutil.which("notify-send"):
         log_error("notify-send not found; the notification above reached the log only.")
         return
@@ -114,7 +117,7 @@ def tell_once(key, title, body):
         log_message(f"{title} -- {body}", logging.WARNING)
         return
     TOLD[key] = same
-    notify_user(title, body)
+    notify_user(title, body, key)
 
 
 def tell_failure(key, error):
@@ -131,7 +134,7 @@ def explain(output):
         found = re.search(r"too many deletes \(([^)]*)\)", text)
         return (f"More files were deleted on one side than max_delete allows{f' ({found[1]})' if found else ''}, "
                 f"so nothing was deleted on the other side and the job stands still. If the deletion is right, "
-                f"say so in the tray's window or run `sync JOB --force-bisync` once. If not, put the "
+                f"say so in the window of the tray program, or run `sync JOB --force-bisync` once. If not, put the "
                 f"files back, or do a resync: it copies them back from the other side.")
     if "lock file found" in text or "another bisync run" in text:
         found = re.search(r'rclone deletefile "([^"]+)"', text)
@@ -215,7 +218,7 @@ def refuse_missing_side(key, path):
     what changed meanwhile, and what is new on the other side is deleted."""
     msg = (f"{path} is empty or missing, but this job had files there. Is a drive not mounted? Nothing "
            f"was changed; the job goes on by itself once the files are back. If the folder is meant to be "
-           f"empty and should be filled from the other side: choose 'Resync' in the tray, or "
+           f"empty and should be filled from the other side: choose 'Fill it' in the window of the tray program, or "
            f"stop the daemon and run `rclone-bisync-manager sync {shlex.quote(key)} --resync`.")
     tell_once(key, f"Sync of {key}: waiting", msg)
     raise SyncError(msg)

@@ -29,7 +29,7 @@ pip install -e ".[dev]"
 git config core.hooksPath githooks
 ```
 
-**Tray (system deps):** GTK3, AppIndicator, libnotify — see [ARCH_AND_AUR_DEPENDENCIES.md](ARCH_AND_AUR_DEPENDENCIES.md) for Arch packages.
+**Window and tray:** `pip install -e ".[tray]"` (PySide6), libnotify — see [ARCH_AND_AUR_DEPENDENCIES.md](ARCH_AND_AUR_DEPENDENCIES.md) for Arch packages.
 
 ---
 
@@ -45,7 +45,9 @@ git config core.hooksPath githooks
 **Global options:** `--config PATH`, `-d`/`--dry-run`, `--console-log`
 
 **Tray:** `rclone-bisync-manager-tray`  
-Options: `--config PATH`, `--log-level DEBUG|INFO|...`, `--icon-style 1|2`, `--icon-thickness N`, `--enable-experimental`
+Options: `--config PATH`, `--log-level DEBUG|INFO|...`, `--icon-style 1|2`, `--icon-thickness N`, `--background`
+
+`tests/tray/run.sh` tries it in a GNOME that nobody sees, on made-up files.
 
 **Debug:** `--console-log` for daemon/sync (logs to stdout); `--log-level DEBUG` for tray.
 

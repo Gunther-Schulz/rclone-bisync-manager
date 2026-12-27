@@ -23,6 +23,10 @@ def get_add_sync_socket_path() -> str:
     return str(_runtime_base / "rclone_bisync_manager_add_sync.sock")
 
 
+def get_window_socket_path() -> str:
+    return str(_runtime_base / "rclone_bisync_manager_window.sock")
+
+
 def get_lock_file_path() -> str:
     return str(_runtime_base / "rclone_bisync_manager.lock")
 

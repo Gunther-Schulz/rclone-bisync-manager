@@ -1,2 +1,4 @@
 #!/bin/sh
+export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
+[ -d /tmp/qt ] && PYTHONPATH=$PYTHONPATH:$(echo /tmp/qt/lib/python3*/site-packages)
 exec /usr/bin/python3 -c "import sys; sys.argv[0]=\"rclone-bisync-manager-tray\"; from rclone_bisync_manager.system_tray import main; sys.exit(main())" "$@"

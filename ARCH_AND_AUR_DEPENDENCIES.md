@@ -15,9 +15,7 @@ All package names were checked with `pacman -Ss` / Arch package database. Repo =
 | python_daemon       | python-daemon    | extra | |
 | PyYAML              | python-yaml      | extra | Provides python-pyyaml |
 | psutil              | python-psutil   | extra | |
-| Pillow              | python-pillow   | extra | |
-| PyGObject           | python-gobject  | extra | Not “pygobject” |
-| CairoSVG            | python-cairosvg | extra | |
+| PySide6 (window)    | pyside6         | extra | with qt6-svg for the icon |
 
 ## Build (make deps for PKGBUILD)
 
@@ -28,15 +26,17 @@ All package names were checked with `pacman -Ss` / Arch package database. Repo =
 | build             | python-build        | extra |
 | installer         | python-installer    | extra |
 
-## Tray (system packages)
+## Window and tray icon
 
-The tray uses AppIndicator3 (SNI), GTK3 windows, and libnotify. **On KDE or minimal installs these are often not installed**; add them so the tray works.
+Qt 6 through PySide6. Qt brings the tray icon itself (StatusNotifierItem); no GTK and no libappindicator any more.
 
 | Purpose           | Arch package    | Repo  | Notes |
 |-------------------|-----------------|-------|--------|
-| System tray (SNI) | libappindicator | extra | AppIndicator3; works on GNOME and KDE |
-| Status/config UI | gtk3            | extra | Status window, config editor, dialogs |
-| Notifications     | libnotify       | extra | Works with GNOME/KDE notification daemon |
+| Window and icon   | pyside6         | extra | Qt for Python |
+| Drawing the icon  | qt6-svg         | extra | |
+| Wayland           | qt6-wayland     | extra | without it the window runs through XWayland |
+| Notifications     | libnotify       | extra | `notify-send`, used by the daemon too |
+| Open files        | xdg-utils       | extra | `xdg-open` |
 
 ## Other
 
@@ -56,9 +56,6 @@ depends=(
   'python-pydantic'
   'python-yaml'
   'rclone'
-  'python-pillow'      # for tray icon
-  'python-gobject'     # for tray (AppIndicator + GTK)
-  'python-cairosvg'    # for tray icon
 )
 makedepends=(
   'python-build'
@@ -68,12 +65,12 @@ makedepends=(
 )
 optdepends=(
   'cpulimit: limit CPU usage of rclone processes'
-  'libappindicator: system tray icon (needed on KDE/minimal)'
-  'gtk3: status window and config editor (needed on KDE/minimal)'
-  'libnotify: tray notifications (needed on KDE/minimal)'
+  'pyside6: window and tray icon'
+  'qt6-svg: window and tray icon'
+  'qt6-wayland: window and tray icon on Wayland'
+  'libnotify: notifications'
+  'xdg-utils: open folders and the config file'
 )
 ```
 
 Use `pacman -Ss <name>` to confirm package names on your mirror. Install croniter from AUR: `yay -S python-croniter-git` or `paru -S python-croniter-git`.
-
-**Tray on KDE:** The tray uses AppIndicator (SNI) and GTK3. On KDE Plasma, `libappindicator` and `gtk3` are often not installed by default. Include the tray system packages in `optdepends` (or `depends` if you want the tray to work out of the box on KDE); then `pacman -S libappindicator gtk3 libnotify` (or install the metapackage that pulls them in) so the tray icon and windows work.

@@ -1,5 +1,6 @@
-"""What the tray says: the daemon's status turned into words, symbols and buttons. No GTK in here."""
+"""What the tray says: the daemon's status turned into words, symbols and buttons. No toolkit in here."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -28,9 +29,20 @@ class Job:
     short: str                  # in the menu, after the name
     text: str = ""
     when: str = ""
-    actions: list = field(default_factory=list)     # (action, label, style or None), most fitting first
+    actions: list = field(default_factory=list)     # (action, label), most fitting first
     local: str = ""
     backups: str = ""
+
+
+def shorten(name, most=40):
+    """Long names keep their beginning and their end."""
+    return name if len(name) <= most else f"{name[:most * 2 // 3]}…{name[-(most // 3 - 1):]}"
+
+
+def breakable(text):
+    """Lets a line break inside long paths and names. For showing only: a copy would hold the marks."""
+    return " ".join(re.sub(r"([/_.,-])|(.{25})", "\\g<0>\u200b", word) if len(word) > 25 else word
+                    for word in text.split(" "))
 
 
 def when(iso, now=None):
@@ -62,13 +74,13 @@ def job_view(key, job, status, now=None):
     error = job.get(sp.JOB_ERROR)
     failed = "FAILED" in (job.get(sp.SYNC_STATUS), job.get(sp.RESYNC_STATUS))
     view = Job(key, "ok", "In sync", good or "in sync", "", ", ".join(x for x in (good, plan) if x),
-               [("run", "Sync now", None)], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "")
+               [("run", "Sync now")], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "")
     if error or failed:
         kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
         view.text = message or "The log says more."
         view.when = ", ".join(x for x in (f"tried {when((error or {}).get('timestamp'), now) or tried}",
                                           f"last good run {good}" if good else "no good run yet", plan) if x)
-        view.actions = [("run", "Try again", None)]
+        view.actions = [("run", "Try again")]
         if kind == "empty":
             here = error.get("side") == "local"
             place = view.local if here else job.get(sp.REMOTE)
@@ -82,15 +94,16 @@ def job_view(key, job, status, now=None):
             else:
                 view.text = (f"{place} is empty or missing, but had files before. Is a drive not mounted? Nothing was "
                              f"changed; the job goes on by itself once the files are back.")
-                view.actions.append(("fill", f"Fill it from {job.get(sp.REMOTE) if here else 'this computer'}…", None))
+                source = str(job.get(sp.REMOTE)) if here else "this computer"
+                view.actions.append(("fill", f"Fill it from {source if len(source) < 30 else source.split(':')[0]}…"))
         else:
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
             if kind == "deletions":
                 view.text = ("More files were deleted on one side than the limit max_delete allows. So nothing was "
                              "deleted on the other side, and the job stands still until you decide."
                              if "Nothing was deleted: " not in message else message)
-                view.actions = [("restore", "Bring the files back…", "suggested-action"),
-                                ("delete", "Delete them on the other side too…", "destructive-action")]
+                view.actions = [("restore", "Bring the files back…"),
+                                ("delete", "Delete them on the other side too…")]
     elif job.get(sp.HASH_WARNINGS):
         view.state, view.title, view.short = "wait", "In sync, with a warning", "checksum warning"
         view.text = str(job[sp.HASH_WARNINGS])
@@ -105,18 +118,38 @@ def job_view(key, job, status, now=None):
         if key in (status.get(sp.QUEUED_PATHS) or []):
             view.text = "Runs once more afterwards."
     elif key in (status.get(sp.QUEUED_PATHS) or []):
-        view.state, view.title, view.short, view.actions = "queue", "Waiting its turn", "waiting its turn", []
+        turn = status[sp.QUEUED_PATHS].index(key)
+        view.state, view.short, view.actions = "queue", "waiting its turn", []
+        view.title = "Runs next" if turn == 0 else f"Waiting its turn, {turn} before it"
     return view
 
 
 def jobs_of(status, now=None):
+    """What needs the user on top, else in the order of the config file."""
     jobs = (status or {}).get(sp.SYNC_JOBS) or {}
-    return [job_view(key, job, status, now) for key, job in jobs.items()]
+    return sorted((job_view(key, job, status, now) for key, job in jobs.items()), key=lambda j: j.state not in NEEDS_USER)
 
 
-def headline(status, jobs, start_error=None):
+def details(status, start_error, version, config_file, system):
+    """For a question to somebody else. No names of jobs, folders or files but the path of the config file."""
+    s = status or {}
+    states = [j.state for j in jobs_of(status)]
+    lines = [("Window", version), ("Daemon", s.get(sp.VERSION, "not running")), ("Process", s.get(sp.PID)),
+             ("System", system), ("Config file", config_file),
+             ("Config", None if not s else "has an error" if s.get(sp.CONFIG_INVALID) else
+              "changed, not read yet" if s.get(sp.CONFIG_CHANGED_ON_DISK) else "valid"),
+             ("Log file", s.get(sp.LOG_FILE_LOCATION)), ("Jobs", ", ".join(
+                 f"{states.count(x)} {word}" for x, word in (("ok", "in sync"), ("bad", "stopped"), ("wait", "waiting for something"),
+                                                            ("run", "running"), ("queue", "in the queue"), ("new", "never synced"))
+                 if x in states)), ("Error", s.get(sp.CONFIG_ERROR_MESSAGE) or start_error)]
+    return "\n".join(f"{k}: {v}" for k, v in lines if v)
+
+
+def headline(status, jobs, starting=False):
+    if not status and starting:
+        return "The daemon is starting"
     if not status:
-        return "The daemon could not start" if start_error else "The daemon is not running"
+        return "The daemon is not running"
     if status.get(sp.SHUTTING_DOWN):
         return "The daemon is stopping"
     if status.get(sp.CONFIG_INVALID) or status.get(sp.IN_LIMBO):
@@ -134,6 +167,34 @@ def headline(status, jobs, start_error=None):
         fresh = sum(j.state == "new" for j in jobs)
         return f"{fresh} of {len(jobs)} jobs not synced yet" if fresh else "All in sync"
     return ", ".join(parts)
+
+
+def notice(status, start_error=None, starting=False):
+    """What stands above the jobs where something is wrong with the whole: (text, buttons)."""
+    if not status:
+        if starting:
+            return "", ()
+        return start_error or "Nothing is synced until it runs.", ("start", "config") if start_error else ("start",)
+    if status.get(sp.SHUTTING_DOWN):
+        return "A sync that is running gets 20 seconds to finish.", ()
+    if status.get(sp.CONFIG_ERROR_MESSAGE) and (status.get(sp.CONFIG_INVALID) or status.get(sp.IN_LIMBO)):
+        return f"{status[sp.CONFIG_ERROR_MESSAGE]}\n\nNothing is synced until this is repaired.", ("config", "reload")
+    if status.get(sp.CONFIG_CHANGED_ON_DISK):
+        return "The config file was changed. The daemon still works with what it read before.", ("reload",)
+    return "", ()
+
+
+def menu(head, jobs):
+    """The icon's menu: (text, action or None, job), None for a line. Nothing is only here, all is in the window."""
+    entries = [(f"{SYMBOLS[j.state]}  {shorten(j.key)}: {j.short}", "window", j.key) for j in jobs]
+    return [(head, None, None), None, *entries, *([None] if entries else []), ("Open window", "window", None),
+            *([("Sync all now", "all", None)] if jobs else []), None, ("Quit window and icon", "quit", None)]
+
+
+def name_lines(names):
+    return [line for heading, some, count in names if count for line in
+            [f"{heading}: {files(count)}", *(f"    {n}" for n in some),
+             *([f"    … and {count - len(some)} more"] if count > len(some) else [])]]
 
 
 def files(n):
@@ -208,6 +269,8 @@ def deletion_question(key, p):
 
 
 def stop_question(running):
+    if not running:
+        return Question("Stop the daemon?", "No job is synced until it runs again.", "Stop", True)
     return Question("Stop while a sync is running?",
                     f"{running} is syncing. It gets 20 seconds to finish, then rclone is stopped. No file is lost by that; "
                     f"the job goes on at its next run. No job is synced until the daemon runs again.",

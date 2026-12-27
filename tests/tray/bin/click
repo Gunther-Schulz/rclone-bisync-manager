@@ -1,0 +1,5 @@
+#!/bin/bash
+# click X Y: the left mouse button, there on the screen
+ev "if (!globalThis.ms) globalThis.ms=global.stage.context.get_backend().get_default_seat().create_virtual_device(imports.gi.Clutter.InputDeviceType.POINTER_DEVICE)" >/dev/null; sleep .3
+ev "const {Clutter,GLib}=imports.gi; ms.notify_absolute_motion(GLib.get_monotonic_time(),$1,$2)" | grep -v true; sleep .1
+ev "ms.notify_button(imports.gi.GLib.get_monotonic_time(),1,1)" | grep -v true; sleep .1; ev "ms.notify_button(imports.gi.GLib.get_monotonic_time(),1,0)" | grep -v true; sleep .3

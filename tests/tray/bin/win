@@ -1,0 +1,43 @@
+#!/usr/bin/python3
+"""win                  print what the program's windows show, as a screen reader gets it
+win click [IN/]NAME  press a button (IN: words of the box around it, such as a job's name)
+win type TEXT        write into the first field"""
+import sys, time, warnings
+warnings.simplefilter('ignore')
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi
+Atspi.init(); Atspi.set_timeout(3000, 3000)
+desk = Atspi.get_desktop(0)
+apps = [a for a in (desk.get_child_at_index(i) for i in range(desk.get_child_count())) if a and 'rclone' in (a.get_name() or '')]
+def shown(n): s = n.get_state_set(); return s.contains(Atspi.StateType.SHOWING)
+def walk(n, trail=()):
+    for i in range(n.get_child_count()):
+        c = n.get_child_at_index(i)
+        if c is None or not shown(c): continue
+        yield c, trail
+        yield from walk(c, trail + (c.get_name() or '',))
+if len(sys.argv) < 2:
+    for a in apps:
+        for c, trail in walk(a):
+            role, name = c.get_role_name(), (c.get_name() or '').strip()
+            if role in ('label', 'button', 'push button', 'page tab', 'dialog', 'menu item', 'check box', 'combo box') and name:
+                print('  ' * min(len(trail), 6) + {'label': ''}.get(role, f'[{role}] ') + name)
+            elif role == 'text' and c.get_text_iface():
+                t = c.get_text_iface(); text = Atspi.Text.get_text(t, 0, Atspi.Text.get_character_count(t)).strip().splitlines()
+                print('  ' * min(len(trail), 6) + '[text] ' + ' / '.join(text[-12:]))
+    sys.exit()
+if sys.argv[1] == 'type':
+    for a in apps:
+        for c, _ in walk(a):
+            if c.get_editable_text_iface() and c.get_state_set().contains(Atspi.StateType.EDITABLE):
+                c.get_editable_text_iface().set_text_contents(sys.argv[2]); sys.exit()
+    sys.exit('no field')
+place, _, name = sys.argv[2].rpartition('/')
+hits = [c for a in apps for c, trail in walk(a) if (c.get_name() or '').startswith(name) and any(place in t for t in trail or ('',))
+        and c.get_role_name() in ('button', 'push button', 'page tab', 'menu item')]
+if not hits: sys.exit(f'no button {sys.argv[2]}')
+act = hits[-1].get_action_iface()
+names = [Atspi.Action.get_action_name(act, i) for i in range(Atspi.Action.get_n_actions(act))]
+want = next((i for i, n in enumerate(names) if n.lower() in ('press', 'click', 'showmenu')), 0)
+Atspi.Action.do_action(act, want); print('pressed', sys.argv[2]); time.sleep(.3)

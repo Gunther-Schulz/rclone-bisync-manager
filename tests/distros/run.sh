@@ -14,11 +14,12 @@ tumbleweed opensuse/tumbleweed:latest suse
 arch archlinux:latest arch
 L
 }
+# What the README names, then what a desktop has anyway
 packages() { case $1 in
-  apt) echo "rclone python3-venv python3-gi python3-pil python3-cairosvg gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 gir1.2-notify-0.7 libnotify-bin|xvfb dbus procps" ;;
-  dnf) echo "rclone python3-gobject python3-pillow python3-cairosvg gtk3 libappindicator-gtk3 libnotify|xorg-x11-server-Xvfb dbus-daemon procps-ng" ;;
-  suse) echo "rclone python313 python313-gobject python313-Pillow python313-CairoSVG typelib-1_0-Gtk-3_0 typelib-1_0-AyatanaAppIndicator3-0_1 typelib-1_0-Notify-0_7 libnotify-tools|xorg-x11-server-Xvfb dbus-1-daemon procps" ;;
-  arch) echo "rclone python python-gobject python-pillow python-cairosvg gtk3 libayatana-appindicator libnotify|xorg-server-xvfb dbus procps-ng" ;;
+  apt) echo "rclone python3-venv libxcb-cursor0 libnotify-bin xdg-utils|libegl1 libgl1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxcb-render-util0 libxcb-image0 libdbus-1-3 libfontconfig1 libglib2.0-0 fonts-dejavu-core xvfb xdotool dbus procps" ;;
+  dnf) echo "rclone python3 xcb-util-cursor libnotify xdg-utils|mesa-libEGL mesa-libGL libxkbcommon-x11 xcb-util-keysyms xcb-util-wm xcb-util-renderutil xcb-util-image fontconfig glib2 dejavu-sans-fonts xorg-x11-server-Xvfb xdotool dbus-daemon procps-ng" ;;
+  suse) echo "rclone python313 libxcb-cursor0 libgthread-2_0-0 libnotify-tools xdg-utils|Mesa-libEGL1 Mesa-libGL1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libxcb-render-util0 libxcb-image0 libfontconfig1 libdbus-1-3 libglib-2_0-0 dejavu-fonts xorg-x11-server-Xvfb xdotool dbus-1-daemon procps" ;;
+  arch) echo "rclone python pyside6 qt6-svg libnotify xdg-utils|ttf-dejavu xorg-server-xvfb xdotool dbus procps-ng" ;;
 esac; }
 list | { while read -r name base kind; do
   [ $# -eq 0 ] || case " $* " in *" $name "*) ;; *) continue ;; esac

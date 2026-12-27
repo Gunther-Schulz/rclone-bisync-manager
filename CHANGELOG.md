@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A window.** `rclone-bisync-manager-tray` opens it: each job with its state, its last good run, and where one stands still the reason and what to do. The tray icon is optional now. Autostart entries should add `--background`, else the window opens at every login.
+- **"Delete them on the other side too"** after `max_delete` stopped a job: shows the files, then allows these deletions and no others. The tray's "Force Sync" switched the guard off altogether; it is gone from the tray, `sync JOB --force-bisync` stays.
+- **"Bring the files back" and "Fill it from ..."** instead of a bare "Resync", which ran without a question. All of them compare first, name the files and ask; so does stopping the daemon.
+- **Notifications have a button** that opens the window at the job, while the window or the icon is running.
+- **The icon has a badge**, so that no state is told by colour alone.
+
+### Changed
+
+- **The window and the icon use Qt (PySide6) instead of GTK 3.** `pip install "rclone-bisync-manager[tray]"` is enough, nothing is compiled; `Pillow`, `PyGObject`, `CairoSVG`, GTK and AppIndicator are not needed any more.
+
+### Removed
+
+- **The settings window.** It has not opened since March, and a save dropped the comments and some options of the config file. The config file opens in your text editor.
+- `--enable-experimental` does nothing any more; it is still accepted.
+
 ### Fixed
 
 - **A resync could lose the remote's version of a file without a word.** Where both sides differed and the remote's version was the older one, it was overwritten; only local files had a backup. The remote's versions of files that differ are now copied to `<local_base_path>/.rclone-bisync-backups/<job>/<timestamp>-remote/` before a resync, and the notification names the replaced files of both sides. If they cannot be copied (no room, no connection), the resync does not start and you are told. The same goes for a file that `max_size`, `max_age` and the like hide on one side only: rclone writes over it without a backup. A resync may therefore take longer and need local disk space.
@@ -26,7 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A missing `exclusion_rules_file` meant syncing without its rules**, so excluded files were uploaded, with only a line in the log. No job runs without the file now; you are told, and the jobs go on when it is back. If your config names a file that never existed, create it (it may be empty) or remove the line.
 - **`force_resync` and `force_operation` in the config do nothing**, and never did in the last versions. Reading the config says so now; the README named them as if they worked.
 - **Runs with Python 3.10 and 3.11** too (Debian 12, Ubuntu 22.04).
-- **The tray works with AyatanaAppIndicator3**, the only one Debian, Ubuntu and openSUSE have. The README names the packages per distro; nothing has to be compiled any more.
 - **An rclone older than 1.66 is named as the reason** (Debian and Ubuntu LTS ship one). The job failed with "unknown flag: --resync-mode".
 - **The two spellings of an option (`max-size`, `max_size`) are one option everywhere.** Before, a job's option did not replace the general one in the other spelling: rclone was given both. `check-access` with a hyphen did not switch on the manager's own check. The same option twice in one block, in two spellings, is refused when the config is read. **If you wrote a general `exclude-from` (or `filter-from`, `include-from`, `files-from`) and a job's `exclude_from` in the other spelling, rclone used both files; now the job's replaces the general one**, as the README says, and the job resyncs once.
 - **Two jobs that rclone cannot tell apart are not synced, and you are told.** That is so when the names of both folders differ only in blanks, `:`, `?`, `*` against `_`, or in `{braces}` and what is in them: rclone keeps one record for both, and the jobs stood still with "too many deletes". Rename a folder, or give one job its own `workdir` in its `rclone_options`.
@@ -39,6 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A second backup target for a folder that is already synced starts.** The first job's record was taken for its own; so was that of a job whose name differs only in emoji, `+`, `#` or Hindi and Thai vowel signs.
 - **`daemon stop` during a transfer is not told or recorded as a failed sync** any more.
 - **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Resync + Sync Now" in the tray).
+- **A resync or sync asked for while the job was running was answered OK and dropped.** It comes right after now; a resync also replaces a waiting run.
+- **A program that connected to the daemon and said nothing blocked all requests.**
+- **After a crash of the daemon the tray stayed on "not running"**, also when it ran again, and did not offer to start it.
+- **"Last sync" was the last attempt, failed or not.** The last good run is shown apart from it.
+- **A job taken out of the config kept the icon red**, and a schedule taken out left its next run in the status.
 
 ## [0.4.0b6] - Beta (2026-12-27)
 

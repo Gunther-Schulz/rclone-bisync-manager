@@ -43,7 +43,7 @@ A daemon-based manager for automated, bidirectional file sync using [rclone bisy
 - **CPU limit** – Optional cap on CPU usage for sync processes.
 - **Filter rules** – Optional filter file (rclone `--filters-file` format). Any change to your filtering — the file *or* the `exclude`/`include` options — forces a resync of the affected jobs first, so newly-excluded files are never mistaken for deletions.
 - **Access check** – Opt-in: set `check_access` and sync only runs when the `RCLONE_TEST` marker exists on both sides.
-- **System tray** – Optional tray app: status, start/stop daemon, reload config, trigger syncs, open config/logs; starts daemon if not running.
+- **System tray** – Optional tray app: a window with the state of each job and what to do where one stands still, and an icon with the state at a glance.
 - **Status server** – Unix socket used by tray and `daemon status` for live daemon and job status.
 
 ---
@@ -82,9 +82,9 @@ If you ran an earlier version, four things changed on purpose:
 
 ## Requirements
 
-- **Python** 3.12 or higher  
+- **Python** 3.10 or higher  
 - **rclone** – Installed and configured (remotes set up via `rclone config`)  
-- **Tray (optional)** – For the system tray app: GTK3, AppIndicator/libappindicator, libnotify (see [ARCH_AND_AUR_DEPENDENCIES.md](ARCH_AND_AUR_DEPENDENCIES.md) for Arch packages).
+- **Tray (optional)** – For the window and the icon: PySide6 (Qt 6) and libnotify (see [ARCH_AND_AUR_DEPENDENCIES.md](ARCH_AND_AUR_DEPENDENCIES.md) for Arch packages).
 
 ---
 
@@ -103,23 +103,23 @@ It needs **Python 3.10** and **rclone 1.66** or newer. Debian 12 and 13 and Ubun
 Install the program into an environment of its own (most distros refuse `pip install` outside one):
 
 ```bash
-python3 -m venv --system-site-packages ~/.local/share/rclone-bisync-manager-venv
-~/.local/share/rclone-bisync-manager-venv/bin/pip install rclone-bisync-manager
+python3 -m venv ~/.local/share/rclone-bisync-manager-venv
+~/.local/share/rclone-bisync-manager-venv/bin/pip install "rclone-bisync-manager[tray]"
 mkdir -p ~/.local/bin
 ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager* ~/.local/bin/
 ```
 
-This installs the daemon and the command line; nothing has to be compiled.
+Nothing has to be compiled. Leave out `[tray]` for the daemon and the command line alone, on a server for example; the window and the tray icon need PySide6 (Qt), about 250 MB.
 
-**With the system tray:** install these packages of your distro first. `--system-site-packages` above lets the program use them.
+**For the window** these packages of your distro may be missing:
 
 | Distro | Packages |
 |---|---|
-| Debian, Ubuntu | `python3-venv python3-gi python3-pil python3-cairosvg gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 gir1.2-notify-0.7 libnotify-bin` |
-| Fedora | `python3-gobject python3-pillow python3-cairosvg gtk3 libappindicator-gtk3 libnotify` |
-| openSUSE Leap 16 | `python313-gobject python313-Pillow python313-CairoSVG typelib-1_0-Gtk-3_0 typelib-1_0-AyatanaAppIndicator3-0_1 typelib-1_0-Notify-0_7 libnotify-tools` (and `python3.13` for the first command) |
+| Debian, Ubuntu | `python3-venv libxcb-cursor0 libnotify-bin xdg-utils` |
+| Fedora | `xcb-util-cursor libnotify xdg-utils` |
+| openSUSE Leap 16 | `libxcb-cursor0 libgthread-2_0-0 libnotify-tools xdg-utils` (and `python3.13` for the first command) |
 
-Then start it with `rclone-bisync-manager-tray`. GNOME shows such icons only with the extension "AppIndicator and KStatusNotifierItem Support".
+Then start it with `rclone-bisync-manager-tray`; see [System tray](#system-tray) and [Desktop integration](#desktop-integration).
 
 Without `python3-venv` the first command fails on Debian and Ubuntu, also without the tray. `tests/distros/` holds the trials behind this section.
 
@@ -224,7 +224,7 @@ Each job is a key (e.g. `documents`) with:
 | `schedule` | Cron expression (e.g. `0 * * * *` = hourly). |
 | `active` | If true, job is scheduled. Default: true. |
 | `dry_run` | Job-level dry run. Default: false. |
-| `force_resync` | Does nothing in the config, and reading the config says so. For a resync use `Resync + Sync Now` in the tray or `sync JOB --resync`. |
+| `force_resync` | Does nothing in the config, and reading the config says so. For a resync use *More → Resync…* in the window or `sync JOB --resync`. |
 | `force_operation` | Does nothing in the config, and reading the config says so. `sync JOB --force-bisync` passes `--force` for a single run, which **disables rclone's `--max-delete` safety check** — deletions become unlimited. It does **not** repair a job that needs a resync. |
 | `rclone_options` | Job-specific rclone options (override global). |
 | `bisync_options` | Job-specific bisync options. |
@@ -268,7 +268,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 - **`rclone bisync` run by hand that fails midway**, with `resilient` or `recover` set: the same as after a setting changed back. Do a resync.
 - **A change on the remote in the moments between the backup and the resync.** The backup holds the version before it.
 
-If a job needs repairing, a resync is almost always the thing you want (`Resync + Sync Now` in the tray, or `rclone-bisync-manager sync JOB --resync`) — **not** `--force`.
+If a job needs repairing, a resync is almost always the thing you want (*More → Resync…* in the window, or `rclone-bisync-manager sync JOB --resync`) — **not** `--force`.
 
 ### rclone_options / bisync_options / resync_options
 
@@ -430,43 +430,54 @@ rclone-bisync-manager sync docs --resync docs --force-bisync
 rclone-bisync-manager add-sync job1 [job2 ...]
 ```
 
-- Sends the listed jobs to the daemon’s queue for immediate execution (same as triggering from the tray).
+- Sends the listed jobs to the daemon’s queue for immediate execution (same as *Sync now* in the window).
 
 ---
 
 ## System tray
 
-The tray app shows daemon and job status and lets you start/stop the daemon, reload config, trigger syncs, and open config/logs.
-
-### Running the tray
+`rclone-bisync-manager-tray` is a window with an optional tray icon. It shows what the daemon does and asks where a job needs you; the syncing itself is the daemon's, which goes on when the window and the icon are closed.
 
 ```bash
 rclone-bisync-manager-tray [options]
 ```
 
-- If the daemon is not running, the tray will start it (using the same config path if you pass `--config`).
+- **Started once more** (from the applications menu, say), it brings the open window to the front.
+- **If the daemon is not running**, it starts it, with the same config path if you pass `--config`. If that fails, the window shows why.
+- **Without a place for the icon** the window works all the same, and closing it ends the program. GNOME shows such icons only with the extension "AppIndicator and KStatusNotifierItem Support".
+- **For the autostart** use `rclone-bisync-manager-tray --background`: icon only, no window.
 
-### Tray options
+### The window
+
+- **Jobs** – each job with its state, its last good run and the next one. Where a job stands still, it says why and offers what fits: *Try again*, *Bring the files back…*, *Delete them on the other side too…*, *Fill it from …*. Each of the last three first compares both sides and asks, with the names of the files. *More* has the folder, the old versions that resyncs replaced, and *Resync…*.
+- **Log** – what the program and rclone wrote, with a filter.
+- **Program** – start and stop the daemon, open and reload the config file.
+
+*Delete them on the other side too* never uses `--force`: it allows the deletions you were shown and no others. If more files are missing when the run starts, nothing is deleted.
+
+When a job needs you, the notification has a button that opens the window at that job (libnotify 0.8 or newer).
+
+### Options
 
 | Option | Description |
 |--------|-------------|
+| `--background` | Icon only, no window. Ends after a minute if nothing shows the icon. |
 | `--config PATH` | Config file (default: same XDG/default as CLI). |
 | `--icon-style 1\|2` | Icon style. Default: 1. |
 | `--icon-thickness N` | Line thickness for icon. Default: 40. |
-| `--log-level NONE\|DEBUG\|INFO\|WARNING\|ERROR\|CRITICAL` | Tray logging level. Default: NONE. |
-| `--enable-experimental` | Enable experimental features. |
+| `--log-level NONE\|DEBUG\|INFO\|WARNING\|ERROR\|CRITICAL` | Logging to the console. Default: NONE. |
 
-### Icon colors
+### The icon
 
-- **Green** – Daemon running, no issues.
-- **Blue** – Sync in progress.
-- **Yellow** – Initializing or config changed.
-- **Red** – Sync issues or errors.
-- **Gray** – Daemon offline.
-
-### Menu
-
-- Start/stop daemon, reload config, trigger sync (normal or force/resync), open or edit config file (GTK editor), open log folder, open status window, quit.
+| Colour | Badge | Meaning |
+|---|---|---|
+| green | none | running, nothing to do for you |
+| blue | ▶ | a sync is running |
+| red | ! | a job needs you |
+| purple | ! | the config file has an error, nothing is synced |
+| amber | ? | the config file was changed and not read again yet |
+| yellow, purple | … | starting, stopping |
+| gray, red | × | the daemon is not running |
 
 ---
 
@@ -561,7 +572,7 @@ journalctl --user -u rclone-bisync-manager.service
 
 The daemon runs a status server on a Unix socket (path under the runtime base, e.g. `.../rclone_bisync_manager_status.sock`). It is used by:
 
-- **System tray** – Live status and menu actions.
+- **The window and the tray icon** – Live status.
 - **`rclone-bisync-manager daemon status`** – Prints current status.
 
 Status includes: daemon PID, running/limbo/shutting down, config validity, currently syncing jobs, queued jobs, per-job last sync / next run / sync status / resync status / hash warnings, sync errors, config and log file paths.

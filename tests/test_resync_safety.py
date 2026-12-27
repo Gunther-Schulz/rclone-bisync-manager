@@ -93,7 +93,7 @@ def run_after_exit_7(tmp_path, monkeypatch):
         calls = {"resync": 0, "notify": []}
         monkeypatch.setattr(sync, "bisync", lambda *a, **k: ("FAILED", 7, output))
         monkeypatch.setattr(sync, "resync", lambda *a, **k: calls.__setitem__("resync", calls["resync"] + 1))
-        monkeypatch.setattr(sync, "notify_user", lambda title, body: calls["notify"].append(title))
+        monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: calls["notify"].append(title))
         perform_sync_operations("j1", context=make_context(tmp_path, store))
         return store, calls
     return run
@@ -156,7 +156,7 @@ def test_backup_lies_outside_a_job_at_the_base_path(tmp_path, monkeypatch):
 def test_no_resync_without_any_place_for_a_backup(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     notes = []
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
     monkeypatch.setattr(sync, "run_rclone_command", lambda *a: pytest.fail("rclone was started"))
     with pytest.raises(sync.SyncError):
         sync.resync("j1", "r:job1", str(tmp_path), make_context(tmp_path, FakeStore()))
@@ -196,7 +196,7 @@ def test_repeated_retryable_aborts_reach_the_user(tmp_path, monkeypatch):
     sync.RETRYABLE_STREAK.clear()
     notes = []
     monkeypatch.setattr(sync, "bisync", lambda *a, **k: ("FAILED", 7, RETRYABLE_OUTPUT))
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(title))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(title))
     store = FakeStore()
     for _ in range(sync.RETRYABLE_NOTIFY_AFTER - 1):
         perform_sync_operations("j1", context=make_context(tmp_path, store))
@@ -224,7 +224,7 @@ def test_no_backup_dir_inside_another_jobs_tree(tmp_path, monkeypatch):
 
 def test_configured_backup_dir_is_reported_not_denied(tmp_path, monkeypatch):
     notes = []
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
     monkeypatch.setattr(sync, "run_rclone_command", lambda args, ctx: SimpleNamespace(returncode=0, stderr="", stdout=""))
     ctx = make_context(tmp_path, FakeStore())
     ctx.job.resync_options = {"backup_dir2": "/elsewhere"}
@@ -264,7 +264,7 @@ def owed_resync(tmp_path, monkeypatch):
         monkeypatch.setattr(sync, "copy_down", lambda *a: None)
         monkeypatch.setattr(sync, "run_rclone_command", lambda args, c: started.append(args) or SimpleNamespace(
             returncode=0, stdout="", stderr=""))
-        monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+        monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
         try:
             perform_sync_operations("j1", context=ctx)
         except sync.SyncError:
@@ -289,7 +289,7 @@ def test_an_empty_side_is_filled_when_asked_for_or_new_or_always_empty(owed_resy
 def test_a_missing_local_folder_is_not_made_anew(tmp_path, monkeypatch):
     sync.TOLD.clear()
     notes = []
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
     ctx = make_context(tmp_path, FakeStore())
     (tmp_path / "job1").rmdir()
     for _ in range(2):
@@ -309,7 +309,7 @@ def test_a_missing_local_folder_is_not_made_anew(tmp_path, monkeypatch):
 def test_a_failed_bisync_is_explained_once(tmp_path, monkeypatch, said, word):
     sync.TOLD.clear()
     notes = []
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
     monkeypatch.setattr(sync, "bisync", lambda *a, **k: ("FAILED", 1, said))
     store = FakeStore()
     for _ in range(3):
@@ -342,7 +342,7 @@ def test_filters_changed_during_a_run_leave_the_resync_owed(tmp_path, monkeypatc
 def test_a_run_that_never_reaches_rclone_is_told_and_recorded(tmp_path, monkeypatch):
     sync.TOLD.clear()
     notes, store = [], FakeStore()
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
     ctx = make_context(tmp_path, store)
     ctx.local_base_path = str(tmp_path / "not-mounted")
     for _ in range(2):
@@ -356,7 +356,7 @@ def test_a_run_that_never_reaches_rclone_is_told_and_recorded(tmp_path, monkeypa
 def test_the_same_trouble_with_another_time_is_told_once(monkeypatch):
     sync.TOLD.clear()
     notes = []
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
     sync.tell_once("k", "t", "2026/12/27 10:00:00 dial tcp 1.2.3.4:4001: refused")
     sync.tell_once("k", "t", "2026/12/27 10:05:00 dial tcp 1.2.3.4:4977: refused")
     sync.tell_once("k", "t", "something else")
@@ -442,7 +442,7 @@ def test_a_second_job_on_a_synced_folder_is_new(tmp_path, monkeypatch):
 
 def test_a_resync_that_was_cut_off_names_the_local_files_at_the_next_one(tmp_path, monkeypatch):
     ctx, notes = make_context(tmp_path, FakeStore()), []
-    monkeypatch.setattr(sync, "notify_user", lambda title, body: notes.append(body))
+    monkeypatch.setattr(sync, "notify_user", lambda title, body, job=None: notes.append(body))
     local = tmp_path / "job1"
     pending = tmp_path / RESYNC_BACKUP_DIRNAME / "j1" / sync.LOCAL_PENDING
     pending.mkdir(parents=True)

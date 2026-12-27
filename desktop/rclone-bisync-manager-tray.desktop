@@ -1,9 +1,9 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=RClone BiSync Manager Tray
+Name=Rclone Bisync Manager
 GenericName=File Synchronization Manager
-Comment=System tray application for RClone BiSync Manager
+Comment=See what your rclone bisync jobs do, and decide where they need you
 Exec=rclone-bisync-manager-tray
 Icon=rclone-bisync-manager
 Terminal=false

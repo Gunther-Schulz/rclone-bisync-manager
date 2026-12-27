@@ -5,7 +5,7 @@ from gi.repository import Gio, GLib
 b = Gio.bus_get_sync(Gio.BusType.SESSION)
 def call(n, p, i, m, a=None): return b.call_sync(n, p, i, m, a, None, 0, 5000, None).unpack()
 def prop(n, p, i, k): return call(n, p, 'org.freedesktop.DBus.Properties', 'Get', GLib.Variant('(ss)', (i, k)))[0]
-path = '/org/ayatana/NotificationItem/rclone_bisync_manager'
+path = '/StatusNotifierItem'
 for name in call('org.freedesktop.DBus', '/', 'org.freedesktop.DBus', 'ListNames')[0]:
     if name[0] == ':':
         pid = call('org.freedesktop.DBus', '/', 'org.freedesktop.DBus', 'GetConnectionUnixProcessID', GLib.Variant('(s)', (name,)))[0]

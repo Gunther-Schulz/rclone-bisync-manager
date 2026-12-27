@@ -17,8 +17,10 @@ echo d > /tmp/r/job/d; rclone-bisync-manager add-sync job >>/tmp/out 2>&1; sleep
 rclone-bisync-manager daemon stop >/tmp/out 2>&1; sleep 4; ! pgrep -f "daemon start" >/dev/null; ok "daemon stops" $?
 if command -v Xvfb >/dev/null; then
   Xvfb :7 >/dev/null 2>&1 & sleep 2
-  DISPLAY=:7 timeout -k 5 12 dbus-run-session -- rclone-bisync-manager-tray >/tmp/out 2>&1; r=$?
-  [ $r = 124 ]; ok "the tray starts and runs (a screen without a panel: nothing is shown)" $?
+  export DISPLAY=:7; (sleep 8; xdotool search --name "rclone bisync manager" >/tmp/found 2>/dev/null) &
+  timeout -k 5 12 dbus-run-session -- rclone-bisync-manager-tray >/tmp/out 2>&1; r=$?
+  [ $r = 124 ] || [ $r = 0 ]; ok "the window program starts and runs" $?
+  [ -s /tmp/found ]; ok "its window is there" $?
   grep -iE "error|critical|traceback" /tmp/out | sort -u | head -4 | cut -c1-300
   rclone-bisync-manager daemon stop >/dev/null 2>&1
 fi

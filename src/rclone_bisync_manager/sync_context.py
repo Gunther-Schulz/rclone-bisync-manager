@@ -75,7 +75,7 @@ def build_sync_context(
     job = c.sync_jobs[key]
     _store = state_store if state_store is not None else get_sync_state_store()
     # A job's own dry_run must be honored: it was defined, documented and offered in the
-    # config editor, but never read, so `dry_run: true` on a job ran a real bisync.
+    # config, but never read, so `dry_run: true` on a job ran a real bisync.
     dry_run = dry_run_override if dry_run_override is not None else (
         c.dry_run or job.dry_run or dry_run_in_options(c, job))
     force_bisync = force_bisync_override if force_bisync_override is not None else job.force_operation

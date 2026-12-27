@@ -11,7 +11,7 @@ license = { file = "LICENSE" }
 readme = "README.md"
 requires-python = ">=3.10"
 # For AUR: PKGBUILD uses Arch packages (see ARCH_AND_AUR_DEPENDENCIES.md). For pip on other distros, these are installed from PyPI.
-# What only the tray needs is in the extra "tray": PyGObject has no wheel for Linux and is compiled at install.
+# What only the window and the tray icon need is in the extra "tray": the daemon runs on machines without a desktop.
 dependencies = [
     "croniter>=3.0.3",
     "pydantic>=2.8,<3",
@@ -47,9 +47,7 @@ testpaths = ["tests"]
 
 [project.optional-dependencies]
 tray = [
-    "Pillow>=10.4.0",
-    "PyGObject>=3.46.0",
-    "CairoSVG>=2.7.1",
+    "PySide6-Essentials>=6.8",
 ]
 dev = [
     "pytest>=7.0.0",
