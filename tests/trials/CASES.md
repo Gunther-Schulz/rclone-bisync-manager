@@ -42,6 +42,7 @@ remote's change being the OLDER of the two unless said otherwise.
 | kill-first | killed during the first resync; both changed; up to four runs | nothing lost, the job syncs again or the user is told | plain: stuck on rclone's lock |
 | local-unmounted | synced; the local folder is empty (drive not mounted); two runs; the remote gets a change and a new file; one run; the drive is back; two runs | the remote's change and new file survive, no deletion | plain LOST silent: the empty folder is refilled by a resync, and the old drive then counts as the newer state |
 | remote-unmounted | the mirror image: remote empty, local gets a change and a new file | the local change and new file survive | plain LOST silent |
+| unmounted-owed (added after the first run) | local-unmounted, and a resync is owed when the drive is missing, here by a changed filter | as local-unmounted | both settings LOST silent: `resilient` does not help once a resync is owed |
 | local-missing | synced; the local folder itself is gone; two runs | remote untouched; the user is told; no new folder is filled unasked | plain CHECK: folder is made and refilled |
 | unmounted-check-access | local-unmounted with `check_access` and markers | nothing happens while it is away, nothing lost | KEPT |
 | disk-full-local | synced; remote changes a file and adds more than fits; local disk full; run; space is made; two runs | nothing lost, told, syncs again | KEPT |
@@ -56,3 +57,13 @@ remote's change being the OLDER of the two unless said otherwise.
 | no-modtimes | remote over WebDAV without file times; synced; changed locally; `sync --resync` | the local change survives | KEPT, in the backup |
 | state-broken | synced; `sync_state.json` is cut off; both changed; sync | both versions kept | LOST silent |
 | dry-run-option | never synced; `dry_run: true` stands in `rclone_options` instead of its own place; sync | nothing is changed, or the setting is refused | CHECK: syncs for real |
+
+## Corrections to the trials after the first run
+The expectations above are unchanged. The first run showed that some steps did not measure what they
+said: "syncs again" was read from the exit code, but `sync` exits 0 after a failed bisync;
+disk-full-state broke off by itself; "told" took "newer" for the file "new" (now `fresh01`);
+two-daemon-starts tried one start only (now ten); filters-file stopped after two runs (now four);
+the example setting lacked `redirect_rclone_log_output`.
+
+A third setting, **backup1**, is no user's setting: it is plain plus `backup_dir1` in the
+`resync_options`, a possible repair on trial.

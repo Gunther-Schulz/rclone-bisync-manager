@@ -1,6 +1,7 @@
 """The cases of CASES.md. Runs inside the container only (see run.sh): python3 trials.py CASE SETTING"""
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -12,6 +13,7 @@ OLD = time.time() - 10 * 86400
 CASES = {}
 
 EXAMPLE = {
+    "redirect_rclone_log_output": True,
     "rclone_options": {"recover": None, "resilient": None, "max_delete": 20, "log_level": "INFO",
                        "max_lock": "2m", "retries": 3, "low_level_retries": 10,
                        "compare": "size,modtime,checksum", "create_empty_src_dirs": None,
@@ -35,6 +37,8 @@ class World:
         self.away = f"{ROOT}/away"
         self.job = {"local": "job", "rclone_remote": "r", "remote": "data", "schedule": "0 3 1 1 *"}
         opts = json.loads(json.dumps(EXAMPLE)) if setting == "example" else {}
+        if setting == "backup1":     # a repair on trial: the remote side of a resync gets a backup folder too
+            opts = {"resync_options": {"backup_dir1": "r:.rclone-bisync-backups/job"}}
         self.cfg = {"local_base_path": self.base, "sync_jobs": {"job": self.job},
                     "rclone_options": {}, "bisync_options": {}, "resync_options": {}, **opts}
         self.rclone_conf = f"[r]\ntype = alias\nremote = {self.remote_root}\n"
@@ -95,7 +99,10 @@ class World:
         out = p.communicate(timeout=400)[0]
         p.said = out
         self.printed += out
-        print("  exit", p.returncode, "|", " / ".join(out.strip().splitlines()[-2:])[:600], "|", self.state())
+        print("  exit", p.returncode, "|", self.state())
+        for line in out.splitlines():
+            if line.startswith(("ERROR", "WARNING", "Error")):
+                print("    " + line[:700])
         return p
 
     def sync(self, *args):
@@ -201,7 +208,8 @@ class World:
 
     def until_synced(self, tries=4):
         for i in range(tries):
-            if self.sync().returncode == 0:
+            # Not the exit code: `sync` exits 0 after a failed bisync (seen in the first run).
+            if self.sync().returncode == 0 and self.state().get("sync") == "COMPLETED":
                 return True
             if self.setting == "example" and i == 1:
                 print("  (waiting for max_lock to run out)")
@@ -249,7 +257,8 @@ class World:
             print(("kept    " if where else "LOST    ") + label, where)
             if not where:
                 f = label.split()[0]
-                how = "told" if f in shown else "log only" if f in log else "silent"
+                word = re.compile(rf"(?<![\w.]){re.escape(f)}(?![\w])")
+                how = "told" if word.search(shown) else "log only" if word.search(log) else "silent"
                 result = f"LOST ({how}): {label}" if result == "KEPT" else f"{result}; ({how}) {label}"
         if self.failed:
             result = ("CHECK: " if result == "KEPT" else result + " | also: ") + "; ".join(self.failed)
@@ -344,7 +353,9 @@ def filters_file(w):
     w.seed(); w.daemon(); w.both_changed()
     with open(f"{ROOT}/filters", "a") as f:
         f.write("- *.old\n")
-    w.ask(); w.ask(); w.stop()
+    w.ask(); w.ask(); w.ask(); w.ask()
+    w.expect(w.state()["sync"] == "COMPLETED", "the job syncs again within four runs")
+    w.stop()
 
 
 @case
@@ -402,14 +413,14 @@ def unmounted(w, side, other):
     os.rename(side, w.away); os.mkdir(side)
     w.sync(); w.sync()
     w.want("f01 changed meanwhile", w.put(other, "f01", "f01 changed meanwhile", 100))
-    w.want("new made meanwhile", w.put(other, "new", "new file", 100))
+    w.want("fresh01 made meanwhile", w.put(other, "fresh01", "new file", 100))
     w.sync()
     print("  in the empty folder now:", w.names(side))
     w.expect(not [n for n in w.names(side) if n != "RCLONE_TEST"], "nothing is written into the empty folder unasked")
     shutil.rmtree(side); os.rename(w.away, side)
     print("  (mounted again)")
     w.sync(); w.sync()
-    w.expect("new" in w.names(other), "new is not deleted")
+    w.expect("fresh01" in w.names(other), "fresh01 is not deleted")
 
 
 @case
@@ -420,6 +431,13 @@ def local_unmounted(w):
 @case
 def remote_unmounted(w):
     w.seed(); unmounted(w, w.remote, w.local)
+
+
+@case
+def unmounted_owed(w):
+    w.seed()
+    w.job["rclone_options"] = {"exclude": ["*.other"]}      # any filter change: a resync is owed
+    unmounted(w, w.local, w.remote)
 
 
 @case
@@ -473,12 +491,12 @@ def disk_full_remote(w):
 def disk_full_state(w):
     w.env["XDG_CACHE_HOME"] = "/small/cache"
     w.seed(); w.both_changed()
-    with open("/small/filler", "wb") as f:
-        try:
-            while True:
-                f.write(b"\0" * 4096); f.flush()
-        except OSError:
-            pass
+    fd = os.open("/small/filler", os.O_CREAT | os.O_WRONLY)
+    try:
+        while True:
+            os.write(fd, b"\0" * 4096)
+    except OSError:
+        os.close(fd)
     w.sync()
     os.remove("/small/filler")
     w.sync(); w.sync()
@@ -508,13 +526,18 @@ def sync_then_daemon(w):
 @case
 def two_daemon_starts(w):
     w.seed(); w.config()
-    ps = [subprocess.Popen(["rclone-bisync-manager", "daemon", "start"], env=w.env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(2)]
-    for p in ps:
-        p.wait()
-    time.sleep(4)
-    print("  daemons:", w.daemons())
-    w.expect(len(w.daemons()) == 1, f"exactly one daemon (seen: {len(w.daemons())})")
+    seen = []
+    for _ in range(10):
+        ps = [subprocess.Popen(["rclone-bisync-manager", "daemon", "start"], env=w.env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(2)]
+        for p in ps:
+            p.wait()
+        time.sleep(3)
+        seen.append(len(w.daemons()))
+        for pid, _cmd in w.daemons():
+            os.kill(pid, signal.SIGKILL)
+        time.sleep(0.5)
+    w.expect(seen == [1] * 10, f"exactly one daemon each time (seen: {seen})")
 
 
 @case
