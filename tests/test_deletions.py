@@ -28,7 +28,7 @@ def job(tmp_path, monkeypatch):
         for name, *_ in before:
             if name not in gone_locally:
                 (local / name).write_text("x")
-        watch = Watch("r:x", str(local), options or {})
+        watch = Watch(str(local), options or {})
         write(listing, after)
         return watch.result()
     return run
@@ -56,8 +56,8 @@ def test_a_renamed_folder_is_no_deletion(job):
 
 
 def test_no_listing_no_notice(tmp_path):
-    watch = Watch("r:x", str(tmp_path), {"workdir": str(tmp_path)})
-    assert watch.path is None and watch.result() is None
+    watch = Watch(str(tmp_path), {"workdir": str(tmp_path)})
+    assert watch.result() is None
 
 
 def test_names_are_unquoted(tmp_path):
@@ -73,7 +73,24 @@ def test_the_listing_of_another_job_with_the_same_local_folder_is_not_taken(tmp_
 
     for name in ("r_old_docs", "r{aB1x}_a_b", "mnt_x_photos"):
         write(tmp_path / f"{name}..l.path2.lst", FILES)
-    assert find("r:docs") is None
+    assert find("r:other") is None
     assert find("r:old/docs") == "r_old_docs"
     assert find("r:/a b/") == "r{aB1x}_a_b"
-    assert find("alias:photos") == "mnt_x_photos"
+    assert find("alias:photos") == find("mnt:photos") == "mnt_x_photos"
+
+
+def test_letters_of_other_alphabets_are_told_apart(tmp_path):
+    write(tmp_path / "r_Документы..l_Документы.path2.lst", FILES)
+    options = {"workdir": str(tmp_path)}
+    assert listing_file("r:Фото", "/l/Фото", options) is None
+    assert listing_file("r:Документы", "/l/Документы", options)
+
+
+def test_of_two_jobs_with_one_local_folder_the_one_that_ran_is_watched(tmp_path):
+    for name in ("r_a", "r_b"):
+        write(tmp_path / f"{name}..l.path2.lst", FILES)
+    watch = Watch("/l", {"workdir": str(tmp_path)})
+    assert watch.result() is None
+    write(tmp_path / "new", FILES[4:])
+    os.replace(tmp_path / "new", tmp_path / "r_a..l.path2.lst")
+    assert watch.result() == (["f0", "f1", "f2", "f3"], [])

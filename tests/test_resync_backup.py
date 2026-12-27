@@ -69,6 +69,12 @@ def test_filters_file_among_the_options_is_used_for_the_listing():
     assert "--filters-file" not in calls[0] and calls[0][calls[0].index("--filter-from") + 1] == "/f"
 
 
+def test_of_two_filter_files_only_the_global_one_counts(tmp_path):
+    calls = []
+    list_files("r:x", {"filters_file": "/job"}, "/all", recorder(calls))
+    assert calls[0].count("--filter-from") == 1 and calls[0][calls[0].index("--filter-from") + 1] == "/all"
+
+
 def test_a_listing_that_is_no_json_is_an_error():
     with pytest.raises(SyncError):
         list_files("r:x", {}, None, recorder([], stdout="[]\nProcess 7 detected"))

@@ -68,8 +68,9 @@ def list_files(path, options, filters_file, run):
     """Names of the files bisync would see under path. A folder that does not exist has none."""
     args = ['rclone', 'lsjson', path, '--recursive', '--files-only', '--no-modtime', '--no-mimetype']
     for key, value in options.items():
-        if _name(key) == 'filters-file':       # bisync's own name for it
-            args += ['--filter-from', str(value)]
+        if _name(key) == 'filters-file':       # bisync's own name for it; of two it uses the last
+            if not filters_file:
+                args += ['--filter-from', str(value)]
         elif _name(key) not in NOT_FOR_COPY:
             args += option_args({key: value})
     if filters_file:

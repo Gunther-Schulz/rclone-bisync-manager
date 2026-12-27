@@ -70,3 +70,19 @@ def test_cpulimit_watches_and_the_exit_code_stays_the_commands_own(tmp_path, mon
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     result = se.run_with_cpulimit(["sh", "-c", "echo out; exit 7"], 50)
     assert (result.returncode, result.stdout) == (7, "out\n")
+
+
+def test_an_interrupted_run_does_not_stay_paused(tmp_path, monkeypatch):
+    import subprocess
+    fake = tmp_path / "cpulimit"        # pauses the process, as the real one does most of the time
+    fake.write_text('#!/bin/sh\nfor last; do :; done\nkill -STOP $last\nexec sleep 60\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    with pytest.raises(subprocess.TimeoutExpired):
+        se._run_tracked(["sh", "-c", f"sleep 1; echo done > {tmp_path}/out"], timeout=0.5, cpulimit_percent=50)
+    for _ in range(40):
+        if (tmp_path / "out").exists():
+            return
+        import time
+        time.sleep(0.1)
+    pytest.fail("still paused")

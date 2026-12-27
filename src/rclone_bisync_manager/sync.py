@@ -11,7 +11,7 @@ from rclone_bisync_manager.subprocess_executor import (
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
-from rclone_bisync_manager.deletions import Watch, had_files
+from rclone_bisync_manager.deletions import Watch, had_files, has_files_now
 from rclone_bisync_manager.resync_backup import (
     copy_down, drop_unneeded, hides_one_side, list_files, missing_from, on_both_sides, option_args,
     printable, save_hidden_local, settle, without_filters,
@@ -166,7 +166,7 @@ def expects_files(key, context):
 
 def remember_files(key, local_path, context):
     """Note whether the job has files now, as rclone sees them: excluded ones do not count."""
-    known = had_files(_remote(context), local_path, _job_options(context))
+    known = has_files_now(local_path, _job_options(context))
     store = context.state_store or get_sync_state_store()
     store.sync_state.had_files[key] = has_files(local_path) if known is None else known
 
@@ -216,24 +216,40 @@ def resolve_access_check(context):
 def perform_sync_operations(key, context=None):
     """Run resync/bisync for one job. Requires context (from build_sync_context); force flags come from context.force_bisync/context.force_resync. Returns whether the job was synced; raises when it could not start or its resync failed. Caller should set config_obj._last_log_position = context.log_state.last_log_position after return."""
     SAID.discard(key)
+    earlier = _recorded_error(context)
     try:
         return _perform(key, context)
     except Exception as e:
         tell_failure(key, e)
-        _record_failure(key, context, str(e))
+        # rclone's own code and reason, where this run has recorded them, say more.
+        _record_failure(key, context, None if _recorded_error(context) is not earlier else str(e))
         raise
+
+
+def _recorded_error(context):
+    if context is None:
+        return None
+    errors = (context.state_store or get_sync_state_store()).sync_errors
+    return errors.get(os.path.join(context.local_base_path, context.job.local))
+
+
+def _shutting_down():
+    import rclone_bisync_manager.daemon_state as daemon_module
+
+    return daemon_module.daemon_state is not None and daemon_module.daemon_state.shutting_down
 
 
 def _record_failure(key, context, message):
     """A run that never reached rclone leaves the last good result standing; show the failure instead."""
-    if context is None or context.dry_run:
+    if context is None or context.dry_run or _shutting_down():
         return
     store = context.state_store or get_sync_state_store()
     try:
         with STATE_LOCK:
             if key in store.sync_state.sync_status:
                 store.sync_state.sync_status[key] = "FAILED"
-            store.update_sync_error(os.path.join(context.local_base_path, context.job.local), "Sync", -1, message)
+            if message:
+                store.update_sync_error(os.path.join(context.local_base_path, context.job.local), "Sync", -1, message)
             store.save()
     except OSError as e:
         log_error(f"Could not save the state of {key}: {e}")
@@ -422,7 +438,7 @@ def bisync(key, remote_path, local_path, context):
 
 def watch_deletions(local_path, context):
     try:
-        return Watch(_remote(context), local_path, _job_options(context))
+        return Watch(local_path, _job_options(context))
     except OSError as e:
         log_error(f"Deletions of this run are not counted: {e}")
         return None
@@ -701,10 +717,7 @@ def get_rclone_args(operation_type, context):
 
 def run_rclone_command(rclone_args, context):
     """Execute rclone command using subprocess executor module."""
-    import rclone_bisync_manager.daemon_state as daemon_module
-
-    daemon = daemon_module.daemon_state
-    if daemon is not None and daemon.shutting_down:
+    if _shutting_down():
         # A run is several rclone calls. Only the one under way is stopped at shutdown; do not start the next.
         SAID.add(context.job_key)
         raise SyncError("the daemon is shutting down")

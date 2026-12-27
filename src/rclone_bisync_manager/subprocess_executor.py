@@ -61,6 +61,9 @@ def _run_tracked(command: List[str], timeout: Optional[float] = None,
         if limiter is not None:
             limiter.kill()
             limiter.wait()
+            if proc.poll() is None:
+                # Ctrl-C got here first. cpulimit works by pausing the process; do not leave it paused.
+                os.killpg(proc.pid, signal.SIGCONT)
     return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
 
 

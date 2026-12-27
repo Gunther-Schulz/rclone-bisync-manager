@@ -377,3 +377,27 @@ def test_no_further_rclone_call_while_the_daemon_shuts_down(tmp_path, monkeypatc
     monkeypatch.setattr(sync, "execute_rclone_command", lambda **k: pytest.fail("rclone was started"))
     with pytest.raises(sync.SyncError):
         sync.run_rclone_command(["rclone"], make_context(tmp_path, FakeStore()))
+
+
+def test_rclones_reason_is_not_written_over(tmp_path, monkeypatch):
+    store, ctx = FakeStore(), None
+    ctx = make_context(tmp_path, store)
+    path = str(tmp_path / "job1")
+
+    def fail(key, context):
+        store.sync_errors[path] = {"error_code": 7}
+        raise sync.SyncError("Resync failed")
+
+    monkeypatch.setattr(sync, "_perform", fail)
+    monkeypatch.setattr(sync, "notify_user", lambda *a: None)
+    with pytest.raises(sync.SyncError):
+        perform_sync_operations("j1", context=ctx)
+    assert store.sync_errors[path] == {"error_code": 7}
+
+
+def test_a_stop_of_the_daemon_is_no_failed_sync(tmp_path, monkeypatch):
+    import rclone_bisync_manager.daemon_state as daemon_module
+    monkeypatch.setattr(daemon_module, "daemon_state", SimpleNamespace(shutting_down=True))
+    store = FakeStore()
+    sync._record_failure("j1", make_context(tmp_path, store), "the daemon is shutting down")
+    assert not store.sync_errors
