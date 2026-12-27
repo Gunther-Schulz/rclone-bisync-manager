@@ -1,4 +1,5 @@
 #!/bin/bash
-# key Tab Return ...: press keys in the window that has the focus
+# key Tab Return ctrl+c ...: press keys in the window that has the focus
 ev "if (!globalThis.kb) globalThis.kb=global.stage.context.get_backend().get_default_seat().create_virtual_device(imports.gi.Clutter.InputDeviceType.KEYBOARD_DEVICE)" >/dev/null; sleep .3     # the first key of a new keyboard gets lost
-for k in "$@"; do ev "const {Clutter}=imports.gi; let c=Clutter.KEY_$k; let t=imports.gi.GLib.get_monotonic_time(); kb.notify_keyval(t,c,1); kb.notify_keyval(t+1000,c,0)" | grep -v true; sleep .15; done
+for k in "$@"; do c=0; [ "${k#ctrl+}" = "$k" ] || { c=1; k=${k#ctrl+}; }
+  ev "const {Clutter}=imports.gi; let c=Clutter.KEY_$k; let t=imports.gi.GLib.get_monotonic_time(); if ($c) kb.notify_keyval(t,Clutter.KEY_Control_L,1); kb.notify_keyval(t+1,c,1); kb.notify_keyval(t+1000,c,0); if ($c) kb.notify_keyval(t+1001,Clutter.KEY_Control_L,0)" | grep -v true; sleep .15; done

@@ -104,6 +104,8 @@ class Card(QFrame):
             grid.addWidget(label(tray_text.breakable(job.text)), 1, 1)
         if trouble:
             grid.addWidget(when, 2, 1)
+        elif job.local:
+            grid.addWidget(label(tray_text.breakable(f"{job.local}  ↔  {job.remote}"), dim=True), 2, 1)
         row = QHBoxLayout()
         for action, text in job.actions:
             row.addWidget(button(text, lambda a=action: app.act(job.key, a)))
@@ -304,7 +306,7 @@ class Window(QMainWindow):
             word = self.only.text().strip().lower()
             if word:
                 text = "\n".join(line for line in text.splitlines() if word in line.lower()) \
-                    or f"No line with \"{self.only.text().strip()}\" in the last part of the log."
+                    or f"No line with \"{self.only.text().strip()}\" in the last part of this log. It does not name the files that were copied."
         bar = self.log.verticalScrollBar()
         at_end, place = bar.value() >= bar.maximum() - 2, bar.value()
         self.log.setPlainText(text)

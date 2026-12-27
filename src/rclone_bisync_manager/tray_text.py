@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from rclone_bisync_manager import status_protocol as sp
+from rclone_bisync_manager.reasons import gone
 
 # A state is told by symbol, icon and word; colour only comes on top.
 SYMBOLS = {"bad": "✖", "wait": "⚠", "run": "⟳", "queue": "…", "new": "○", "ok": "✓"}
@@ -32,6 +33,7 @@ class Job:
     actions: list = field(default_factory=list)     # (action, label), most fitting first
     local: str = ""
     backups: str = ""
+    remote: str = ""
 
 
 def shorten(name, most=40):
@@ -40,7 +42,7 @@ def shorten(name, most=40):
 
 
 def breakable(text):
-    """Lets a line break inside long paths and names. For showing only: a copy would hold the marks."""
+    """Lets a line break inside long paths and names. For showing only: main takes the marks out of a copy."""
     return " ".join(re.sub(r"([/_.,-])|(.{25})", "\\g<0>\u200b", word) if len(word) > 25 else word
                     for word in text.split(" "))
 
@@ -73,12 +75,13 @@ def job_view(key, job, status, now=None):
     plan = f"next {following}" if following else "no schedule"
     error = job.get(sp.JOB_ERROR)
     failed = "FAILED" in (job.get(sp.SYNC_STATUS), job.get(sp.RESYNC_STATUS))
-    view = Job(key, "ok", "In sync", good or "in sync", "", ", ".join(x for x in (good, plan) if x),
-               [("run", "Sync now")], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "")
+    view = Job(key, "ok", "In sync", good or "in sync", "", ", ".join(x for x in (f"last run {good}" if good else "", plan) if x),
+               [("run", "Sync now")], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "",
+               job.get(sp.REMOTE) or "")
     if error or failed:
         kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
         view.text = message or "The log says more."
-        view.when = ", ".join(x for x in (f"tried {when((error or {}).get('timestamp'), now) or tried}",
+        view.when = ", ".join(x for x in (f"failed {when((error or {}).get('timestamp'), now) or tried}",
                                           f"last good run {good}" if good else "no good run yet", plan) if x)
         view.actions = [("run", "Try again")]
         if kind == "empty":
@@ -88,20 +91,27 @@ def job_view(key, job, status, now=None):
             view.title = f"Waiting: the {'folder' if here else 'other side'} is empty or away"
             view.short = "folder is away" if here else "other side is away"
             drive = error.get("missing_drive")
+            again = "Once it is back, press Try again" + (
+                f", or wait for the next run ({following})." if following else ".")
             if drive:
-                view.text = (f"No drive is mounted at {drive}. Nothing was changed; the job goes on by itself once "
-                             f"it is back.")
+                view.text = f"No drive is mounted at {drive}. Nothing was changed. {again}"
             else:
                 view.text = (f"{place} is empty or missing, but had files before. Is a drive not mounted? Nothing was "
-                             f"changed; the job goes on by itself once the files are back.")
+                             f"changed. {again}")
                 source = str(job.get(sp.REMOTE)) if here else "this computer"
                 view.actions.append(("fill", f"Fill it from {source if len(source) < 30 else source.split(':')[0]}…"))
         else:
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
             if kind == "deletions":
-                view.text = ("More files were deleted on one side than the limit max_delete allows. So nothing was "
-                             "deleted on the other side, and the job stands still until you decide."
-                             if "Nothing was deleted: " not in message else message)
+                number = gone(message)
+                local_side = number and number[2] == "local"
+                view.text = message if "Nothing was deleted: " in message else (
+                    f"{number[0]} of {files(number[1])} are gone "
+                    + (f"from {view.local}. They are still on {job.get(sp.REMOTE)}. " if local_side else
+                       f"from {job.get(sp.REMOTE)}. They are still in {view.local}. " if number[2] else "from one side. ")
+                    if number else "Many files are gone from one side. ") + (
+                    "Was that you? Nothing is deleted on the other side, and nothing synced, until you decide. Both "
+                    "buttons show the names first and ask.")
                 view.actions = [("restore", "Bring the files back…"),
                                 ("delete", "Delete them on the other side too…")]
     elif job.get(sp.HASH_WARNINGS):
@@ -121,6 +131,7 @@ def job_view(key, job, status, now=None):
         turn = status[sp.QUEUED_PATHS].index(key)
         view.state, view.short, view.actions = "queue", "waiting its turn", []
         view.title = "Runs next" if turn == 0 else f"Waiting its turn, {turn} before it"
+        view.when = f"last run {good}" if good else ""
     return view
 
 
@@ -161,6 +172,9 @@ def headline(status, jobs, starting=False):
         parts.append("1 job needs you" if count == 1 else f"{count} jobs need you")
     if running:
         parts.append(f"{running} is syncing")
+    waiting = len(status.get(sp.QUEUED_PATHS) or ())
+    if waiting:
+        parts.append(f"{waiting} waiting")
     if not jobs:
         return "No active job in the config"
     if not parts:
@@ -184,9 +198,14 @@ def notice(status, start_error=None, starting=False):
     return "", ()
 
 
+MENU_JOBS = 12
+
+
 def menu(head, jobs):
     """The icon's menu: (text, action or None, job), None for a line. Nothing is only here, all is in the window."""
-    entries = [(f"{SYMBOLS[j.state]}  {shorten(j.key)}: {j.short}", "window", j.key) for j in jobs]
+    entries = [(f"{SYMBOLS[j.state]}  {shorten(j.key)}: {j.short}", "window", j.key) for j in jobs[:MENU_JOBS]]
+    if len(jobs) > MENU_JOBS:       # a menu longer than the screen hides its end
+        entries.append((f"… {len(jobs) - MENU_JOBS} more in the window", "window", None))
     return [(head, None, None), None, *entries, *([None] if entries else []), ("Open window", "window", None),
             *([("Sync all now", "all", None)] if jobs else []), None, ("Quit window and icon", "quit", None)]
 
@@ -229,7 +248,13 @@ def resync_question(key, p, purpose="resync"):
     if p.get("missing_drive"):
         return Question(f"The drive of {key} is not mounted",
                         f"No drive is mounted at {p['missing_drive']}. A resync now would write the files onto the disk "
-                        f"below it. Mount the drive; the job then goes on by itself.")
+                        f"below it. Mount the drive, then try again.")
+    if not p.get("backup"):
+        return Question(f"{key} cannot be resynced yet",
+                        "A resync keeps the old version of each file it replaces, and there is no place for them: every "
+                        "folder for that lies inside a synced folder or cannot be written to. Set backup_dir1 (on the "
+                        "other side) and backup_dir2 (on this computer) in the resync_options of the job, both outside "
+                        "the synced folders.")
     local, remote = p["local"], p["remote"]
     lines = []
     if purpose == "fill":
@@ -240,15 +265,14 @@ def resync_question(key, p, purpose="resync"):
                  + (f". That brings back {' and '.join(back)}." if back else "."))
     winner = _WINNER.get(str(p.get("resync_mode")), f"rclone's resync_mode {p.get('resync_mode')} decides")
     lines.append(f"Where the two sides have different versions of a file, {winner.format(local=local, remote=remote)}. "
-                 + (f"The version it replaces is kept in {p['backup']}." if p.get("backup") else
-                    "There is no place to keep the version it replaces, so the resync will refuse to start."))
+                 + f"The version it replaces is kept in {p['backup']}.")
     lines.append("Nothing is deleted. Files deleted on purpose on one side only come back too.")
     if p.get("problem"):
         lines.append(f"How many files are missing could not be looked up: {p['problem']}.")
     title, yes = {"fill": (f"Fill the empty side of {key}?", "Fill it"),
                   "restore": (f"Bring the missing files of {key} back?", "Bring them back"),
                   }.get(purpose, (f"Resync {key}?", "Resync"))
-    return Question(title, "\n\n".join(lines), yes, names=_names(p), request={"resync": True})
+    return Question(title, "\n\n".join(lines), yes, names=_names(p), request={"resync": True, "looked": p.get("look")})
 
 
 def deletion_question(key, p):
@@ -268,12 +292,13 @@ def deletion_question(key, p):
                     f"Delete {files(n)}", True, _names(p), {"approved": p["id"]})
 
 
-def stop_question(running):
+def stop_question(running, waiting=()):
+    dropped = f" What waits is not run any more: {', '.join(waiting)}." if waiting else ""
     if not running:
-        return Question("Stop the daemon?", "No job is synced until it runs again.", "Stop", True)
+        return Question("Stop the daemon?", f"No job is synced until it runs again.{dropped}", "Stop", True)
     return Question("Stop while a sync is running?",
                     f"{running} is syncing. It gets 20 seconds to finish, then rclone is stopped. No file is lost by that; "
-                    f"the job goes on at its next run. No job is synced until the daemon runs again.",
+                    f"the job goes on at its next run. No job is synced until the daemon runs again.{dropped}",
                     "Stop", True)
 
 
@@ -286,4 +311,5 @@ def tail(path, limit=300_000):
             text = f.read().decode("utf-8", errors="replace")
     except (OSError, TypeError):
         return ""
+    text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)       # rclone's colours
     return text.partition("\n")[2] if size > limit else text

@@ -103,6 +103,19 @@ def log_to_console(level):
     setup_loggers(console_log=settings.console_log)
 
 
+def clean_copies(clipboard):
+    """Long paths are shown with invisible places to break at (tray_text.breakable). A copied command must work."""
+    from PySide6.QtCore import QTimer
+
+    def clean(mode):
+        text = clipboard.text(mode)
+        own = clipboard.ownsSelection() if mode == clipboard.Mode.Selection else clipboard.ownsClipboard()
+        if own and "\u200b" in text:
+            clipboard.setText(text.replace("\u200b", ""), mode)
+
+    clipboard.changed.connect(lambda mode: QTimer.singleShot(0, lambda: clean(mode)))
+
+
 def run(args):
     from PySide6.QtCore import QObject, Qt, Signal, Slot
     from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage, QDBusVariant
@@ -358,8 +371,8 @@ def run(args):
             self.background(work)
 
         def stop_daemon(self):
-            running = (self.watch.status or {}).get(sp.CURRENTLY_SYNCING)
-            self.window.ask(tray_text.stop_question(running), lambda: self.background(self._stop))
+            s = self.watch.status or {}
+            self.window.ask(tray_text.stop_question(s.get(sp.CURRENTLY_SYNCING), s.get(sp.QUEUED_PATHS) or ()), lambda: self.background(self._stop))
 
         def _stop(self):
             answer = request_stop(timeout=5, retries=2, retry_delay=0.3)
@@ -406,6 +419,7 @@ def run(args):
     qt.setApplicationName(NAME)
     qt.setDesktopFileName(DESKTOP_FILE)
     qt.setQuitOnLastWindowClosed(False)
+    clean_copies(qt.clipboard())
     qt.setWindowIcon(QIcon.fromTheme(NAME))
     app = App(qt)
     line = tray_link.Line(app.message)

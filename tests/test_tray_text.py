@@ -26,7 +26,7 @@ def test_times():
 
 def test_a_failed_job_tells_attempt_and_last_good_run_apart():
     v = view({"kind": "other", "message": "why"})
-    assert (v.state, v.text) == ("bad", "why") and v.when.startswith("tried 22:21, last good run yesterday 21:51")
+    assert (v.state, v.text) == ("bad", "why") and v.when.startswith("failed 22:21, last good run yesterday 21:51")
 
 
 def test_filling_is_not_offered_while_the_drive_is_known_to_be_missing():
@@ -51,6 +51,9 @@ def test_questions_name_numbers_places_and_files():
 def test_headline():
     bad, ok = view({"kind": "deletions", "message": "than max_delete allows"}), view()
     assert t.headline({"running": True}, [bad, ok]) == "1 job needs you" and t.headline({"running": True}, [ok]) == "All in sync"
+    assert t.headline({"running": True, "queued_paths": ["a", "b"]}, [ok]) == "2 waiting"
+    many = [e for e in t.menu("x", [ok] * 30) if e]
+    assert len(many) == 17 and many[13][0] == "… 18 more in the window"
     assert t.headline(None, []) == "The daemon is not running"
 
 
@@ -62,6 +65,26 @@ def test_missing_drive_is_read_from_fstab(tmp_path, monkeypatch):
     assert preview.missing_drive("/home/me/photos", fstab) is None
     assert preview.missing_drive("/run/media/me/OTHER/photos", fstab) == "/run/media/me/OTHER"
     assert preview.missing_drive("/run/media/me/STICK/photos", fstab) is None
+
+
+def test_a_link_to_a_missing_drive_is_seen(tmp_path):
+    (tmp_path / "Sync").symlink_to(tmp_path / "big")
+    fstab = tmp_path / "fstab"
+    fstab.write_text(f"UUID=1 {tmp_path}/big ext4 defaults 0 0\n")
+    assert preview.missing_drive(str(tmp_path / "Sync" / "photos"), str(fstab)) == str(tmp_path / "big")
+
+
+def test_too_many_deletions_are_told_with_number_and_side():
+    from rclone_bisync_manager.sync import explain
+    said = explain('ERROR : Safety abort: too many deletes (>50%, 7 of 8) on Path2 "/b/photos/". Run with --force')
+    v = view({"kind": "deletions", "message": said})
+    assert "7 of 8 files are gone from /b/photos. They are still on nas:photos." in v.text
+    assert "gone from nas:photos" in view({"kind": "deletions", "message": said.replace("this computer", "the remote")}).text
+
+
+def test_no_resync_without_a_place_for_old_versions():
+    q = t.resync_question("photos", {**P, "backup": None}, "restore")
+    assert not q.yes and "backup_dir1" in q.text
 
 
 def test_the_smallest_limit_that_lets_the_shown_deletions_pass():
