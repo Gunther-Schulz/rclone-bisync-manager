@@ -732,6 +732,8 @@ def approved_deletions(w):
     w.idle()
     w.expect(len(w.names(w.remote)) == 4 and w.names(w.remote) == w.names(w.local), "just these are deleted")
     w.expect(w.state()["sync"] == "COMPLETED", "the job goes on")
+    told = w.read(f"{ROOT}/notify.log")
+    w.expect("deleted as you said" in told and "If this was not you" not in told, "no alarm about it")
     w.stop()
 
 

@@ -48,6 +48,12 @@ def test_config_schema_sync_job_without_schedule_valid(tmp_path: Path):
     assert schema.sync_jobs["job1"].schedule is None
 
 
+def test_a_wrong_schedule_says_how_to_write_it():
+    from rclone_bisync_manager.config import SyncJobConfig
+    with pytest.raises(ValidationError, match="30 7 . . ..* is every day at 7:30"):
+        SyncJobConfig(local="a", rclone_remote="b", remote="c", schedule="7:30")
+
+
 def test_config_schema_invalid_cron_rejected():
     """Invalid cron string raises ValidationError."""
     with tempfile.TemporaryDirectory() as d:

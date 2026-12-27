@@ -104,7 +104,10 @@ class SyncJobConfig(OptionsValidatorMixin):
         try:
             croniter(v)
         except ValueError as e:
-            raise ValueError(f"Invalid cron string: {str(e)}")
+            raise ValueError(
+                f"Invalid cron string {str(v)!r}. It has five parts: minute, hour, day, month, weekday. "
+                f'"30 7 * * *" is every day at 7:30, "0 * * * *" every hour, "0 18 * * 1-5" at 18:00 from Monday '
+                f'to Friday. ({e})')
         return v.strip() or None
 
 

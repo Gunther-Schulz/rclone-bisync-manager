@@ -143,7 +143,7 @@ def test_the_buttons_of_a_card(window, tmp_path):
     press(card, "Delete them on the other side too…")
     for a in card.menu.actions():
         a.trigger()
-    assert window.done == [("act", "x", "restore"), ("act", "x", "delete"), ("open", "/b/x"), ("act", "x", "resync")]
+    assert window.done == [("act", "x", "restore"), ("act", "x", "delete"), ("open", "/b/x"), ("open_config",), ("act", "x", "resync")]
     log = tmp_path / "log"
     log.write_text("about calm\nabout x\n")
     window.app.last_status["log_file_location"] = str(log)

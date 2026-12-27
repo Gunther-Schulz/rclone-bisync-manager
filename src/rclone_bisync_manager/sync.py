@@ -523,7 +523,7 @@ def bisync(key, remote_path, local_path, context):
     )
     log_message(f"Bisync status for {local_path}: {sync_result}")
     if watch and sync_result == "COMPLETED":
-        report_deletions(context.job_key, watch)
+        report_deletions(context.job_key, watch, getattr(context, "approved", None) is not None)
     return sync_result, result.returncode, output
 
 
@@ -535,7 +535,7 @@ def watch_deletions(local_path, context):
         return None
 
 
-def report_deletions(key, watch):
+def report_deletions(key, watch, approved=False):
     """Say so when a run deleted many files; the log has every name."""
     try:
         found = watch.result()
@@ -550,6 +550,9 @@ def report_deletions(key, watch):
             log_message(f"Bisync of {key} deleted on {side}, because gone {gone}: " + ", ".join(names),
                         logging.WARNING)
             parts.append(f"{len(names)} file(s) were gone {gone} and are now deleted on {side} too: {_some(names)}.")
+    if approved:
+        notify_user(f"Sync of {key}: deleted as you said", " ".join(parts))
+        return
     notify_user(f"Sync of {key}: many files deleted", " ".join(parts) + " All names are in the log. If this was "
                 "not you (a drive that is only partly there?), stop the daemon before the next run.")
 

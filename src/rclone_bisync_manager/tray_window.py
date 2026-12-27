@@ -120,6 +120,7 @@ class Card(QFrame):
             self.menu.addAction("Open folder", lambda: app.open(job.local))
         if job.backups:
             self.menu.addAction("Open kept old versions", lambda: app.open(job.backups))
+        self.menu.addAction("Change time or folders (config file)", app.open_config)
         self.menu.addAction("Resync…", lambda: app.act(job.key, "resync"))
         more.setMenu(self.menu)
         row.addWidget(more)

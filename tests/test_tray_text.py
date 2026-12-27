@@ -82,6 +82,11 @@ def test_too_many_deletions_are_told_with_number_and_side():
     assert "gone from nas:photos" in view({"kind": "deletions", "message": said.replace("this computer", "the remote")}).text
 
 
+def test_filling_an_empty_folder_says_nothing_of_versions():
+    q = t.resync_question("photos", {**P, "here_count": 8}, "fill")
+    assert "different versions" not in q.text and "8 files to /b/photos" in q.text
+
+
 def test_no_resync_without_a_place_for_old_versions():
     q = t.resync_question("photos", {**P, "backup": None}, "restore")
     assert not q.yes and "backup_dir1" in q.text

@@ -207,7 +207,7 @@ def menu(head, jobs):
     if len(jobs) > MENU_JOBS:       # a menu longer than the screen hides its end
         entries.append((f"… {len(jobs) - MENU_JOBS} more in the window", "window", None))
     return [(head, None, None), None, *entries, *([None] if entries else []), ("Open window", "window", None),
-            *([("Sync all now", "all", None)] if jobs else []), None, ("Quit window and icon", "quit", None)]
+            *([("Sync all now", "all", None)] if jobs else []), None, ("Quit window and icon (syncing goes on)", "quit", None)]
 
 
 def name_lines(names):
@@ -263,9 +263,11 @@ def resync_question(key, p, purpose="resync"):
     back = [f"{files(n)} to {place}" for n, place in ((p.get("here_count"), local), (p.get("there_count"), remote)) if n]
     lines.append(f"What is only on one side is copied to the other"
                  + (f". That brings back {' and '.join(back)}." if back else "."))
+    empty_side = purpose == "fill" and p.get("total") and p["total"] in (p.get("here_count"), p.get("there_count"))
     winner = _WINNER.get(str(p.get("resync_mode")), f"rclone's resync_mode {p.get('resync_mode')} decides")
-    lines.append(f"Where the two sides have different versions of a file, {winner.format(local=local, remote=remote)}. "
-                 + f"The version it replaces is kept in {p['backup']}.")
+    if not empty_side:      # nothing can differ then
+        lines.append(f"Where the two sides have different versions of a file, {winner.format(local=local, remote=remote)}. "
+                     + f"The version it replaces is kept in {p['backup']}.")
     lines.append("Nothing is deleted. Files deleted on purpose on one side only come back too.")
     if p.get("problem"):
         lines.append(f"How many files are missing could not be looked up: {p['problem']}.")
@@ -295,7 +297,8 @@ def deletion_question(key, p):
 def stop_question(running, waiting=()):
     dropped = f" What waits is not run any more: {', '.join(waiting)}." if waiting else ""
     if not running:
-        return Question("Stop the daemon?", f"No job is synced until it runs again.{dropped}", "Stop", True)
+        return Question("Stop the daemon?", f"No job is synced until you start it again here, or until it is started at the "
+                        f"next login if you have set that up.{dropped}", "Stop", True)
     return Question("Stop while a sync is running?",
                     f"{running} is syncing. It gets 20 seconds to finish, then rclone is stopped. No file is lost by that; "
                     f"the job goes on at its next run. No job is synced until the daemon runs again.{dropped}",
