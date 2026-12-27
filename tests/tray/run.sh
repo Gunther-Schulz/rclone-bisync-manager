@@ -4,7 +4,7 @@
 # tray's libraries and the extension appindicatorsupport@rgcjonas.gmail.com of the user who runs it.
 #   run.sh [CASE...]      cases/CASE.sh, all by default, at the same time; prints what each one said
 #   SRC=/other/tree run.sh ...    another version of the code;  OUT=/folder    where pictures and logs go
-H=$(dirname "$(readlink -f "$0")"); SRC=${SRC:-$(readlink -f "$H/../..")}; OUT=${OUT:-${TMPDIR:-/tmp}/rbm-tray-trials}
+H=$(dirname "$(readlink -f "$0")"); SRC=${SRC:-$(readlink -f "$H/../..")}; OUT=${OUT:-${TMPDIR:-/tmp}/rbm-tray-trials}; QT=${QT:-}
 E=.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com
 [ $# -gt 0 ] || set -- $(cd "$H/cases" && ls | sed 's/\.sh$//')
 one() {
@@ -12,7 +12,7 @@ one() {
   timeout 75 bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --unshare-pid --die-with-parent \
     --tmpfs /tmp --tmpfs /run/user --tmpfs /home --bind "$T" /tmp/t --ro-bind "$SRC" /tmp/src \
     --ro-bind "$H/bin" /tmp/rig --ro-bind "$H/cases" /tmp/cases --ro-bind "$HOME/$E" "/tmp/t/home/$E" \
-    --clearenv --setenv HOME /tmp/t/home --setenv USER trial --setenv LANG C.UTF-8 --setenv TZ Europe/Berlin \
+    ${QT:+--ro-bind "$QT" /tmp/qt} --clearenv --setenv HOME /tmp/t/home --setenv USER trial --setenv LANG C.UTF-8 --setenv TZ Europe/Berlin \
     --setenv XDG_CONFIG_HOME /tmp/t/home/.config --setenv XDG_CACHE_HOME /tmp/t/home/.cache \
     --setenv XDG_STATE_HOME /tmp/t/home/.local/state --setenv XDG_DATA_HOME /tmp/t/home/.local/share \
     --setenv XDG_RUNTIME_DIR /tmp/t/run --setenv PATH /tmp/rig:/usr/bin:/bin --setenv PYTHONPATH /tmp/src/src \

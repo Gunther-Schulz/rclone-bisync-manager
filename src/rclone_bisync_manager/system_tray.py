@@ -7,7 +7,10 @@ try:
 except ImportError as e:
     sys.exit(f"The tray needs libraries that are not installed ({e}). See \"Installation\" in "
              "the README for the packages of your distribution. The daemon works without them.")
+import atexit
 import json
+import shutil
+import signal
 import time
 import subprocess
 import os
@@ -18,16 +21,18 @@ import logging
 import traceback
 from queue import Queue
 from threading import Thread, Lock
-from rclone_bisync_manager.runtime_paths import clear_crash_log, read_crash_log
+from rclone_bisync_manager.runtime_paths import read_crash_log
 from rclone_bisync_manager.logging_utils import log_message, set_config, setup_loggers
 from rclone_bisync_manager.daemon_client import (
     request_status,
     request_stop,
     request_reload,
-    request_add_sync,
+    request_preview,
+    request_run,
 )
 from rclone_bisync_manager.config import get_default_config_file
 from rclone_bisync_manager import status_protocol as sp
+from rclone_bisync_manager import tray_text
 from rclone_bisync_manager.status_protocol import DaemonState, status_to_display_state, _has_sync_issues
 
 # AppIndicator3 (SNI) + GTK only; required for tray
@@ -85,9 +90,9 @@ class TrayState:
         self.last_status = None
         self.last_status_lock = None
         self.offline_miss_count = 0
+        self.starting = False
+        self.icon_folder = None
         self.indicator = None
-        self.icon_paths = None
-        self.icon_counter = 0  # unique path per update so AppIndicator always reloads (no cache)
         self.status_window_gtk = None
 
 
@@ -113,7 +118,7 @@ def set_tray_state(state):
 MIN_SYNC_FEEDBACK_SECONDS = 2.0
 
 # Consecutive None polls after which we clear last_status so UI shows OFFLINE (single source of truth)
-OFFLINE_CLEAR_AFTER_MISSES = 5
+OFFLINE_CLEAR_AFTER_MISSES = 3
 
 # Poll loop sleep (seconds) in check_status_and_update
 _POLL_LOOP_SLEEP_SECONDS = 1
@@ -132,7 +137,7 @@ _STOP_POLL_INTERVAL = 2
 _STOP_POLL_TIMEOUT = 2
 
 # start_daemon: subprocess wait
-_DAEMON_START_WAIT_TIMEOUT = 2
+_DAEMON_START_WAIT_TIMEOUT = 60
 
 # Ensures at most one status fetch runs at a time; fetch runs in a worker so poll loop never blocks on socket
 _status_fetch_in_progress = [False]
@@ -189,8 +194,7 @@ _STATE_DISPLAY_NAMES = {
 }
 
 # States for which Edit Config and Reload Config are enabled/disabled in the menu
-_EDIT_CONFIG_STATES = (DaemonState.RUNNING, DaemonState.SYNCING, DaemonState.CONFIG_INVALID, DaemonState.CONFIG_CHANGED, DaemonState.LIMBO, DaemonState.SYNC_ISSUES)
-_RELOAD_DISABLED_STATES = (DaemonState.INITIAL, DaemonState.SHUTTING_DOWN)
+_RELOAD_DISABLED_STATES = (DaemonState.INITIAL, DaemonState.SHUTTING_DOWN, DaemonState.OFFLINE, DaemonState.FAILED)
 
 # States that mean daemon is not running (for status window offline/error UI)
 _STATES_NO_DAEMON = (DaemonState.OFFLINE, DaemonState.FAILED)
@@ -208,7 +212,6 @@ _MSG_PATH_UNAVAILABLE = "Path not available. Is the daemon running?"
 _NOTIFY_CONFIG_FOLDER_TITLE = "Config folder"
 _LOG_MSG_CONFIG_PATH_NOT_FOUND = "Config file path not found"
 _LOG_MSG_LOG_PATH_NOT_FOUND = "Log file path not found"
-_MSG_CONFIG_PATH_UNAVAILABLE = "Config file path not available"
 
 # Default window sizes (width, height)
 _STATUS_WINDOW_SIZE = (500, 380)
@@ -229,7 +232,6 @@ _DEFAULT_ICON_THICKNESS = 40
 
 # Fallback error strings (used in menu, status, reload, stop)
 _UNKNOWN_ERROR = "Unknown error"
-_UNKNOWN_ERROR_OCCURRED = "Unknown error occurred"
 _TITLE_DAEMON_ERROR_LOG = "Daemon Error Log"
 _MSG_CONFIG_NOT_FOUND = "Config file not found or inaccessible."
 _MSG_LOG_NO_DIR = "Log path has no directory component."
@@ -241,14 +243,12 @@ _STOP_RESPONSE_KEY_STATUS = "status"
 _STOP_RESPONSE_KEY_MESSAGE = "message"
 _STOP_RESULT_SUCCESS = "success"
 _RELOAD_STATUS_SUCCESS = "success"
-_SYNC_QUEUE_RESPONSE_OK = "OK"
 
 # Default gray hex for icon when color is not a valid tuple (matches Colors.GRAY)
 _HEX_GRAY = "#9e9e9e"
 
 # Truncation limits for menu/error text and debug logs
 _TRUNCATE_ERROR_LINE = 80
-_TRUNCATE_MENU_ERROR = 30
 _TRUNCATE_START_FAIL = 200
 _TRUNCATE_DEBUG_STATUS = 100
 
@@ -262,7 +262,6 @@ _LABEL_SHOW_FULL_ERROR = "Show Full Error"
 _LABEL_CURRENTLY_SYNCING = "Currently syncing:"
 _LABEL_QUEUED_JOBS = "Queued jobs:"
 _LABEL_SYNC_JOBS = "Sync Jobs"
-_LABEL_LAST_SYNC = "Last sync:"
 _LABEL_NEXT_RUN = "Next run:"
 _LABEL_SYNC_STATUS = "Sync status:"
 _LABEL_RESYNC_STATUS = "Resync status:"
@@ -285,7 +284,7 @@ _LABEL_DAEMON_RUNNING = "Daemon is running"
 _LABEL_INITIALIZING = "Initializing..."
 _LABEL_CONFIG_AND_LOGS = "Config & Logs"
 _LABEL_RELOAD_CONFIG = "Reload Config"
-_LABEL_EDIT_CONFIG = "Edit Configuration (experimental)"
+_LABEL_EDIT_CONFIG = "Open Config File"
 _LABEL_OPEN_CONFIG_FOLDER = "Open Config Folder"
 _LABEL_OPEN_LOG_FOLDER = "Open Log Folder"
 _LABEL_SHOW_STATUS_WINDOW = "Show Status Window"
@@ -294,17 +293,18 @@ _LABEL_STOP_DAEMON = "Stop Daemon"
 _LABEL_EXIT_TRAY = "Exit Tray"
 _LABEL_SYNC_ISSUES_DETECTED = "⚠ Sync issues detected"
 _LABEL_SYNC_NOW = "⚡ Sync Now"
-_LABEL_FORCE_SYNC_NOW = "⚡ Force Sync Now"
-_LABEL_RESYNC_SYNC_NOW = "⚡ Resync + Sync Now"
+_LABEL_RESYNC = "Resync…"
+_LABEL_RESTORE = "Bring the deleted files back…"
+_LABEL_DELETE_TOO = "Delete them on the other side too…"
+_LABEL_LAST_GOOD = "Last good run:"
+_LABEL_LAST_TRY = "Last attempt:"
 _LABEL_BUTTON_REFRESH = "Refresh"
 _LABEL_ERROR_PREFIX = "Error:"
 
 # Status API value for failed/error state
-_STATUS_VALUE_ERROR = "error"
 
 # Repeated log messages (used in multiple call sites)
 _LOG_DAEMON_MANAGER_UNAVAILABLE = "Daemon manager not available"
-_LOG_CLEARED_CRASH_LOG = "Cleared existing crash log"
 _LOG_STATUS_CHANGED = "Daemon status changed"
 _LOG_STATUS_SERIALIZE_FAIL = "New status: (unable to serialize for debug)"
 _LOG_RELOAD_SUCCESS = "Configuration reloaded successfully"
@@ -322,34 +322,22 @@ _START_ERR_PREFIX = "Error starting daemon:"
 _START_ERR_UNEXPECTED_PREFIX = "Unexpected error starting daemon:"
 
 # Sync queue notifications (body format with {job_key})
-_NOTIFY_SYNC_QUEUED_BODY = "Job '{}' was added to the sync queue."
-_NOTIFY_SYNC_ERROR_BODY = "Failed to add sync job '{}' to queue. Check the logs for more information."
 
 # edit_config error
-_MSG_EDIT_CONFIG_FAIL = "Failed to edit config: {}"
 
 # Log: stop_daemon, start_daemon, crash, log path
 _LOG_STOP_PROGRESS = "Daemon is shutting down. Use 'daemon status' to check progress."
-_LOG_START_ALREADY_RESPONDING = "Daemon start completed; daemon is already responding."
-_LOG_START_REQUESTED = "Daemon start requested."
-_LOG_START_TRAY_WILL_SHOW = "Tray will show status when the daemon responds."
-_LOG_START_ALREADY_RUNNING = "Daemon is already running"
-_LOG_START_ATTEMPTING = "Attempting to start daemon"
 _LOG_LOG_PATH_NO_DIR = "Log path has no directory (e.g. plain filename); cannot open folder."
-_LOG_DAEMON_CRASHED = "Daemon crashed."
-_LOG_CRASH_MESSAGE = "Crash message: {}"
 
 # Log: error message formats (one {} placeholder for exception/detail)
 _LOG_ERR_COMMUNICATING_DAEMON = "Error communicating with daemon: {}"
 _LOG_ERR_APPLYING_STATUS = "Error applying status result: {}"
 _LOG_ERR_FETCHING_STATUS = "Error fetching daemon status: {}"
 _LOG_ERR_STOP_DAEMON = "Failed to stop daemon: {}"
-_LOG_ERR_ADD_SYNC_QUEUE = "Error adding job to sync queue: {}"
 _LOG_ERR_WRITING_ICON = "Error writing tray icon: {}"
 _LOG_ERR_UPDATING_UI = "Error updating tray UI: {}"
 _LOG_ERR_HANDLE_UPDATES = "Error in handle_updates: {}"
 _LOG_ERR_CHECK_STATUS = "Error in check_status_and_update: {}"
-_LOG_ERR_EDITING_CONFIG = "Error editing config: {}"
 
 # Status window General tab: Config Valid/Invalid, Yes/No
 _LABEL_VALID = "Valid"
@@ -372,7 +360,6 @@ _LOG_EXIT_CODE = "Exit code {}"
 _RELOAD_ERR_PREFIX = "Error reloading configuration: {}"
 
 # get_current_state: unexpected status type
-_MSG_UNEXPECTED_STATUS_TYPE = "Unexpected status type: {}"
 
 # Log: notification fallback and error details
 _LOG_NOTIFICATION_FAILED = "Notification failed: {}; {} - {}"
@@ -489,14 +476,7 @@ class DaemonManager:
         return state
 
     def get_current_state(self, status):
-        state = status_to_display_state(status, self.daemon_start_error)
-        if state == DaemonState.FAILED:
-            s = _as_status_dict(status)
-            if status is not None and not s:
-                self.daemon_start_error = _MSG_UNEXPECTED_STATUS_TYPE.format(type(status))
-            elif s.get(sp.STATUS) == _STATUS_VALUE_ERROR:
-                self.daemon_start_error = s.get(sp.MESSAGE, _UNKNOWN_ERROR_OCCURRED)
-        return state
+        return status_to_display_state(status, None if status else self.daemon_start_error)
 
     def get_menu_spec(self, status):
         """Return a list of menu spec dicts (type, label, callback, enabled, submenu) for any backend."""
@@ -514,12 +494,11 @@ class DaemonManager:
         else:
             spec.extend(self._get_normal_spec(status))
 
-        edit_config_enabled = current_state in _EDIT_CONFIG_STATES
         spec.extend([
             {"type": "separator"},
             {"type": "item", "label": _LABEL_CONFIG_AND_LOGS, "callback": None, "enabled": True, "submenu": [
                 {"type": "item", "label": _LABEL_RELOAD_CONFIG, "callback": reload_config, "enabled": current_state not in _RELOAD_DISABLED_STATES},
-                {"type": "item", "label": _LABEL_EDIT_CONFIG, "callback": edit_config, "enabled": edit_config_enabled},
+                {"type": "item", "label": _LABEL_EDIT_CONFIG, "callback": edit_config, "enabled": True},
                 {"type": "item", "label": _LABEL_OPEN_CONFIG_FOLDER, "callback": open_config_file, "enabled": True},
                 {"type": "item", "label": _LABEL_OPEN_LOG_FOLDER, "callback": open_log_folder, "enabled": True},
             ]},
@@ -528,7 +507,7 @@ class DaemonManager:
         spec.append({"type": "item", "label": _LABEL_SHOW_STATUS_WINDOW, "callback": show_status_window, "enabled": current_state != DaemonState.INITIAL})
         spec.append({"type": "separator"})
 
-        if status is None:
+        if not status:
             spec.append({"type": "item", "label": _LABEL_START_DAEMON, "callback": start_daemon, "enabled": True})
         elif current_state == DaemonState.SHUTTING_DOWN:
             spec.append({"type": "item", "label": _LABEL_SHUTTING_DOWN, "callback": None, "enabled": False})
@@ -558,7 +537,7 @@ class DaemonManager:
         s = _as_status_dict(status)
         if s.get(sp.CONFIG_INVALID, False):
             items.append({"type": "item", "label": _LABEL_CONFIG_INVALID, "callback": None, "enabled": False})
-            items.append({"type": "item", "label": f"{_LABEL_ERROR_PREFIX} {_truncate(s.get(sp.CONFIG_ERROR_MESSAGE) or _UNKNOWN_ERROR, _TRUNCATE_MENU_ERROR)}...", "callback": None, "enabled": False})
+            items.append({"type": "item", "label": _LABEL_SHOW_FULL_ERROR, "callback": lambda *a: show_text_window(_TITLE_DAEMON_ERROR_LOG, s.get(sp.CONFIG_ERROR_MESSAGE) or _UNKNOWN_ERROR), "enabled": True})
         if s.get(sp.CONFIG_CHANGED_ON_DISK, False):
             items.append({"type": "item", "label": _LABEL_CONFIG_CHANGED_DISK, "callback": None, "enabled": False})
         return items
@@ -587,17 +566,22 @@ class DaemonManager:
         sync_jobs = _safe_status_dict(status, sp.SYNC_JOBS)
         if sync_jobs:
             jobs_submenu = []
-            for job_key, job_status in sync_jobs.items():
-                job_submenu = [
-                    {"type": "item", "label": _LABEL_SYNC_NOW, "callback": create_sync_now_handler(job_key), "enabled": True},
-                    {"type": "item", "label": _LABEL_FORCE_SYNC_NOW, "callback": create_sync_now_handler(job_key, force_bisync=True), "enabled": True},
-                    {"type": "item", "label": _LABEL_RESYNC_SYNC_NOW, "callback": create_sync_now_handler(job_key, resync=True), "enabled": True},
-                    {"type": "item", "label": f"{_LABEL_LAST_SYNC} {job_status.get(sp.LAST_SYNC) or _LABEL_NEVER}", "callback": None, "enabled": False},
-                    {"type": "item", "label": f"{_LABEL_NEXT_RUN} {job_status.get(sp.NEXT_RUN) or _LABEL_NOT_SCHEDULED}", "callback": None, "enabled": False},
-                    {"type": "item", "label": f"{_LABEL_SYNC_STATUS} {job_status.get(sp.SYNC_STATUS, _LABEL_NA)}", "callback": None, "enabled": False},
-                    {"type": "item", "label": f"{_LABEL_RESYNC_STATUS} {job_status.get(sp.RESYNC_STATUS, _LABEL_NA)}", "callback": None, "enabled": False},
-                ]
-                jobs_submenu.append({"type": "item", "label": job_key, "callback": None, "enabled": True, "submenu": job_submenu})
+            for view in tray_text.jobs_of(s):
+                job, item = sync_jobs[view.key], lambda label, callback=None: {
+                    "type": "item", "label": label, "callback": callback, "enabled": callback is not None}
+                error = job.get(sp.JOB_ERROR) or {}
+                entries = [item(_LABEL_SYNC_NOW, create_sync_now_handler(view.key))]
+                if error.get("kind") == "deletions":
+                    entries += [item(_LABEL_RESTORE, ask_resync(view.key, "restore")),
+                                item(_LABEL_DELETE_TOO, ask_deletions(view.key))]
+                fill = any(action == "fill" for action, _, _ in view.actions)
+                entries += [item(_LABEL_RESYNC, ask_resync(view.key, "fill" if fill else "resync")),
+                            {"type": "separator"}, item(view.title)]
+                entries += [item(f"{label} {tray_text.when(job.get(key)) or never}") for label, key, never in (
+                    (_LABEL_LAST_GOOD, sp.LAST_GOOD, _LABEL_NEVER), (_LABEL_LAST_TRY, sp.LAST_SYNC, _LABEL_NEVER),
+                    (_LABEL_NEXT_RUN, sp.NEXT_RUN, _LABEL_NOT_SCHEDULED))]
+                jobs_submenu.append({"type": "item", "label": f"{tray_text.SYMBOLS[view.state]}  {view.key}",
+                                     "callback": None, "enabled": True, "submenu": entries})
             items.append({"type": "item", "label": _LABEL_SYNC_JOBS, "callback": None, "enabled": True, "submenu": jobs_submenu})
         else:
             items.append({"type": "item", "label": _LABEL_SYNC_JOBS, "callback": None, "enabled": False})
@@ -682,27 +666,29 @@ def get_daemon_status():
 
 
 def _apply_status_result(state, status):
-    """Apply a status result from a worker: update last_status, offline_miss_count, log, and queue UI refresh."""
+    """Apply a status result from a worker. A good status is the truth, whatever went wrong before it; an error
+    reply ("Server busy") counts like no reply and is forgotten with the next good one."""
+    good = isinstance(status, dict) and sp.RUNNING in status
     try:
-        if status is not None:
+        if good:
             state.offline_miss_count = 0
+            state.daemon_manager.daemon_start_error = None
             state.daemon_manager.update_sync_feedback(status)
-            with state.last_status_lock:
-                changed = status != state.last_status
-                had_status = state.last_status is not None
-                state.last_status = status
-            if changed:
-                _log_status_changed(status)
-                state.update_queue.put(True)
         else:
             state.offline_miss_count += 1
-            if state.offline_miss_count >= OFFLINE_CLEAR_AFTER_MISSES:
-                with state.last_status_lock:
-                    had_status = state.last_status is not None
-                    state.last_status = None
-                # Only refresh when we actually transition to OFFLINE (was having status before)
-                if had_status:
+            if state.offline_miss_count < OFFLINE_CLEAR_AFTER_MISSES:
+                return
+            if not state.starting:
+                problem = status.get(sp.MESSAGE) if isinstance(status, dict) else read_crash_log()
+                if problem and str(problem).strip() != state.daemon_manager.daemon_start_error:
+                    state.daemon_manager.daemon_start_error = str(problem).strip()
                     state.update_queue.put(True)
+        with state.last_status_lock:
+            changed = (status if good else None) != state.last_status
+            state.last_status = status if good else None
+        if changed:
+            _log_status_changed(state.last_status)
+            state.update_queue.put(True)
     except Exception as e:
         log_message(_LOG_ERR_APPLYING_STATUS.format(e), level=logging.ERROR)
 
@@ -716,21 +702,90 @@ def _status_fetch_worker(state):
     except Exception as e:
         log_message(_LOG_ERR_FETCHING_STATUS.format(e), level=logging.ERROR)
         status = None
-    finally:
-        _status_fetch_in_progress[0] = False
     _apply_status_result(state, status)
+    _status_fetch_in_progress[0] = False
 
 
-def create_sync_now_handler(job_key, force_bisync=False, resync=False):
-    """Return a menu callback that accepts (widget) from GTK activate signal."""
-    def handler(widget=None):
-        success = add_to_sync_queue(job_key, force_bisync, resync)
-        if not success:
-            show_notification(_NOTIFY_SYNC_ERROR_TITLE, _NOTIFY_SYNC_ERROR_BODY.format(job_key))
-    return handler
+def _in_background(work, *args):
+    """The daemon may take its time to answer; the menu must not hang meanwhile."""
+    Thread(target=work, args=args, daemon=True).start()
+
+
+def create_sync_now_handler(job_key, **request):
+    """Return a menu callback that asks the daemon for a run and shows its answer."""
+    def work():
+        answer = request_run(job_key, **request)
+        accepted = answer.get(sp.STATUS) == "success"
+        show_notification(_NOTIFY_SYNC_QUEUED_TITLE if accepted else _NOTIFY_SYNC_ERROR_TITLE, answer.get(sp.MESSAGE))
+    return lambda widget=None: _in_background(work)
+
+
+def _ask_after_look(job_key, make_question):
+    """Return a menu callback: look at both sides first, then ask with what was found."""
+    def work():
+        waiting = GLib.timeout_add(1500, lambda: show_notification(
+            f"Looking at {job_key}", "Both sides are being compared. A question follows."))
+        found = request_preview(job_key)
+        def show():
+            if GLib.main_context_default().find_source_by_id(waiting):
+                GLib.source_remove(waiting)
+            if found.get(sp.STATUS) != "success":
+                show_notification(_NOTIFY_SYNC_ERROR_TITLE, found.get(sp.MESSAGE))
+                return
+            question = make_question(job_key, found)
+            ask(question, create_sync_now_handler(job_key, **question.request))
+        GLib.idle_add(show)
+    return lambda widget=None: _in_background(work)
+
+
+def ask_resync(job_key, purpose):
+    return _ask_after_look(job_key, lambda key, found: tray_text.resync_question(key, found, purpose))
+
+
+def ask_deletions(job_key):
+    return _ask_after_look(job_key, tray_text.deletion_question)
+
+
+def ask(question, on_yes):
+    """Show a question without blocking; Cancel is the default. Without a yes-label it only tells."""
+    dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.WARNING if question.destructive else Gtk.MessageType.QUESTION,
+                            text=question.title, secondary_text=question.text, title=_APP_ID)
+    dlg.add_button("Cancel" if question.yes else "Close", Gtk.ResponseType.CANCEL)
+    if question.yes:
+        yes = dlg.add_button(question.yes, Gtk.ResponseType.YES)
+        yes.get_style_context().add_class("destructive-action" if question.destructive else "suggested-action")
+    dlg.set_default_response(Gtk.ResponseType.CANCEL)
+    lines = [line for heading, names, count in question.names if count for line in
+             [f"{heading}: {tray_text.files(count)}", *(f"    {n}" for n in names),
+              *([f"    … and {count - len(names)} more"] if count > len(names) else [])]]
+    if lines:
+        view = Gtk.TextView(editable=False, cursor_visible=False, left_margin=6)
+        view.get_buffer().set_text("\n".join(lines))
+        box = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN, min_content_height=min(200, 24 * len(lines)))
+        box.add(view)
+        dlg.get_message_area().pack_start(box, True, True, 0)
+        box.show_all()
+
+    def answered(d, response):
+        d.destroy()
+        if response == Gtk.ResponseType.YES:
+            on_yes()
+    dlg.connect("response", answered)
+    dlg.show()
+    dlg.get_widget_for_response(Gtk.ResponseType.CANCEL).grab_focus()
+    dlg.present()
 
 
 def stop_daemon(widget=None):
+    """Stop the daemon; ask first while a sync runs."""
+    running = _get_status_path(sp.CURRENTLY_SYNCING)
+    if running:
+        ask(tray_text.stop_question(running), lambda: _in_background(_stop_daemon))
+    else:
+        _in_background(_stop_daemon)
+
+
+def _stop_daemon():
     def _wait_then_refresh():
         for _ in range(_STOP_POLL_ATTEMPTS):
             time.sleep(_STOP_POLL_INTERVAL)
@@ -755,73 +810,56 @@ def stop_daemon(widget=None):
         update_menu_and_icon()
 
 
-def _log_daemon_start_done(state, already_up):
-    """Log after start_daemon subprocess wait. If already_up is None, check get_daemon_status() first.
-    When daemon is already responding, log at DEBUG to avoid noisy INFO."""
-    if already_up is None:
-        already_up = get_daemon_status() is not None
-    if already_up:
-        log_message(_LOG_START_ALREADY_RESPONDING, level=logging.DEBUG)
-    else:
-        log_message(_LOG_START_REQUESTED, level=logging.INFO)
-        log_message(_LOG_START_TRAY_WILL_SHOW, level=logging.DEBUG)
+def _daemon_command():
+    """The command that belongs to this tray (a venv need not be on PATH), else the one on PATH."""
+    beside = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), _APP_ID)
+    return beside if os.access(beside, os.X_OK) else _APP_ID
 
 
 def start_daemon(widget=None):
-    state, dm = _get_tray_state_and_daemon()
+    state, _ = _get_tray_state_and_daemon()
     if state is None:
         log_message(_LOG_DAEMON_MANAGER_UNAVAILABLE, level=logging.ERROR)
         return
-    # Check if the daemon is already running (use stored status to avoid blocking)
-    with state.last_status_lock:
-        current_status = state.last_status
-    if current_status is not None:
-        log_message(_LOG_START_ALREADY_RUNNING, level=logging.INFO)
-        show_notification(_NOTIFY_ALREADY_RUNNING_TITLE, _NOTIFY_ALREADY_RUNNING_BODY)
-        state.update_queue.put(True)
+    if state.starting:
         return
+    if _get_status_path(sp.RUNNING):
+        show_notification(_NOTIFY_ALREADY_RUNNING_TITLE, _NOTIFY_ALREADY_RUNNING_BODY)
+        return
+    state.starting = True
+    _in_background(_start_daemon, state)
 
-    cleared = clear_crash_log()
-    if cleared:
-        log_message(_LOG_CLEARED_CRASH_LOG, level=logging.INFO)
-    dm.daemon_start_error = None
 
-    start_fail_full = None
-    start_fail_short = None
+def _start_daemon(state):
+    """Runs beside the UI. The command ends as soon as the daemon is in the background, or has failed."""
+    problem = None
     try:
-        log_message(_LOG_START_ATTEMPTING, level=logging.DEBUG)
-        command = [_APP_ID, _CMD_DAEMON, _CMD_START]
+        command = [_daemon_command(), _CMD_DAEMON, _CMD_START]
         if getattr(state.args, "config", None):
             command.extend([_ARG_CONFIG, state.args.config])
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True
-        )
-        try:
-            stdout, stderr = process.communicate(timeout=_DAEMON_START_WAIT_TIMEOUT)
-            if process.returncode is not None:
-                if process.returncode != 0:
-                    raise subprocess.CalledProcessError(
-                        process.returncode, process.args, stdout, stderr)
-                log_message(_LOG_STARTED_SUCCESS, level=logging.INFO)
-            else:
-                _log_daemon_start_done(state, already_up=None)
-        except subprocess.TimeoutExpired:
-            _log_daemon_start_done(state, already_up=None)
-        state.update_queue.put(True)
-    except subprocess.CalledProcessError as e:
-        start_fail_full = f"{_START_ERR_PREFIX} return code {e.returncode}\nstdout: {e.stdout}\nstderr: {e.stderr}"
-        start_fail_short = _truncate(e.stderr or e.stdout or str(e), _TRUNCATE_START_FAIL) or _LOG_EXIT_CODE.format(e.returncode)
+        # A file, not a pipe: the daemon keeps it as its output for good, also after the tray has gone.
+        with tempfile.TemporaryFile("w+", errors="replace") as said:
+            code = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=said, stderr=said,
+                                  timeout=_DAEMON_START_WAIT_TIMEOUT).returncode
+            if code != 0:
+                said.seek(0)
+                errors = [line for line in said.read().splitlines() if line.strip()]
+                problem = "\n".join(errors[-30:]) or _LOG_EXIT_CODE.format(code)
+        if problem is None:
+            log_message(_LOG_STARTED_SUCCESS, level=logging.INFO)
+    except subprocess.TimeoutExpired:
+        problem = f"No result within {_DAEMON_START_WAIT_TIMEOUT} seconds."
     except Exception as e:
-        start_fail_full = f"{_START_ERR_UNEXPECTED_PREFIX} {e}\n{traceback.format_exc()}"
-        start_fail_short = _truncate(str(e), _TRUNCATE_START_FAIL)
-    if start_fail_full is not None:
-        log_message(start_fail_full, level=logging.ERROR)
-        dm.daemon_start_error = start_fail_full
-        show_notification(_NOTIFY_START_FAIL_TITLE, start_fail_short)
-        state.update_queue.put(True)
+        problem = f"{_START_ERR_UNEXPECTED_PREFIX} {e}"
+    finally:
+        state.starting = False
+    if problem:
+        log_message(f"{_START_ERR_PREFIX} {problem}", level=logging.ERROR)
+        with state.last_status_lock:
+            if state.last_status is None:
+                state.daemon_manager.daemon_start_error = problem
+        show_notification(_NOTIFY_START_FAIL_TITLE, _truncate(problem))
+    state.update_queue.put(True)
 
 
 def _truncate(s, maxlen=_TRUNCATE_START_FAIL):
@@ -876,6 +914,10 @@ def _reload_config_fail(state, log_msg, notify_body):
 
 def reload_config(widget=None):
     """Reload daemon config. Accepts optional widget arg from GTK menu activate signal."""
+    _in_background(_reload_config)
+
+
+def _reload_config():
     state, _ = _get_tray_state_and_daemon()
     if state is None:
         return False
@@ -894,24 +936,6 @@ def reload_config(widget=None):
         return _reload_config_fail(state, _RELOAD_ERR_PREFIX.format(msg), msg)
     except Exception as e:
         return _reload_config_fail(state, _LOG_ERR_COMMUNICATING_DAEMON.format(str(e)), str(e))
-
-
-def add_to_sync_queue(job_key, force_bisync=False, resync=False):
-    state, _ = _get_tray_state_and_daemon()
-    if state is None:
-        return False
-    try:
-        response = request_add_sync(job_key, force_bisync=force_bisync, resync=resync)
-        log_message(f"Add to sync queue response: {response}", level=logging.DEBUG)
-        state.update_queue.put(True)
-        if response == _SYNC_QUEUE_RESPONSE_OK:
-            show_notification(_NOTIFY_SYNC_QUEUED_TITLE, _NOTIFY_SYNC_QUEUED_BODY.format(job_key))
-            return True
-        return False
-    except Exception as e:
-        log_message(_LOG_ERR_ADD_SYNC_QUEUE.format(str(e)), level=logging.ERROR)
-        state.update_queue.put(True)
-        return False
 
 
 def _normalize_icon_color_and_thickness(color, thickness):
@@ -1087,8 +1111,8 @@ def _show_status_window_gtk():
                 fr = Gtk.Frame(label=str(job_key))
                 fr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=_STATUS_FRAME_BOX_SPACING)
                 fr.add(fr_box)
-                fr_box.pack_start(Gtk.Label(label=f"{_LABEL_LAST_SYNC} {job_status.get(sp.LAST_SYNC, _LABEL_NA)}", xalign=0), False, False, 0)
-                fr_box.pack_start(Gtk.Label(label=f"{_LABEL_NEXT_RUN} {job_status.get(sp.NEXT_RUN, _LABEL_NA)}", xalign=0), False, False, 0)
+                fr_box.pack_start(Gtk.Label(label=f"{_LABEL_LAST_GOOD} {tray_text.when(job_status.get(sp.LAST_GOOD)) or _LABEL_NEVER}", xalign=0), False, False, 0)
+                fr_box.pack_start(Gtk.Label(label=f"{_LABEL_NEXT_RUN} {tray_text.when(job_status.get(sp.NEXT_RUN)) or _LABEL_NOT_SCHEDULED}", xalign=0), False, False, 0)
                 fr_box.pack_start(Gtk.Label(label=f"{_LABEL_SYNC_STATUS} {job_status.get(sp.SYNC_STATUS, _LABEL_NA)}", xalign=0), False, False, 0)
                 fr_box.pack_start(Gtk.Label(label=f"{_LABEL_RESYNC_STATUS} {job_status.get(sp.RESYNC_STATUS, _LABEL_NA)}", xalign=0), False, False, 0)
                 jobs_box.pack_start(fr, False, False, 0)
@@ -1137,7 +1161,7 @@ def _open_directory(dir_path):
     if os.name == 'nt':
         os.startfile(dir_path)
     else:
-        subprocess.call((_CMD_XDG_OPEN, dir_path))
+        subprocess.Popen((_CMD_XDG_OPEN, dir_path))
 
 
 def _require_path(path, log_msg, notify_title=None):
@@ -1180,7 +1204,10 @@ def _get_status_path(key):
 
 
 def get_config_file_path():
-    return _get_status_path(sp.CONFIG_FILE_LOCATION)
+    """What the daemon says, else what this tray was started with: a broken config keeps the daemon from starting."""
+    state = get_tray_state()
+    return _get_status_path(sp.CONFIG_FILE_LOCATION) or os.path.expanduser(
+        getattr(state and state.args, "config", None) or get_default_config_file())
 
 
 def get_log_file_path():
@@ -1205,6 +1232,17 @@ def _show_text_window_gtk(title, content):
 
 def show_text_window(title, content):
     _show_text_window_gtk(title, content)
+
+
+def _icon_file(state, display_state, status=None):
+    """The picture for a state. Drawn once and never changed, so the panel may keep it."""
+    top = "-"
+    if display_state in (DaemonState.SHUTTING_DOWN, DaemonState.LIMBO) and status is not None:
+        top = "%02x%02x%02x" % state.daemon_manager._underlying_active_color_for_status(status)
+    path = os.path.join(state.icon_folder, f"{_TRAY_ICON_PREFIX}{display_state.value}{top}{_ICON_EXT}")
+    if not os.path.exists(path):
+        _write_tray_icon_to_path(path, display_state, status)
+    return path
 
 
 def _write_tray_icon_to_path(path, display_state, status=None):
@@ -1236,18 +1274,14 @@ def _update_appindicator_ui():
     """
     state, dm = _get_tray_state_and_daemon()
     try:
-        if state is None or state.indicator is None or not state.icon_paths:
+        if state is None or state.indicator is None:
             return False
         with state.last_status_lock:
             status = state.last_status
         if status is not None:
             dm.update_sync_feedback(status)
         display_state = dm.get_effective_state_for_display(status)
-        # Unique path every time so AppIndicator cannot cache: always reloads the new icon
-        tmp = tempfile.gettempdir()
-        path = os.path.join(tmp, f"{_TRAY_ICON_PREFIX}{state.icon_counter}{_ICON_EXT}")
-        state.icon_counter += 1
-        _write_tray_icon_to_path(path, display_state, status=status)
+        path = _icon_file(state, display_state, status)
         if hasattr(state.indicator, "set_icon_full"):
             state.indicator.set_icon_full(path, _ICON_DESC_STATUS.format(_APP_ID))
         else:
@@ -1273,7 +1307,7 @@ def run_tray_appindicator():
     parser.add_argument("--icon-style", type=int, choices=_ICON_STYLE_CHOICES, default=1)
     parser.add_argument("--icon-thickness", type=int, default=_DEFAULT_ICON_THICKNESS)
     parser.add_argument("--log-level", type=str, choices=_LOG_LEVEL_CHOICES, default=_DEFAULT_LOG_LEVEL)
-    parser.add_argument("--enable-experimental", action="store_true")
+    parser.add_argument("--enable-experimental", action="store_true", help=argparse.SUPPRESS)     # does nothing
     parser.add_argument(_ARG_CONFIG, type=str, default=get_default_config_file(),
                         help="Config file path (default: same XDG path as CLI)")
     state.args = parser.parse_args()
@@ -1289,9 +1323,6 @@ def run_tray_appindicator():
     set_config(minimal)
     setup_loggers(console_log=minimal.console_log)
 
-    cleared = clear_crash_log()
-    if cleared:
-        log_message(_LOG_CLEARED_CRASH_LOG, level=logging.INFO)
     initial_status = get_daemon_status()
     with state.last_status_lock:
         state.last_status = initial_status
@@ -1299,13 +1330,11 @@ def run_tray_appindicator():
         state.daemon_manager.update_sync_feedback(initial_status)
     initial_state = state.daemon_manager.get_effective_state_for_display(initial_status)
 
-    tmp = tempfile.gettempdir()
-    state.icon_paths = [os.path.join(tmp, f"{_TRAY_ICON_PREFIX}0{_ICON_EXT}")]
-    state.icon_counter = 2  # first update will use ...-2.png so indicator sees a new path
-    _write_tray_icon_to_path(state.icon_paths[0], initial_state)
+    state.icon_folder = tempfile.mkdtemp(prefix=_TRAY_ICON_PREFIX)
+    atexit.register(shutil.rmtree, state.icon_folder, ignore_errors=True)
     state.indicator = AppIndicator3.Indicator.new(
         _APP_ID,
-        state.icon_paths[0],
+        _icon_file(state, initial_state, initial_status),
         AppIndicator3.IndicatorCategory.SYSTEM_SERVICES,
     )
     state.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
@@ -1331,8 +1360,9 @@ def run_tray_appindicator():
     Thread(target=handle_updates_appindicator, daemon=True).start()
 
     if initial_state == DaemonState.OFFLINE:
-        Thread(target=start_daemon, daemon=True).start()
+        start_daemon()
 
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, Gtk.main_quit)
     try:
         Gtk.main()
     except KeyboardInterrupt:
@@ -1356,17 +1386,6 @@ def check_status_and_update():
             if state is None:
                 time.sleep(_POLL_LOOP_SLEEP_SECONDS)
                 continue
-            crash_message = read_crash_log()
-            if crash_message:
-                crash_message = str(crash_message).strip()
-                if state.daemon_manager.daemon_start_error != crash_message:
-                    state.daemon_manager.daemon_start_error = crash_message
-                    state.update_queue.put(True)
-                    log_message(_LOG_DAEMON_CRASHED, level=logging.ERROR)
-                    log_message(_LOG_CRASH_MESSAGE.format(crash_message), level=logging.ERROR)
-                time.sleep(_POLL_LOOP_SLEEP_SECONDS)
-                continue
-
             # Clear expired feedback and trigger one more icon update when it expires
             with state.daemon_manager.state_lock:
                 if state.daemon_manager.sync_feedback_until > 0 and time.monotonic() >= state.daemon_manager.sync_feedback_until:
@@ -1386,42 +1405,21 @@ def check_status_and_update():
         time.sleep(_POLL_LOOP_SLEEP_SECONDS)
 
 
-def _show_error_dialog(text):
-    """Show a modal error dialog (AppIndicator path)."""
-    if not APPINDICATOR_AVAILABLE:
-        return
-    dlg = Gtk.MessageDialog(
-        transient_for=None, flags=0,
-        message_type=Gtk.MessageType.ERROR,
-        buttons=Gtk.ButtonsType.OK,
-        text=_str_or_empty(text),
-    )
-    dlg.run()
-    dlg.destroy()
-
-
 def edit_config(widget=None):
-    state, _ = _get_tray_state_and_daemon()
-    if state is None:
-        log_message(_LOG_DAEMON_MANAGER_UNAVAILABLE, level=logging.ERROR)
-        return
-    try:
-        config_file = get_config_file_path()
-        if not _require_path(config_file, _MSG_CONFIG_PATH_UNAVAILABLE, None):
-            _show_error_dialog(_MSG_CONFIG_PATH_UNAVAILABLE)
-            return
-        from rclone_bisync_manager.config_editor import edit_config_gtk
-        edit_config_gtk(config_file)
-        reload_config()
-    except Exception as e:
-        log_message(_LOG_ERR_EDITING_CONFIG.format(str(e)), level=logging.ERROR)
-        _show_error_dialog(_MSG_EDIT_CONFIG_FAIL.format(e))
+    """Open the config file in the desktop's text editor; the folder where that does not work."""
+    path = get_config_file_path()
+
+    def work():
+        if not os.path.exists(path):
+            show_notification(_NOTIFY_CONFIG_FOLDER_TITLE, f"There is no file {path}.")
+        elif subprocess.call((_CMD_XDG_OPEN, path)) != 0:
+            _open_directory(os.path.dirname(path))
+    _in_background(work)
 
 
 def exit_tray(widget=None):
     log_message(_LOG_EXITING_TRAY, level=logging.INFO)
     Gtk.main_quit()
-    sys.exit(0)
 
 
 def show_notification(title, message):

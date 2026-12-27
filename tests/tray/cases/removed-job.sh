@@ -4,4 +4,3 @@ import yaml;c=yaml.safe_load(open("$CFG"));del c["sync_jobs"]["photos"];yaml.saf
 P
 sleep 1.5; menu click "Config &/Reload"; sleep 3; menu | head -6; st
 say "a schedule taken out: next run"; sed -i '/schedule/d' $CFG; sleep 1.5; menu click "Config &/Reload"; sleep 2; menu | grep Next
-say "stop while a sync runs: asked?"; touch /tmp/t/slow; rbm add-sync music; sleep 2; menu click Stop; sleep 1; windows

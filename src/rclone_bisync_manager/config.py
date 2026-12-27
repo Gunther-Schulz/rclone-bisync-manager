@@ -515,12 +515,3 @@ def signal_handler(signum, frame):
             except (OSError, IOError):
                 pass
             daemon_state.lock_fd = None
-
-
-def get_config_schema():
-    """Return JSON schema for config models (Pydantic v2)."""
-    return {
-        "ConfigSchema": ConfigSchema.model_json_schema(),
-        "SyncJobConfig": SyncJobConfig.model_json_schema(),
-        "OptionsValidatorMixin": OptionsValidatorMixin.model_json_schema(),
-    }

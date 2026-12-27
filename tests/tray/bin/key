@@ -1,0 +1,3 @@
+#!/bin/bash
+# key Tab Return ...: press keys in the window that has the focus
+for k in "$@"; do ev "const {Clutter}=imports.gi; globalThis.kb??=global.stage.context.get_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE); let c=Clutter.KEY_$k; let t=imports.gi.GLib.get_monotonic_time(); kb.notify_keyval(t,c,1); kb.notify_keyval(t+1000,c,0)" | grep -v true; sleep .15; done
