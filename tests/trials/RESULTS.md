@@ -11,7 +11,15 @@ A third independent reader looked at the repairs of 2446322 only. No new silent 
 - An error after a good resync could be shown without its reason (unit test only).
 
 All repaired; its cases and those of the reader before are in `reader2_cases.py`: 38 cases, both settings, all KEPT.
-@@RUN@@
+
+**Found while repeating everything:** two `daemon start` in the same moment gave two daemons, or none, about once in
+100 starts on a busy computer. A second start also wrote into the state file of the running daemon. Repaired
+(1dd26d4); afterwards 300 double starts gave exactly one daemon each.
+
+Then all cases again on 1dd26d4, both settings: no silent loss in 300 runs. What is not KEPT is
+what was known before: `filter-hides-in-bisync` (warned in advance), `half-drive` (told), and the CHECKs
+two-runtime-dirs, add-sync-dropped, killed-resync-local, excluded-only-old, subfolder-webdav (needs the options in
+the README) and two-jobs-one-folder.
 
 # After another reader's finds, 2026-12-27 (branch `review`, commit 2446322)
 

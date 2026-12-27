@@ -1,8 +1,8 @@
-# Does it install and run elsewhere? 2026-12-27, commit fe3e247
+# Does it install and run elsewhere? 2026-12-27, commit 1dd26d4
 
 `run.sh` installs the program in a container as the README says (distro packages, an environment with
 `--system-site-packages`, pip) and runs `inside.sh` as an ordinary user without network: start, first and second
-sync, daemon start, sync, stop, tray. Made-up folders, remote of type alias. Unit tests: 188 pass on Python 3.10, 3.11, 3.13 and 3.14.
+sync, daemon start, sync, stop, tray. Made-up folders, remote of type alias. Unit tests: 189 pass on Python 3.10, 3.11, 3.13 and 3.14.
 
 | Distro | Python | rclone of the distro | Command line and daemon | Tray starts |
 |---|---|---|---|---|
@@ -22,4 +22,4 @@ sync, daemon start, sync, stop, tray. Made-up folders, remote of type alias. Uni
 - What the tray looks like and whether its menu works: it ran for 12 seconds on a screen without a panel (Xvfb).
 - Desktop notifications, systemd user service, start at login, the config editor.
 - Real cloud remotes, ARM, distros with musl (Alpine) and immutable ones (Silverblue), and the package in the AUR.
-- The upload on PyPI: the program was installed from the source folder.
+- `pip install` from PyPI: the package is not there before the release, so it was installed from the source folder.

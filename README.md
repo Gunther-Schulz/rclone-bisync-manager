@@ -131,7 +131,7 @@ The manager runs **rclone** for you; you only need rclone installed and at least
 
 ### 1. Install rclone
 
-- **Linux:** Use your distro package (e.g. `pacman -S rclone`, `apt install rclone`) or the [official install script](https://rclone.org/install/).
+- **Linux:** Use your distro package (e.g. `pacman -S rclone`, `dnf install rclone`) or, where that is older than 1.66 (Debian, Ubuntu LTS), the [official install script](https://rclone.org/install/).
 - **Verify:** `rclone version`
 
 ### 2. Create a remote
