@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **First start without a config:** the window writes an example to change; its job is switched off. An existing file is never replaced.
+- **Start at login**, a box on the Program page.
+- **After an update** the window says that the version from before still runs, and restarts both on a click.
+- A daemon that has stopped is announced, and the icon's menu starts it. One that does not answer is called that.
+- A run in which nothing has moved for 5 minutes says so, and that the other jobs wait.
 - **A window.** `rclone-bisync-manager-tray` opens it: each job with its state, its last good run, and where one stands still the reason and what to do. The tray icon is optional now. Autostart entries should add `--background`, else the window opens at every login.
 - **"Delete them on the other side too"** after `max_delete` stopped a job: shows the files, then allows these deletions and no others. The tray's "Force Sync" switched the guard off altogether; it is gone from the tray, `sync JOB --force-bisync` stays.
 - **"Bring the files back" and "Fill it from ..."** instead of a bare "Resync", which ran without a question. All of them compare first, name the files and ask; so does stopping the daemon.
@@ -31,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A config that was repaired after an error is read again by itself. A file that was only touched no longer counts as changed; an older one put back does.
+- A computer clock that was wrong when the daemon started no longer leaves the next run years ahead.
+- A folder that is back is called back before the next run. A notification about a trouble is taken back once the job is well.
+- Errors at the start are told in a sentence, not as a Python traceback.
 - **The window says why a job failed**, where it only said "stopped with an error" or "a retry will not help": the other side cannot be reached, the login is refused, a disk is full (and which), every file of one side was changed. A resync that is needed but failed says so too, with the reason.
 - **A full disk of the program's own files** no longer leaves "In sync" standing while no job can run.
 - **Every file changed on one side** (a server that resets the dates, say): the window leads to the resync that ends it.

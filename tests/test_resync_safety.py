@@ -305,7 +305,7 @@ def test_a_missing_local_folder_is_not_made_anew(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("said,word", [
     ('ERROR : Safety abort: too many deletes (>50%, 7 of 10) on Path2 "/l/". Run with --force', "7 of 10"),
-    ('ERROR : prior lock file found: /c/a.lck\nTip: rclone deletefile "/c/a.lck"', "/c/a.lck"),
+    ('ERROR : prior lock file found: /c/a.lck\nTip: rclone deletefile "/c/a.lck"', "clears the lock"),
     ("ERROR : something new", "something new"),
 ])
 def test_a_failed_bisync_is_explained_once(tmp_path, monkeypatch, said, word):

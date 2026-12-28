@@ -80,6 +80,8 @@ class SyncStateStore:
             try:
                 with open(state_file, 'r', encoding='utf-8', errors='replace') as f:
                     state = json.load(f)
+                    if not isinstance(state, dict):
+                        raise ValueError("no table")
                     self.sync_state.sync_status = state.get("sync_status", {})
                     self.sync_state.resync_status = state.get("resync_status", {})
                     def parse_dt(mapping):
@@ -101,7 +103,7 @@ class SyncStateStore:
                     self.sync_state.resync_reasons = state.get("resync_reasons", {})
                     self.sync_state.resync_choices = state["resync_choices"] if "resync_choices" in state else {
                         k: [mode] for k, mode in state.get("resync_modes", {}).items()}
-            except (json.JSONDecodeError, UnicodeDecodeError):
+            except (ValueError, AttributeError):
                 log_error("Error decoding sync_state.json. Initializing with empty state.")
                 self._initialize_empty_sync_state()
         else:
@@ -181,7 +183,9 @@ class SyncStateStore:
             try:
                 with open(self._sync_errors_file, 'r', encoding='utf-8', errors='replace') as f:
                     self.sync_errors = json.load(f)
-            except (json.JSONDecodeError, UnicodeDecodeError):
+                if not isinstance(self.sync_errors, dict):
+                    raise ValueError("no table")
+            except ValueError:
                 log_error("Error decoding sync_errors.json. Starting with empty sync_errors.")
                 self.sync_errors = {}
         else:

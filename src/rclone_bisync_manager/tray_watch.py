@@ -8,7 +8,8 @@ import time
 
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.daemon_client import request_status
-from rclone_bisync_manager.runtime_paths import read_crash_log
+from rclone_bisync_manager.env_helpers import RUNNING_CODE, installed_code
+from rclone_bisync_manager.runtime_paths import get_lock_file_path, read_crash_log
 from rclone_bisync_manager.status_protocol import DaemonState, status_to_display_state
 
 MISSES = 3              # so many looks without an answer, and the daemon counts as not running
@@ -34,9 +35,12 @@ class DaemonWatch:
         self.start_error = None     # why it is not running, where that is known
         self.starting = False
         self.known = False          # whether anything is known yet
+        self.silent = None          # the process of a daemon that lives, but does not answer
+        self.outdated = False       # the running daemon, or this window, is not the installed version
         self._misses = 0
         self._ends = {}
         self._sync_until = 0.0
+        self._code = None
 
     def look(self):
         try:
@@ -48,7 +52,10 @@ class DaemonWatch:
         """A good status is the truth, whatever went wrong before it; an error reply ("Server busy") counts like
         no reply and is forgotten with the next good one."""
         if isinstance(status, dict) and sp.RUNNING in status:
-            self._misses, self.start_error, self.status, self.known = 0, None, status, True
+            self._misses, self.start_error, self.status, self.known, self.silent = 0, None, status, True, None
+            now = installed_code()
+            self.outdated = now == self._code and RUNNING_CODE != now or status.get(sp.CODE) != now and now == self._code
+            self._code = now        # the same at two looks: not in the middle of an update
             ends = {k: j.get(sp.LAST_SYNC) for k, j in (status.get(sp.SYNC_JOBS) or {}).items()}
             if status.get(sp.CURRENTLY_SYNCING) or any(self._ends.get(k) not in (None, t) for k, t in ends.items()):
                 self._sync_until = time.monotonic() + SHOW_SYNC
@@ -59,6 +66,7 @@ class DaemonWatch:
             return
         self.known = True
         self.status = None
+        self.silent = None if self.starting else living_daemon()
         if not self.starting:
             problem = status.get(sp.MESSAGE) if isinstance(status, dict) else read_crash_log()
             if problem and str(problem).strip():
@@ -90,8 +98,7 @@ class DaemonWatch:
                     problem = f"No result within {START_TIMEOUT} seconds. The start goes on; the window shows it when the daemon answers."
                 elif code != 0:
                     said.seek(0)
-                    lines = list(dict.fromkeys(line for line in said.read().splitlines() if line.strip()))
-                    problem = "\n".join(lines[-30:]) or f"Exit code {code}"
+                    problem = start_problem(said.read()) or f"Exit code {code}"
         except Exception as e:
             problem = str(e)
         self.look()
@@ -110,6 +117,29 @@ class DaemonWatch:
                 self.look()
                 if self.status:
                     return 0
+        return None
+
+
+def start_problem(said):
+    """What the user needs of what the start command printed: its last error, without the steps before it."""
+    lines = list(dict.fromkeys(line for line in said.splitlines() if line.strip()))
+    for start in ("Error starting daemon: ", "Error loading configuration: ", "Configuration error: "):
+        at = next((i for i, line in enumerate(lines) if line.startswith(start)), None)
+        if at is not None:
+            lines[at] = lines[at][len(start):].removeprefix("Error: ")
+            end = next((i for i, line in enumerate(lines) if i > at and line.startswith(("Full traceback", "Traceback", "Error "))), None)
+            return "\n".join(lines[at:end][:15])
+    return "\n".join(lines[-15:])
+
+
+def living_daemon():
+    """The process id of a daemon that holds the lock file, whether it answers or not."""
+    try:
+        with open(get_lock_file_path()) as f:
+            pid = int(f.read().strip())
+        with open(f"/proc/{pid}/cmdline", errors="replace") as f:
+            return pid if "rclone-bisync-manager" in f.read() else None
+    except (OSError, ValueError):
         return None
 
 

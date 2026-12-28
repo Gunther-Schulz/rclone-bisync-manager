@@ -35,7 +35,7 @@ if sys.argv[1] == 'type':
     sys.exit('no field')
 place, _, name = sys.argv[2].rpartition('/')
 hits = [c for a in apps for c, trail in walk(a) if (c.get_name() or '').startswith(name) and any(place in t for t in trail or ('',))
-        and c.get_role_name() in ('button', 'push button', 'page tab', 'menu item')]
+        and c.get_role_name() in ('button', 'push button', 'page tab', 'menu item', 'check box')]
 if not hits: sys.exit(f'no button {sys.argv[2]}')
 act = hits[-1].get_action_iface()
 names = [Atspi.Action.get_action_name(act, i) for i in range(Atspi.Action.get_n_actions(act))]

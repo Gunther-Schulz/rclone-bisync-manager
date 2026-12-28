@@ -12,11 +12,12 @@ import time
 
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager import tray_link, tray_text
+from rclone_bisync_manager import autostart, starter
 from rclone_bisync_manager.config import get_default_config_file
 from rclone_bisync_manager.daemon_client import (
     request_pause, request_preview, request_reload, request_resume, request_run, request_stop)
 from rclone_bisync_manager.logging_utils import log_message, set_config, setup_loggers
-from rclone_bisync_manager.tray_watch import DaemonWatch, open_path
+from rclone_bisync_manager.tray_watch import DaemonWatch, living_daemon, open_path
 
 NAME = "rclone-bisync-manager"
 DESKTOP_FILE = f"{NAME}-tray"
@@ -30,6 +31,7 @@ class Notes:
     def __init__(self, on_click):
         self.on_click = on_click        # (job, token), called in a thread
         self.waiting = set()
+        self.of_job = {}                # job -> [notify-send, when, whether the job was in trouble while it was shown]
         self.closed = False
         try:
             can = subprocess.run(["notify-send", "--help"], capture_output=True, text=True, timeout=5).stdout
@@ -59,6 +61,8 @@ class Notes:
             if write:
                 os.close(write)
         self.waiting.add(p)
+        if job:
+            self.of_job.setdefault(job, []).append([p, time.monotonic(), False])
         threading.Thread(target=self._wait, args=(p, read, job), daemon=True).start()
         try:
             return p.wait(0.3) == 0         # still waiting: shown
@@ -76,11 +80,27 @@ class Notes:
         if chosen and not self.closed:
             self.on_click(job, token)
 
+    def keep_true(self, troubled, well):
+        """Takes back what was said about a trouble that is over. notify-send does that when it is interrupted.
+        News about a job that is well (files deleted, a resync done) stay."""
+        for job, shown in list(self.of_job.items()):
+            shown[:] = [n for n in shown if n[0].poll() is None]
+            for n in list(shown):
+                if job in troubled and time.monotonic() - n[1] > 3:     # the state may be older than the message
+                    n[2] = True
+                elif job in well and n[2]:
+                    n[0].send_signal(signal.SIGINT)
+
     def close(self):
         """Their buttons lead nowhere once the program has gone."""
         self.closed = True
         for p in list(self.waiting):
             p.terminate()
+
+
+def own_command():
+    path = os.path.abspath(sys.argv[0])
+    return path if os.access(path, os.X_OK) and os.path.isfile(path) else f"{NAME}-tray"
 
 
 def arguments(argv=None):
@@ -166,6 +186,7 @@ def run(args):
             self.later.connect(self._call, Qt.ConnectionType.QueuedConnection)
             self.watch = DaemonWatch(args.config)
             self.last_status = None
+            self.told_gone = self.stopped = False
             self.window = None
             self.away_since = None
             self.menu_spec = None
@@ -209,12 +230,22 @@ def run(args):
                 self.tray.setVisible(has_icon)
             self._end_if_unreachable()
             status = self.watch.status
+            if self.last_status and not status and not self.told_gone and not self.watch.starting:
+                self.told_gone = True
+                if self.watch.silent:
+                    self.say("The daemon does not answer", "Nothing new is shown until it does.", in_window=False)
+                elif not self.stopped and not self.last_status.get(sp.SHUTTING_DOWN):
+                    self.say("The daemon has stopped", "Nothing is synced until it is started again: open the window.", in_window=False)
+            if status:
+                self.told_gone = self.stopped = False
             self.last_status = status or self.last_status
             jobs = tray_text.jobs_of(status)
-            headline = tray_text.headline(status, jobs, self.watch.starting)
+            self.notes.keep_true({j.key for j in jobs if j.state in tray_text.NEEDS_USER}, {j.key for j in jobs if j.state == "ok"})
+            headline = tray_text.headline(status, jobs, self.watch.starting, self.watch.silent)
             self.tray.setIcon(self.icon())
             self.tray.setToolTip(headline)
-            spec = tray_text.menu(headline, jobs, bool((status or {}).get(sp.PAUSED)))
+            spec = tray_text.menu(headline, jobs, bool((status or {}).get(sp.PAUSED)), bool(status),
+                                  not status and not self.watch.starting and not self.watch.silent)
             if spec != self.menu_spec:
                 self.menu_spec = spec
                 self._fill(self.menu, spec)
@@ -398,6 +429,7 @@ def run(args):
             self.window.ask(tray_text.stop_question(s.get(sp.CURRENTLY_SYNCING), s.get(sp.QUEUED_PATHS) or ()), lambda: self.background(self._stop))
 
         def _stop(self):
+            self.stopped = True
             answer = request_stop(timeout=5, retries=2, retry_delay=0.3)
             good = isinstance(answer, dict) and answer.get(sp.STATUS) == "success"
             if not good:
@@ -416,6 +448,50 @@ def run(args):
         def config_file(self):
             """What the daemon says, else what this program was started with: a broken config keeps it from starting."""
             return (self.watch.status or {}).get(sp.CONFIG_FILE_LOCATION) or os.path.abspath(os.path.expanduser(args.config))
+
+        def create_config(self):
+            def work():
+                path = self.config_file()
+                try:
+                    starter.create(path)
+                except OSError as e:
+                    return self.say("No config file was written", str(e))
+                self.say("The example was written", path)
+                self.later.emit(self.start_daemon)
+                open_path(path)
+            self.background(work)
+
+        def start_at_login(self, on):
+            try:
+                autostart.switch(on, own_command(), args.config if args.config != get_default_config_file() else None)
+                self.say("Starts at login" if on else "Does not start at login any more")
+            except OSError as e:
+                self.say("That could not be saved", str(e))
+
+        def restart(self):
+            s = self.watch.status or {}
+            running = s.get(sp.CURRENTLY_SYNCING)
+
+            def work():
+                self._stop()
+                end = time.monotonic() + 60
+                while living_daemon() and time.monotonic() < end:
+                    time.sleep(0.3)
+                if living_daemon():
+                    return self.say("The daemon has not ended yet", "Try again in a moment.")
+                self.later.emit(self._anew)
+            if running:
+                q = tray_text.stop_question(running, ())
+                q.title, q.yes = "Restart while a sync is running?", "Restart"
+                return self.window.ask(q, lambda: self.background(work))
+            self.background(work)
+
+        def _anew(self):
+            """This program in its new version, in place of this one; it starts the daemon."""
+            self.notes.close()
+            self.tray.hide()
+            command = own_command()
+            os.execvp(command, [command, *[a for a in sys.argv[1:] if a != "--background"]])
 
         def open_config(self):
             path = self.config_file()

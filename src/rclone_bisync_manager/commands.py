@@ -144,7 +144,7 @@ def run_daemon_start(args, config_obj):
     except Exception as e:
         error_trace = traceback.format_exc()
         log_error(f"Error starting daemon: {str(e)}\n{error_trace}")
-        print(f"Error starting daemon: {str(e)}\nFull traceback:\n{error_trace}")
+        print(f"Error starting daemon: {str(e) or type(e).__name__}")
         return 1
 
 

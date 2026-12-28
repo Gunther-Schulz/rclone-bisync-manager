@@ -7,11 +7,11 @@ import platform
 from PySide6.QtCore import Qt, QTimer, qVersion
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPalette, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from rclone_bisync_manager import status_protocol as sp
-from rclone_bisync_manager import runs, tray_runs, tray_text
+from rclone_bisync_manager import autostart, runs, tray_runs, tray_text
 from rclone_bisync_manager.tray_watch import version
 
 COLOURS = {     # on light, on dark
@@ -195,6 +195,8 @@ class Window(QMainWindow):
         row = QHBoxLayout()
         self.notice_buttons = {
             "resume": button("Resume now", self.app.resume),
+            "create": button("Create a config file…", self.app.create_config),
+            "restart": button("Restart to use the new version", self.app.restart),
             "start": button("Start the daemon", self.app.start_daemon),
             "config": button("Open config file", self.app.open_config),
             "reload": button("Reload config", self.app.reload)}
@@ -216,8 +218,8 @@ class Window(QMainWindow):
 
     def show_status(self, watch, jobs, icon_shown, afresh=False):
         status = watch.status
-        self.head.setText(tray_text.headline(status, jobs, watch.starting))
-        text, offered = tray_text.notice(status, watch.start_error, watch.starting)
+        self.head.setText(tray_text.headline(status, jobs, watch.starting, watch.silent))
+        text, offered = tray_text.notice(status, watch.start_error, watch.starting, watch.silent, watch.outdated)
         self.notice.setVisible(bool(text or offered))
         self.notice_text.setText(text)
         self.notice_text.setVisible(bool(text))
@@ -513,6 +515,10 @@ class Window(QMainWindow):
                              button("Open folder", lambda: self.app.open(os.path.dirname(self.log_line.text()))))
         self.icon_line = line("This window", button("Quit window and icon", self.app.quit,
                                                     "The daemon goes on syncing."))
+        self.at_login = QCheckBox("Start at login (icon only), so that the jobs run without opening this window")
+        self.at_login.setChecked(autostart.is_on())
+        self.at_login.toggled.connect(self.app.start_at_login)
+        form.addRow(label("At login", wrap=False, bold=True), self.at_login)
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
@@ -532,8 +538,9 @@ class Window(QMainWindow):
         self.daemon_line.setText("It is starting." if watch.starting and not running else
                                  "It is stopping." if ending else
                                  f"It runs in the background (process {status.get(sp.PID)}) and does the syncing." if running
+                                 else f"It runs (process {watch.silent}), but does not answer." if watch.silent
                                  else "It is not running, so nothing is synced.")
-        self.start.setVisible(not running and not watch.starting)
+        self.start.setVisible(not running and not watch.starting and not watch.silent)
         self.stop.setVisible(running and not ending)
         self.reload_button.setVisible(running and not ending)
         mine, its = version(), status.get(sp.VERSION)

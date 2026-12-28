@@ -2,6 +2,7 @@ import yaml
 import logging
 import os
 import hashlib
+import time
 from croniter import croniter
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -308,7 +309,8 @@ class Config:
         self.status_file_path = {}
         self._log_state = LogStatePersistence()
         self.config_changed_on_disk = False
-        self.last_config_mtime = None
+        self.last_config_stat = None
+        self.tried = None           # the content that was read last
 
     @property
     def _last_log_position(self):
@@ -355,12 +357,20 @@ class Config:
                 f"Configuration file not found: {self.config_file}")
 
         try:
-            with open(self.config_file, 'r', encoding='utf-8', errors='replace') as f:
-                config_data = yaml.safe_load(f)
+            with open(self.config_file, 'rb') as f:
+                raw = f.read()
+            self.tried = hashlib.sha256(raw).digest()
+            self.last_config_stat = None        # look anew
+            config_data = yaml.safe_load(raw.decode('utf-8', errors='replace'))
         except yaml.YAMLError as e:
             error_message = f"Error parsing YAML in configuration file: {str(e)}"
             log_error(error_message)
             raise ValueError(error_message)
+
+        if config_data is None:
+            raise ValueError(f"The config file is empty: {self.config_file}")
+        if not isinstance(config_data, dict):
+            raise ValueError(f"The config file holds no settings, but only: {str(config_data)[:80]}")
 
         # Before the merge: the command line sets the same keys.
         self._warn_about_dead_options(config_data)
@@ -470,22 +480,30 @@ class Config:
             return os.path.join(self.cache_dir, f'{unique_id}.status')
 
     def check_config_changed(self):
+        """Is there something else in the file than what was read last? A date alone says nothing: a touched file is the same,
+        and an older one put back is not."""
         try:
-            current_mtime = os.path.getmtime(self.config_file)
+            s = os.stat(self.config_file)
+            now = (s.st_mtime_ns, s.st_size, s.st_ino)
+            if now == self.last_config_stat:
+                return
+            with open(self.config_file, 'rb') as f:
+                found = hashlib.sha256(f.read()).digest()
         except OSError:
             return
-        if self.last_config_mtime is None:
-            self.last_config_mtime = current_mtime
-        elif current_mtime > self.last_config_mtime:
-            self.config_changed_on_disk = True
-            self.last_config_mtime = current_mtime
+        self.last_config_stat = now
+        self.config_changed_on_disk = self.tried is not None and found != self.tried
 
     def reset_config_changed_flag(self):
         self.config_changed_on_disk = False
+        self.last_config_stat = None
+
+    def settled_change(self):
+        """Another content than the one tried last, not touched for a moment: an editor may still be writing."""
         try:
-            self.last_config_mtime = os.path.getmtime(self.config_file)
+            return self.config_changed_on_disk and time.time() - os.path.getmtime(self.config_file) > 3
         except OSError:
-            self.last_config_mtime = None
+            return False
 
 
 # Mutable ref so main/daemon can inject config; no module-level config name (see get_config/set_config)

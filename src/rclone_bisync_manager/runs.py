@@ -342,10 +342,15 @@ class Recorder:
                     self.hear(line)
         self._safely(act)
 
+    moved = (None, 0.0)        # what progress() said last, and since when
+
     def progress(self):
         self.catch_up()
         w = self.words
-        return {"kind": self.kind, "copied": w.copied, "queued": w.queued, "listed": w.listed}
+        now = (w.copied, w.queued, w.listed)
+        if now != self.moved[0]:
+            self.moved = (now, time.monotonic())
+        return {"kind": self.kind, "copied": w.copied, "queued": w.queued, "listed": w.listed, "still": int(time.monotonic() - self.moved[1])}
 
     def end(self, result, error=None):
         self.catch_up()

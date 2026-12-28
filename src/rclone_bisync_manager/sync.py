@@ -146,6 +146,7 @@ SAID = set()
 
 def tell_once(key, title, body):
     SAID.add(key)
+    body = body.split(" The lock file is ")[0]      # the window needs the path, the user does not
     if _shutting_down():
         log_message(f"{title} -- {body}", logging.WARNING)      # stopped on request; the next run goes on
         return
@@ -208,8 +209,7 @@ def explain(output):
                     f"alone. The daemon runs this job when it has ended.{where}")
         until = f" The lock runs out by itself at {lock.until[:16].replace('T', ' ')}." if lock.until else ""
         return (f"rclone's lock says that an earlier run of this job was cut off or still works, and it cannot be told which. "
-                f"Nothing was changed.{until} Make sure that no rclone works on these folders any more, also not on another "
-                f"computer; then clear the lock in the window.{where}")
+                f"Nothing was changed.{until} The window has a button that clears the lock.{where}")
     if "mpty current Path" in text:
         side = "remote" if "mpty current Path1" in text else "local"
         return (f"The {side} folder is empty, but this job had files there. Is a drive not mounted? "
@@ -645,8 +645,8 @@ def report_deletions(key, watch, approved=False):
     if approved:
         notify_user(f"Sync of {key}: deleted as you said", " ".join(parts))
         return
-    notify_user(f"Sync of {key}: many files deleted", " ".join(parts) + " All names are in the log. If this was "
-                "not you (a drive that is only partly there?), stop the daemon before the next run.")
+    notify_user(f"Sync of {key}: many files deleted", " ".join(parts) + " The Log page names them all. If this was "
+                "not you (a drive that is only partly there?), press Pause all before the next run.", key)
 
 
 def run_output(result, context, start):

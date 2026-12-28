@@ -5,6 +5,7 @@ from typing import Any, Optional, TypedDict
 
 # Top-level keys (success response)
 VERSION = "version"
+CODE = "code"              # env_helpers.RUNNING_CODE of the daemon
 PID = "pid"
 RUNNING = "running"
 SHUTTING_DOWN = "shutting_down"
@@ -13,7 +14,7 @@ CONFIG_INVALID = "config_invalid"
 CONFIG_ERROR_MESSAGE = "config_error_message"
 CURRENTLY_SYNCING = "currently_syncing"
 QUEUED_PATHS = "queued_paths"
-PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed}
+PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed, still: seconds without a change}
 PAUSED = "paused"          # {since, until (None: until somebody resumes)}, or None
 CONFIG_CHANGED_ON_DISK = "config_changed_on_disk"
 CONFIG_FILE_LOCATION = "config_file_location"
@@ -33,7 +34,7 @@ HASH_WARNINGS = "hash_warnings"
 LAST_GOOD = "last_good"        # end of the last run that worked; last_sync is the last attempt
 LOCAL = "local"
 REMOTE = "remote"
-JOB_ERROR = "error"            # {kind, side, message, timestamp} of the last failure, or None
+JOB_ERROR = "error"            # {kind, side, message, timestamp, back} of the last failure, or None
 RESYNC_REASON = "resync_reason"    # why a resync is owed (tray_text.WHY), None: none is owed, or the first sync
 KEPT_TWICE = "kept_twice"      # files that lie there in two versions, since both sides had changed them (runs.kept_twice)
 BACKUPS = "backups"            # folder of the versions that resyncs replaced, once there is one
@@ -47,6 +48,7 @@ ERROR = "error"
 class StatusResponse(TypedDict, total=False):
     """Shared type for the status dict (success and error responses). Top-level keys only; sync_jobs values are variable."""
     version: str
+    code: int
     pid: int
     running: bool
     shutting_down: bool

@@ -148,7 +148,7 @@ def window(qt, tmp_path):
     note = lambda name: lambda *a: done.append((name, *a))      # noqa: E731
     app = SimpleNamespace(window=None, watch=tray_watch.DaemonWatch(), last_status=None, config_file=lambda: "/c.yaml",
                           **{n: note(n) for n in ("act", "open", "sync_all", "start_daemon", "stop_daemon", "open_config",
-                                                  "reload", "quit", "window_closed", "pause", "resume")})
+                                                  "reload", "quit", "window_closed", "pause", "resume", "create_config", "restart", "start_at_login")})
     app.window = Window(app)
     app.window.done = done
 

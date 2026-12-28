@@ -9,6 +9,7 @@ from rclone_bisync_manager.reasons import PASSING, gone
 
 # A state is told by symbol, icon and word; colour only comes on top.
 SYMBOLS = {"bad": "✖", "wait": "⚠", "run": "⟳", "queue": "…", "new": "○", "ok": "✓"}
+STILL = 300         # seconds without a file moving after which the window says so
 NEEDS_USER = ("bad", "wait")
 
 _KINDS = {      # kind: (state, title in the window, short title in the menu)
@@ -113,6 +114,8 @@ def job_view(key, job, status, now=None):
             here = error.get("side") == "local"
             place = view.local if here else job.get(sp.REMOTE)
             view.state = "wait"
+            if error.get("back"):
+                return _is_back(view, plan)
             view.title = f"Waiting: the {'folder' if here else 'other side'} is empty or away"
             view.short = "folder is away" if here else "other side is away"
             drive = error.get("missing_drive")
@@ -127,6 +130,8 @@ def job_view(key, job, status, now=None):
                 view.actions.append(("fill", f"Fill it from {source if len(source) < 30 else source.split(':')[0]}…"))
         else:
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
+            if kind == "base" and error.get("back"):
+                return _is_back(view, plan)
             if why and kind in PASSING:
                 view.text = f"A resync is needed and was tried. {view.text}"
             if kind in ("all_changed", "record"):
@@ -154,9 +159,9 @@ def job_view(key, job, status, now=None):
                        f"from {job.get(sp.REMOTE)}. They are still in {view.local}. " if number[2] else "from one side. ")
                     if number else "Many files are gone from one side. ") + (
                     "Was that you? Nothing is deleted on the other side, and nothing synced, until you decide. Both "
-                    "buttons show the names first and ask.")
+                    "buttons show the names first and ask. If you have put the files back, press Try again.")
                 view.actions = [("restore", "Bring the files back…"),
-                                ("delete", "Delete them on the other side too…")]
+                                ("delete", "Delete them on the other side too…"), ("run", "Try again")]
     elif job.get(sp.HASH_WARNINGS):
         view.state, view.title, view.short = "wait", "In sync, with a warning", "checksum warning"
         view.text = str(job[sp.HASH_WARNINGS])
@@ -183,6 +188,10 @@ def job_view(key, job, status, now=None):
         from rclone_bisync_manager.tray_runs import progress
         doing = progress(status.get(sp.PROGRESS))
         view.text, view.when, view.actions = doing[:1].upper() + doing[1:], f"last good run {good}" if good else "", []
+        still = (status.get(sp.PROGRESS) or {}).get("still") or 0
+        if still >= STILL:
+            view.text += (f". Nothing has moved for {still // 60} min: a very large file, or {job.get(sp.REMOTE)} does not answer. The other jobs "
+                          f"wait meanwhile. Stopping the daemon (Program page) ends this run; no file is lost by that")
         if key in (status.get(sp.QUEUED_PATHS) or []):
             view.text = f"{view.text}. Runs once more afterwards.".lstrip(". ")
     elif key in (status.get(sp.QUEUED_PATHS) or []):
@@ -190,6 +199,14 @@ def job_view(key, job, status, now=None):
         view.state, view.short, view.actions = "queue", "waiting its turn", []
         view.title = "Runs next" if turn == 0 else f"Waiting its turn, {turn} before it"
         view.when = f"last run {good}" if good else ""
+    return view
+
+
+def _is_back(view, plan):
+    again = plan.removeprefix("next ")
+    view.title, view.short = "The folder is back", "folder is back"
+    view.text = f"It was empty or away at the last run. The job goes on at its next run ({again}), or now:"
+    view.actions = [("run", "Sync now")]
     return view
 
 
@@ -274,9 +291,11 @@ def pause_end(choice, now=None):
     return end.isoformat(timespec="seconds") if end else None
 
 
-def headline(status, jobs, starting=False):
+def headline(status, jobs, starting=False, silent=None):
     if not status and starting:
         return "The daemon is starting"
+    if not status and silent:
+        return "The daemon does not answer"
     if not status:
         return "The daemon is not running"
     if status.get(sp.SHUTTING_DOWN):
@@ -304,11 +323,20 @@ def headline(status, jobs, starting=False):
     return ", ".join(parts)
 
 
-def notice(status, start_error=None, starting=False):
+def notice(status, start_error=None, starting=False, silent=None, outdated=False):
     """What stands above the jobs where something is wrong with the whole: (text, buttons)."""
+    if status and outdated and not status.get(sp.SHUTTING_DOWN):
+        text, offered = notice(status, start_error, starting)
+        return "\n\n".join(x for x in ("The program was updated. What runs is still the version from before.", text) if x), ("restart", *offered)
     if not status:
         if starting:
             return "", ()
+        if silent:
+            return (f"It runs (process {silent}), but gives no answer. Perhaps the computer is very busy, or a drive hangs. This window goes "
+                    f"on asking. If it stays so, log out and in again."), ()
+        if "Configuration file not found" in (start_error or ""):
+            return ("There is no config file yet. It says which folders are synced with which cloud or server. An example can be "
+                    "written for you to change; nothing is synced by it."), ("create",)
         return start_error or "Nothing is synced until it runs.", ("start", "config") if start_error else ("start",)
     if status.get(sp.SHUTTING_DOWN):
         return "A sync that is running gets 20 seconds to finish.", ()
@@ -317,22 +345,25 @@ def notice(status, start_error=None, starting=False):
     if status.get(sp.CONFIG_CHANGED_ON_DISK):
         said, offered = "The config file was changed. The daemon still works with what it read before.", ("reload",)
         return (f"{said}\n\n{pause_text(status)}", (*offered, "resume")) if status.get(sp.PAUSED) else (said, offered)
+    if sp.SYNC_JOBS in status and not status[sp.SYNC_JOBS]:
+        return "Open the config file, fill in a job and switch it on, then press Reload config.", ("config", "reload")
     return (pause_text(status), ("resume",)) if status.get(sp.PAUSED) else ("", ())
 
 
 MENU_JOBS = 12
 
 
-def menu(head, jobs, is_paused=False):
+def menu(head, jobs, is_paused=False, running=True, can_start=False):
     """The icon's menu: (text, action or None, job), None for a line; a list in place of the action is a menu below it. Nothing is only here, all is in the window."""
     entries = [(f"{SYMBOLS[j.state]}  {shorten(j.key)}: {j.short}", "window", j.key) for j in jobs[:MENU_JOBS]]
     if len(jobs) > MENU_JOBS:       # a menu longer than the screen hides its end
         entries.append((f"… {len(jobs) - MENU_JOBS} more in the window", "window", None))
     return [(head, None, None), None, *entries, *([None] if entries else []), ("Open window", "window", None),
+            *([("Start the daemon", "start", None)] if can_start else []),
             *([("Sync all now", "all", None)] if jobs else []),
             *([("Resume now", "resume", None)] if is_paused else
               [("Pause all", [(text, "pause", choice) for choice, text in PAUSES], None)] if jobs else []),
-            None, ("Quit window and icon (syncing goes on)", "quit", None)]
+            None, ("Quit window and icon" + (" (syncing goes on)" if running else ""), "quit", None)]
 
 
 def name_lines(names):

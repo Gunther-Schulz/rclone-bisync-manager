@@ -68,6 +68,7 @@ def _run_main_loop(state, status_thread):
     last_config_check = time.time()
     config_check_interval = 1
     last_lock_look = 0
+    clock = time.time() - time.monotonic()
 
     worker = threading.Thread(target=_sync_worker, args=(state,), name="sync-worker", daemon=True)
     worker.start()
@@ -76,6 +77,9 @@ def _run_main_loop(state, status_thread):
         current_time = time.time()
         if current_time - last_config_check >= config_check_interval:
             _daemon_config.check_config_changed()
+            if state.config_invalid and _daemon_config.settled_change():
+                log_message("The config file was changed after the error. Reading it again.")
+                reload_config()
             last_config_check = current_time
         if current_time - last_lock_look >= LOCK_LOOK:
             last_lock_look = current_time
@@ -90,6 +94,7 @@ def _run_main_loop(state, status_thread):
         if not state.in_limbo and not state.config_invalid:
             # Scheduling only; the worker thread runs the syncs.
             try:
+                clock = plan_after_clock_change(clock)
                 check_scheduled_tasks()
             except OSError as e:
                 # The run is queued and scheduled by then; only its next time could not be saved.
@@ -310,6 +315,18 @@ def process_sync_queue():
             with state.sync_lock:
                 state.currently_syncing = None
                 state.current_sync_start_time = None
+
+
+def plan_after_clock_change(before):
+    """A clock that was set back (it was wrong when the computer started) leaves plans far in the future: plan anew.
+    `before` and the result: how far the clock is ahead of the one that nobody can set."""
+    now = time.time() - time.monotonic()
+    if now < before - 60 and getattr(_daemon_config, "_config", None):
+        log_message(f"The clock was set back by {before - now:.0f} seconds. The schedule is planned anew.")
+        _daemon_scheduler.clear_tasks()
+        _keep_what_the_pause_holds(state_module.daemon_state)
+        _daemon_scheduler.schedule_tasks(_daemon_config._config.sync_jobs, False)
+    return now
 
 
 def check_scheduled_tasks():

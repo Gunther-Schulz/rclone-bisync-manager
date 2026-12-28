@@ -193,6 +193,10 @@ Once at least one remote exists, continue with [Quick start](#quick-start) and [
 
 ## Quick start
 
+**With the window:** open "Rclone Bisync Manager". Without a config it offers to write an example: change its folder and remote, set `active: true`, press *Reload config*. A tick at *Start at login* (Program page) keeps the jobs running from then on. The remote itself is set up in a terminal, see [above](#setting-up-rclone-fresh-system).
+
+**By hand:**
+
 1. **Config file** – Create `~/.config/rclone-bisync-manager/config.yaml` (or set `XDG_CONFIG_HOME` / use `--config PATH`). The example is [`examples/config.yaml.example`](examples/config.yaml.example); the AUR package has it in `/usr/share/doc/rclone-bisync-manager-git/`. Only for the first setup: do not copy it over a config you have.
 2. **Minimal config** – Set `local_base_path`, define at least one job in `sync_jobs` with `local`, `rclone_remote`, `remote`, and `schedule`. See [Configuration](#configuration) and `examples/config.yaml.example`.
 3. **Rclone remote** – Ensure the remote exists (`rclone listremotes`) and the remote path is writable.
@@ -484,7 +488,7 @@ rclone-bisync-manager-tray [options]
 
 - **Jobs** – each job with its state, its last good run and the next one. Where a job stands still, it says why and offers what fits: *Try again*, *Bring the files back…*, *Delete them on the other side too…*, *Fill it from …*. Each of the last three first compares both sides and asks, with the names of the files. *More* has the folder, the old versions that resyncs replaced, and *Resync…*.
 - **Log** – the last runs of each job, the newest on top: why one failed, which files were copied, updated or deleted and on which side, and rclone's own words. While a job runs it says how far it is. *Find a file by its name* searches the kept runs of all jobs or of one. *Copy this run* is for a question to somebody else; the names and folders of your files are in it, so look through it first. The two log files can be chosen there too.
-- **Program** – start and stop the daemon, open and reload the config file.
+- **Program** – start and stop the daemon, open and reload the config file, start at login.
 
 **What is kept of the runs:** the last 20 per job in which something happened, in `~/.local/state/rclone-bisync-manager/runs/` (runs without a change are only counted). Of one run at most 5,000 names are kept, so after a first sync of many files the search does not find each of them; the numbers are always right. A first sync of 100,000 files took 23 kB. rclone is run with `-v` for this where your config does not say how much it logs; with `quiet`, `use_json_log` or a `log_level` above `INFO` the files cannot be named.
 

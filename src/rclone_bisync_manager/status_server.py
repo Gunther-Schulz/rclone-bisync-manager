@@ -17,6 +17,7 @@ from typing import Any
 from datetime import datetime, date
 
 from rclone_bisync_manager.logging_utils import log_error, log_message
+from rclone_bisync_manager.env_helpers import RUNNING_CODE
 from rclone_bisync_manager import locks, pause, runs
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.status_protocol import StatusResponse
@@ -191,6 +192,9 @@ def _get_version():
         return "unknown"
 
 
+STARTED_AS = _get_version()     # once: after an update the files on the disk tell of the new one
+
+
 def generate_status_report(state=None, config=None):
     """state: runtime (running, shutting_down, currently_syncing, queued_paths, in_limbo, config_invalid). config: _config, paths, hash_warnings. sync_errors from get_sync_state_store().
     IMPORTANT: This function returns a lightweight status response for efficient polling.
@@ -203,7 +207,8 @@ def generate_status_report(state=None, config=None):
         store = get_sync_state_store()
         c_config = getattr(c, "_config", None)
         status: StatusResponse = {
-            sp.VERSION: _get_version(),
+            sp.VERSION: STARTED_AS,
+            sp.CODE: RUNNING_CODE,
             sp.PID: os.getpid(),
             sp.RUNNING: getattr(s, "running", False),
             sp.SHUTTING_DOWN: getattr(s, "shutting_down", False),
@@ -301,6 +306,8 @@ def _job_error(error, local, remote=None):
     if found["kind"] == "lock":         # what it says was true then; the window wants what is true now
         path = locks.named_in(found["message"])
         found["lock"] = vars(locks.look(path, [remote, local] if remote else ())) if path else None
+    if away or found["kind"] == "base":
+        found["back"] = bool(LATER.get(("back", local), lambda: any(files for _, _, files in os.walk(local)) if away else os.path.isdir(os.path.dirname(local))))
     return {**found, "missing_drive": LATER.get(("drive", local), lambda: missing_drive(local)) if away else None}
 
 
