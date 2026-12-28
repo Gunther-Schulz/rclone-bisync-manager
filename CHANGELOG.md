@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A new logo: two sides, and what they have in common. The arrows in the top bar stay.
 - **First start without a config:** the window writes an example to change; its job is switched off. An existing file is never replaced.
 - **Start at login**, a box on the Program page.
 - **After an update** the window says that the version from before still runs, and restarts both on a click.
