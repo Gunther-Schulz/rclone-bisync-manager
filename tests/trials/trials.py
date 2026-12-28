@@ -306,6 +306,7 @@ def mass_delete(w):
     first = w.sync()
     w.expect(len(w.names(w.remote)) == 11, "the remote keeps everything")
     w.expect(first.returncode != 0 or w.read(f"{ROOT}/notify.log").count("\n") > 1, "the user is told")
+    w.expect("--force-bisync` deletes them" in w.read(f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log"), "the log has the way in a terminal")
     w.sync()
     w.expect(len(w.names(w.local)) == 4, "the deleted files do not come back unasked")
 

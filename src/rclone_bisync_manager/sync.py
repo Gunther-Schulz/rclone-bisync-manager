@@ -198,7 +198,7 @@ def in_words(error):
 def without_window(key, reason):
     """The way in a terminal, for the log only: a notification must not hand out a command that lifts a limit."""
     job = shlex.quote(key)
-    if "than max_delete allows" in (reason or ""):
+    if kind_of(reason) == "deletions":
         log_message(f"Without the window: put the files back; or `rclone-bisync-manager sync {job} --resync` copies them back; or "
                     f"`rclone-bisync-manager sync {job} --force-bisync` deletes them on the other side too, WITHOUT any limit.")
     elif "Every file was changed" in (reason or "") or "record of the last sync is damaged" in (reason or ""):

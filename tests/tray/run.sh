@@ -9,6 +9,7 @@ E=.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com
 [ $# -gt 0 ] || set -- $(cd "$H/cases" && ls | sed 's/\.sh$//')
 one() {
   T=$OUT/$1; mkdir -p "$T/shots" "$T/home/$E"; rm -rf "${T:?}"/{shots/*,out.txt,calls,slow,opened,tray.log,away}
+  I=.local/share/icons/hicolor/scalable/apps; mkdir -p "$T/home/$I"; cp "$SRC/desktop/rclone-bisync-manager.svg" "$T/home/$I/"     # not the installed one
   timeout ${LIMIT:-75} bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --unshare-pid --die-with-parent \
     --unshare-net --tmpfs /tmp --tmpfs /run/user --tmpfs /home --bind "$T" /tmp/t --ro-bind "$SRC" /tmp/src \
     --ro-bind "$H/bin" /tmp/rig --ro-bind "$H/cases" /tmp/cases --ro-bind "$HOME/$E" "/tmp/t/home/$E" \

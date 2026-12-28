@@ -288,3 +288,13 @@ def test_a_folder_that_is_empty_needs_no_rclone_to_say_what_comes():
     from rclone_bisync_manager import resync_plan
     plan = resync_plan.make("c:p", "/b/p", {}, [], ["b", "a"], None, "newer")
     assert plan["to_local"] == ["a", "b"] and plan["to_local_count"] == 2 and not plan["to_remote_count"] and not plan["differ_count"]
+
+
+def test_the_log_names_the_way_in_a_terminal_when_deletions_are_held_back(monkeypatch):
+    from rclone_bisync_manager import sync
+    said = []
+    monkeypatch.setattr(sync, "log_message", lambda text, *more: said.append(text))
+    sync.without_window("my photos", sync.explain('ERROR : Safety abort: too many deletes (>50%, 7 of 10) on Path2 "/l/". Run with --force'))
+    assert len(said) == 1 and "sync 'my photos' --force-bisync` deletes them" in said[0] and "--resync" in said[0]
+    sync.without_window("p", None)
+    assert len(said) == 1
