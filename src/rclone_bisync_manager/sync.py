@@ -255,6 +255,26 @@ NOTHING_YET = ("There is nothing to sync yet: the folder on the other side does 
                "into it, then press Try again; the folder on the other side is made then.")
 
 
+WAS_EMPTY = ("Both folders of this job were empty at its last sync, so rclone has no record to go by. Press Resync once; "
+             "the next planned run does it too.")
+
+
+def _was_empty(key, output, context):
+    """Did rclone stop because there was nothing on either side at the last sync, and not over a damaged record?"""
+    return "mpty prior Path" in (output or "") and (
+        context.state_store or get_sync_state_store()).sync_state.had_files.get(key) is False
+
+
+def _nothing_there(key, remote_path, local_path, context):
+    """Are both sides empty now, looked at anew? What was written down of an earlier run is not believed here."""
+    options = options_for('bisync', context, context.job)
+    try:
+        return not has_files(local_path) and not list_files(remote_path, options, lambda args: run_rclone_command(args, context))
+    except SyncError as e:
+        log_message(f"{key}: could not look whether the other side is empty: {e}")
+        return False
+
+
 def reason_of(output):
     """For a run that failed: what is the matter, or at least rclone's own words for it."""
     said = first_error(output)
@@ -525,11 +545,6 @@ def _perform(key, context):
         resync_result = status.get("resync_status", "NONE")
         bisync_result = status.get("sync_status", "NONE")
 
-        was_empty = (context.state_store or get_sync_state_store()).sync_state.had_files.get(key) is False
-        if was_empty and resync_status == "COMPLETED" and not context.dry_run:
-            # rclone's bisync fails at an empty record. Nothing can have been deleted since, so a resync does the same as a sync.
-            resync_status = "NONE"
-            (context.state_store or get_sync_state_store()).sync_state.resync_reasons.setdefault(key, "empty")
         if context.force_resync or resync_status in RESYNC_PENDING_STATES:
             log_message(f"Initiating resync for {key}. Force resync: {context.force_resync}, Resync status: {resync_status}")
             if not context.dry_run:
@@ -575,16 +590,23 @@ def _perform(key, context):
             if getattr(context, "approved", None) is not None:
                 check_approved(key, remote_path, local_path, context)
             bisync_result, bisync_code, bisync_output = bisync(key, remote_path, local_path, context)
+            was_empty = bisync_result != "COMPLETED" and _was_empty(key, bisync_output, context)
+            if was_empty and _nothing_there(key, remote_path, local_path, context):
+                log_message(f"{key}: both sides are still empty, nothing to do yet.")
+                bisync_result = "COMPLETED"
             write_status(key, sync_status=bisync_result, context=context)
             if bisync_result == "COMPLETED":
+                (context.state_store or get_sync_state_store()).remove_sync_error(local_path)
                 RETRYABLE_STREAK.pop(key, None)
 
-            reason = None if bisync_result == "COMPLETED" else explain(bisync_output)
+            # Not by itself at once: a run that brought the first files and was cut off leaves the same record, and a
+            # resync brings back what was deleted since. So it is told first, like every owed resync.
+            reason = None if bisync_result == "COMPLETED" else WAS_EMPTY if was_empty else explain(bisync_output)
             without_window(key, reason)
             if reason and "is still working" in reason:
                 log_message(f"Sync of {key} waits: {reason}")
             elif bisync_result != "COMPLETED" and (reason or bisync_code not in RESYNC_REQUIRED_EXIT_CODES):
-                tell_once(key, f"Sync of {key}: failed", reason or reason_of(bisync_output))
+                tell_once(key, f"{key}: needs a resync" if was_empty else f"Sync of {key}: failed", reason or reason_of(bisync_output))
 
             if bisync_result != "COMPLETED" and bisync_code in RESYNC_REQUIRED_EXIT_CODES:
                 verdict = resync_verdict(bisync_output)
@@ -599,7 +621,8 @@ def _perform(key, context):
                     )
                     resync_result = "FAILED"
                     if not context.dry_run:
-                        (context.state_store or get_sync_state_store()).sync_state.resync_reasons[key] = resync_reason(bisync_output)
+                        (context.state_store or get_sync_state_store()).sync_state.resync_reasons[key] = (
+                            "broken" if resync_reason(bisync_output) == "empty" and not was_empty else resync_reason(bisync_output))
                     write_status(key, resync_status=resync_result, context=context)
                     if not reason and not context.dry_run:
                         from rclone_bisync_manager.tray_text import WHY
@@ -693,7 +716,7 @@ def bisync(key, remote_path, local_path, context):
 
     sync_result = handle_rclone_exit_code(
         result.returncode, local_path, "Bisync", store=context.state_store or get_sync_state_store(),
-        reason=reason_of(output),
+        reason=WAS_EMPTY if result.returncode and _was_empty(context.job_key, output, context) else reason_of(output),
     )
     log_message(f"Bisync status for {local_path}: {sync_result}")
     if watch and sync_result == "COMPLETED":

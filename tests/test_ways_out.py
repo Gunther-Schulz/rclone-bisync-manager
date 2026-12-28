@@ -510,3 +510,12 @@ def test_rclone_that_was_ended_gives_no_success_as_the_reason():
     from rclone_bisync_manager import sync
     assert "ended from outside" in sync.reason_of("2026/12/28 11:00:00 INFO  : n0: Copied (new)\n")
     assert "went wrong" in sync.reason_of("went wrong\n") and "limit" in sync.reason_of("INFO  : x\n2026/12/28 11:00:00 NOTICE: limit\n")
+
+
+def test_sync_all_leaves_out_what_would_bring_deleted_files_back():
+    ok = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED"}
+    owes = {**ok, sp.RESYNC_STATUS: "NONE", sp.RESYNC_REASON: "filters"}
+    runs, out = t.for_sync_all({sp.SYNC_JOBS: {"a": ok, "b": owes, "c": {sp.SYNC_STATUS: "NONE", sp.RESYNC_STATUS: "NONE"}, "d": {**owes, sp.DRY_RUN: True}}})
+    assert sorted(runs) == ["a", "c", "d"] and out == ["b"]
+    q = t.left_out(3, 4, out)
+    assert q.title.startswith("3 of 4 jobs run now") and q.text.startswith("b needs a resync first") and not q.yes

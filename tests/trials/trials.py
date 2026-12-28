@@ -764,6 +764,7 @@ def told_as_it_was(w):
     for side in (w.local, w.remote): os.makedirs(side, exist_ok=True)
     w.daemon(); go(); w.expect(go()[0].startswith("In sync") and not told(), "both folders empty: nothing to say")
     for i in range(10): w.want(f"f{i:02}", w.put(w.local, f"f{i:02}", f"f{i:02} original", i))
+    c = go(); w.expect("resync" in c[0].lower() and "were empty" in told() + c[1] and not w.names(w.remote), "the first files: says why it needs a resync once")
     w.expect(go()[0].startswith("In sync") and w.names(w.local) == w.names(w.remote) and len(w.names(w.local)) == 10, "the first files are carried over")
     for n in ("f01", "f02", "f03", "f04"): w.wanted.pop(n)
     for n in ("f01", "f02", "f03", "f04"): w.both_changed(n)

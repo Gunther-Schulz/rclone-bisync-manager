@@ -509,6 +509,8 @@ rclone-bisync-manager-tray [options]
 
 ***Pause all until…*** (Jobs page and icon menu): 1 hour from now, tomorrow at 6, or until you resume: no job starts by itself. A sync that is running finishes, and what you ask for (*Sync now*, `add-sync`) runs. Afterwards each job that was due meanwhile runs once. A restart of the daemon or the computer does not end the pause.
 
+***Sync all now*** leaves out a job that needs a resync and names it, because a resync brings deleted files back; the job's next planned run still does it by itself.
+
 ***Resync*:** *Show what it does…* (or *More → Resync…*) says why a resync is needed, or that it is not; which files differ, with both versions and the one that stays; and which files are copied to which side. Deleted files come back by a resync, and a renamed one is there under both names. While rclone's record of the last sync is there, the window names these files; without it, nobody can tell them from new ones. You choose which version wins. The look is a dry run of rclone and changes nothing; it takes about as long as a sync in which nothing has changed.
 
 *Delete them on the other side too* never uses `--force`: it allows the deletions you were shown and no others. If more files are missing when the run starts, nothing is deleted.

@@ -15,7 +15,7 @@ from rclone_bisync_manager import tray_link, tray_text
 from rclone_bisync_manager import autostart, relogin, starter
 from rclone_bisync_manager.config import get_default_config_file
 from rclone_bisync_manager.daemon_client import (
-    request_pause, request_preview, request_reload, request_resume, request_run, request_stop, request_stop_run)
+    request_pause, request_preview, request_reload, request_resume, request_run, request_status, request_stop, request_stop_run)
 from rclone_bisync_manager.logging_utils import log_message, set_config, setup_loggers
 from rclone_bisync_manager.tray_watch import DaemonWatch, living_daemon, open_path, open_versions
 
@@ -442,12 +442,16 @@ def run(args):
             self.background(work)
 
         def sync_all(self):
-            keys = [j.key for j in tray_text.jobs_of(self.watch.status)]
-
             def work():
+                status = request_status() or self.watch.status          # as it is now, not as it was at the last look
+                keys, out = tray_text.for_sync_all(status)
                 answers = {k: request_run(k) for k in keys}
                 refused = [f"{k}: {a.get(sp.MESSAGE)}" for k, a in answers.items() if a.get(sp.STATUS) != "success"]
-                self.say(f"{len(keys) - len(refused)} of {len(keys)} jobs run now, one after another", " ".join(refused))
+                if not out:
+                    return self.say(f"{len(keys) - len(refused)} of {len(keys)} jobs run now, one after another", " ".join(refused))
+                q = tray_text.left_out(len(keys) - len(refused), len(keys) + len(out), out)
+                q.text = "\n\n".join([q.text, *refused])
+                self.later.emit(lambda: self.window.ask(q, None) if self.window.isVisible() and not self.window.isMinimized() else self.say(q.title, q.text))
             self.background(work)
 
         def pause(self, choice):

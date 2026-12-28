@@ -48,10 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Two jobs of the same name in the config:** the first was dropped without a word. It is an error now that names both lines.
 - **Files changed on both sides were announced as deleted.** Both versions had been kept.
 - Files whose names begin with "- " were missing on the Log page.
-- A job with nothing on either side is in sync, and its first file is carried over; it said that rclone's record was damaged.
+- A job with nothing on either side is in sync. With its first files it says that both folders were empty and that it needs one resync; it said that rclone's record was damaged.
 - A file that cannot be read or written is named with the reason at the first run, with a notification; before, the job only said that it needs a resync.
 - A missing exclusion file and a cloud that rclone does not know are told when the config is read, not only at the next run.
 - A filter that is added and taken out again before any run no longer leaves a resync behind.
+- ***Sync all now* leaves out jobs that need a resync** and says which: it did the resync without a question, and deleted files came back. *Sync now* at one job and the planned runs do it as before.
 - The icon warns too where a job needs a resync.
 - Where files are gone on the other side, the button says *Delete them on this computer too…*.
 - The Tab key goes through the jobs in the order in which they stand.

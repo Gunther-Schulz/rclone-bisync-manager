@@ -609,6 +609,23 @@ class Question:
     compare: dict = None        # {local, remote, conf, names}: files of which both versions can be opened
 
 
+def for_sync_all(status):
+    """(jobs to run, jobs left out). One that owes a resync would get back what was deleted: with one press for all, unseen."""
+    jobs = (status or {}).get(sp.SYNC_JOBS) or {}
+    keys = [j.key for j in jobs_of(status)]
+    out = [k for k in keys if jobs[k].get(sp.RESYNC_REASON) and not jobs[k].get(sp.DRY_RUN)]
+    return [k for k in keys if k not in out], out
+
+
+def left_out(runs, of, out):
+    """What *Sync all now* did not do, and what to do about it."""
+    one = len(out) == 1
+    return Question(f"{runs} of {of} jobs run now. {'One was' if one else f'{len(out)} were'} left out",
+                    f"{', '.join(out)} {'needs' if one else 'need'} a resync first. That brings back files deleted since the last sync, so it is not done along with "
+                    f"the others. Press \"Show what it does…\" at {'the job' if one else 'each of these jobs'} to see the files, and then Resync.\n\n"
+                    f"The next planned run does it by itself.")
+
+
 def _place(p):
     return "the system disk" if p.get("mounted_at") == "/" else f"the drive mounted at {p.get('mounted_at')}"
 
