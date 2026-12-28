@@ -606,3 +606,17 @@ def test_come_back_is_said_only_where_something_does():
     plan = {"to_local": [], "to_local_count": 0, "to_remote": ["new"], "to_remote_count": 1}
     assert not _comes_back({"here": ["a"], "here_count": 1, "there": ["a"], "there_count": 1}, plan)
     assert _comes_back({"there": ["new"], "there_count": 1}, plan) and _comes_back({"here": ["a"], "here_count": 9000}, plan)
+
+
+def test_the_icon_is_amber_while_a_file_lies_there_in_two_versions():
+    good = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.LAST_GOOD: "2026-12-28T16:42:00"}
+    twice = {**good, sp.KEPT_TWICE: [["x.conflict1", "x.conflict2"]]}
+    now = datetime(2026, 12, 28, 17, 0)
+    state = lambda **jobs: sp.status_to_display_state({sp.RUNNING: True, sp.SYNC_JOBS: jobs})
+    assert state(a=good, b=twice) == sp.DaemonState.WAITING and state(a=good, b=good) == sp.DaemonState.RUNNING
+    assert state(a={**good, sp.SYNC_STATUS: "FAILED"}, b=twice) == sp.DaemonState.SYNC_ISSUES
+    status = {sp.RUNNING: True, sp.SYNC_JOBS: {"a": good, "b": twice}}
+    views = [t.job_view(k, j, status, now) for k, j in status[sp.SYNC_JOBS].items()]
+    head = t.overall(status, views, now=now)
+    assert head == "All synced at 16:42, 1 file in two versions"
+    assert any("Sync b now" in e[0] and "1 file in two versions" in e[0] for e in t.menu(head, views) if e)

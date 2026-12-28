@@ -17,6 +17,7 @@ from rclone_bisync_manager.config import get_state_dir, options_for
 from rclone_bisync_manager.logging_utils import log_error, log_message
 
 KEEP = 20               # runs per job in which something happened
+KEEP_TWICE = 100        # and older ones up to so many, while a file of theirs still lies there in two versions
 NAMES = 5000            # changes listed per run; their number is always the whole
 WORDS = 200_000         # characters of rclone's words per run
 # What matters for a question about a run. Other options are named without their value: it may be a password.
@@ -226,10 +227,25 @@ def keep(run):
     real = [f for f in kept if f.endswith(".run")]
     if len(real) >= KEEP:
         for f in kept[:kept.index(real[-KEEP])]:
+            if f in real[-KEEP_TWICE:] and any(_lie_there(names, run["local"]) for names in _conflicts(f)):
+                continue        # else the icon turns green over it, and nobody can say any more which version is from where
             os.unlink(f)
 
 
 _TWICE = {}      # folder of a job: (its kept runs, the conflict copies in them, one tuple per file)
+
+
+def _conflicts(path):
+    """The conflict copies a run made: one tuple of names per file."""
+    pairs = {}
+    for what, _, name in (read(path) or {}).get("changes") or ():
+        if what == "conflict":
+            pairs.setdefault(re.sub(r"\d+$", "", name), set()).add(name)
+    return {tuple(sorted(names)) for names in pairs.values()}
+
+
+def _lie_there(names, local):
+    return all(os.path.lexists(os.path.join(local, n)) for n in names)
 
 
 def kept_twice(key, local):
@@ -239,15 +255,8 @@ def kept_twice(key, local):
     place = folder(key)
     now = files(place)
     if _TWICE.get(place, (None,))[0] != now:
-        found = set()
-        for path in now:
-            pairs = {}
-            for what, _, name in (read(path) or {}).get("changes") or ():
-                if what == "conflict":
-                    pairs.setdefault(re.sub(r"\d+$", "", name), set()).add(name)
-            found |= {tuple(sorted(names)) for names in pairs.values()}
-        _TWICE[place] = (now, sorted(found))
-    return [list(names) for names in _TWICE[place][1] if all(os.path.lexists(os.path.join(local, n)) for n in names)]
+        _TWICE[place] = (now, sorted(set().union(*map(_conflicts, now))))
+    return [list(names) for names in _TWICE[place][1] if _lie_there(names, local)]
 
 
 _GONE = {}       # folder of a job: (its kept runs, what the newest one that deleted files did)

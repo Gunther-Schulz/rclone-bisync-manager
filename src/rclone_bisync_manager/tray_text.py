@@ -320,7 +320,8 @@ def _at_rest(key, job, status, now):
         if one:
             view.text += (f"One version kept the name, the other lies beside it: {some(one)}. Delete "
                           f"{'that' if len(one) == 1 else 'those'} once you have looked. ")
-        view.text += "The Log page says which one is from where."
+        view.text += ("Until then the icon is amber; if you do it on the other side, until the next run. "
+                      "The Log page says which one is from where.")
         view.actions.append(("folder", "Open folder"))
     if view.state == "ok":
         _what_else(view, job, now)
@@ -487,6 +488,9 @@ def overall(status, jobs, starting=False, silent=None, now=None, fresh=False):
         return "Nothing is set up yet"
     held = sum(j.state == "queue" and j.held for j in jobs)
     first = _parts(status, jobs, starting, silent, now)[0]
+    twice = sum(j.twice for j in jobs)
+    if twice and first.startswith("All synced"):        # why the icon is amber
+        return f"{first}, {files(twice)} in two versions"
     return ("1 job goes on by itself" if held == 1 else f"{held} jobs go on by themselves") if held and ": " in first else first
 
 

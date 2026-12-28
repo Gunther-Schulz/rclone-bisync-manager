@@ -119,6 +119,21 @@ def test_the_loser_beside_the_file_and_the_same_again_later(tmp_path):
     assert runs.kept_twice("j", str(tmp_path)) == [["a.conflict2"]]
 
 
+def test_a_run_is_kept_as_long_as_its_file_lies_there_in_two_versions(tmp_path):
+    def run(n, changes):
+        at = f"2026-12-27T{n // 60:02}:{n % 60:02}:00"
+        runs.keep({"job": "j", "kind": "sync", "started": at, "ended": at, "result": "ok", "error": None, "count": 1, "words": "",
+                   "named": True, "local": str(tmp_path), "remote": "", "changes": changes})
+    (tmp_path / "a.conflict1").write_text("x")
+    run(0, [["conflict", "local", "a.conflict1"]])
+    for n in range(1, 31):
+        run(n, [["new", "local", str(n)]])
+    assert runs.kept_twice("j", str(tmp_path)) == [["a.conflict1"]] and len(runs.files(runs.folder("j"))) == runs.KEEP + 1
+    (tmp_path / "a.conflict1").rename(tmp_path / "a of the office")
+    run(31, [["new", "local", "x"]])
+    assert runs.kept_twice("j", str(tmp_path)) == [] and len(runs.files(runs.folder("j"))) == runs.KEEP
+
+
 class Waits:
     """A remote as rclone would describe it, for wait_for_a_choice."""
 

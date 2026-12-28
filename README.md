@@ -537,7 +537,7 @@ A sign stands in the middle only where something is held or needs you.
 | blue | none | a sync is running |
 | yellow, purple | none | starting, stopping |
 | red | ! | a job needs you |
-| amber | … | a job waits for its next try, was not synced yet, or no job is set up |
+| amber | … | a job waits for its next try, was not synced yet, or has a file in two versions; or no job is set up |
 | amber | ? | the config file was changed and not read again yet, or has an error and the settings from before go on |
 | gray | ‖ | paused, no job starts by itself |
 | gray | × | the daemon is not running |

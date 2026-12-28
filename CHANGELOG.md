@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A file changed on both sides** is told by a notification, with the names of both versions.
+- **A file changed on both sides** is told by a notification, with the names of both versions, and the icon is amber until one of the two is renamed or gone.
 - **A failure is shown only for the folders it happened with.** After a corrected config a job still showed the old one, also that the right folder was empty.
 - **Warnings about the config reach the window**, not only the log: after a reload and on the Program page. New among them: two jobs with a folder in common.
 - A schedule with six parts is an error; the sixth was taken for seconds, and the job ran each second.

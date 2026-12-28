@@ -91,7 +91,7 @@ class DaemonState(enum.Enum):
     SHUTTING_DOWN = "shutting_down"
     SYNC_ISSUES = "sync_issues"
     PAUSED = "paused"
-    WAITING = "waiting"         # a job is not synced now, and goes on by itself
+    WAITING = "waiting"         # a job is not synced now and goes on by itself, or has a file in two versions
     CONFIG_INVALID = "config_invalid"
     CONFIG_CHANGED = "config_changed"
     LIMBO = "limbo"
@@ -154,7 +154,7 @@ def status_to_display_state(status: StatusResponse | None, daemon_start_error: s
         return DaemonState.PAUSED
     if status.get(CONFIG_CHANGED_ON_DISK) or status.get(CONFIG_REFUSED):
         return DaemonState.CONFIG_CHANGED
-    if any(goes_on_soon(job) or job.get(MOVED) or job.get(DRY_RUN) or job.get(RESYNC_STATUS, "NONE") in ("NONE", "IN_PROGRESS") for job in (status.get(SYNC_JOBS) or {}).values()):
+    if any(goes_on_soon(job) or job.get(KEPT_TWICE) or job.get(MOVED) or job.get(DRY_RUN) or job.get(RESYNC_STATUS, "NONE") in ("NONE", "IN_PROGRESS") for job in (status.get(SYNC_JOBS) or {}).values()):
         return DaemonState.WAITING
     if SYNC_JOBS in status and not status[SYNC_JOBS]:       # nothing to sync yet
         return DaemonState.WAITING
