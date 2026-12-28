@@ -74,12 +74,16 @@ class DaemonWatch:
             if problem and str(problem).strip():
                 self.start_error = str(problem).strip()
 
+    def fresh(self):
+        """Nothing is set up yet: no fault."""
+        return not self.status and "Configuration file not found" in (self.start_error or "")
+
     def state(self):
         if not self.known:
             return DaemonState.INITIAL
         if self.starting and not self.status:
             return DaemonState.STARTING
-        state = status_to_display_state(self.status, None if self.status else self.start_error)
+        state = status_to_display_state(self.status, None if self.status or self.fresh() else self.start_error)
         if state == DaemonState.RUNNING and time.monotonic() < self._sync_until:
             return DaemonState.SYNCING
         return state
@@ -124,14 +128,14 @@ class DaemonWatch:
 
 def start_problem(said):
     """What the user needs of what the start command printed: its last error, without the steps before it."""
-    lines = list(dict.fromkeys(line for line in said.splitlines() if line.strip()))
+    lines = [line for line in said.splitlines() if line.strip()]
     for start in ("Error starting daemon: ", "Error loading configuration: ", "Configuration error: "):
         at = next((i for i, line in enumerate(lines) if line.startswith(start)), None)
         if at is not None:
             lines[at] = lines[at][len(start):].removeprefix("Error: ")
             end = next((i for i, line in enumerate(lines) if i > at and line.startswith(("Full traceback", "Traceback", "Error "))), None)
-            return "\n".join(lines[at:end][:15])
-    return "\n".join(lines[-15:])
+            return "\n".join(list(dict.fromkeys(lines[at:end]))[:15])       # all of them: the log lines before say the same
+    return "\n".join(list(dict.fromkeys(lines))[-15:])
 
 
 def living_daemon():

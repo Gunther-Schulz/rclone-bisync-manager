@@ -195,6 +195,7 @@ def run(args):
             self.watch = DaemonWatch(args.config)
             self.last_status = None
             self.told_gone = self.stopped = False
+            self.asked = {}         # job: (its last run, its title) when a run of it was asked for here
             self.window = None
             self.away_since = None
             self.menu_spec, self.sync_since = None, {}
@@ -240,6 +241,7 @@ def run(args):
             status = self.watch.status
             if self.last_status and not status and not self.told_gone and not self.watch.starting:
                 self.told_gone = True
+                self.window.statusBar().clearMessage()      # what it was about to do
                 if self.watch.silent:
                     self.say("The daemon does not answer", "Nothing new is shown until it does.", in_window=False)
                 elif not self.stopped and not self.last_status.get(sp.SHUTTING_DOWN):
@@ -249,11 +251,11 @@ def run(args):
             self.last_status = status or self.last_status
             jobs = tray_text.jobs_of(status)
             self.notes.keep_true({j.key for j in jobs if j.state in tray_text.NEEDS_USER}, {j.key for j in jobs if j.state == "ok"})
-            headline = tray_text.overall(status, jobs, self.watch.starting, self.watch.silent)
+            headline = tray_text.overall(status, jobs, self.watch.starting, self.watch.silent, fresh=self.watch.fresh())
             self.tray.setIcon(self.icon())
             self.tray.setToolTip(headline)
             spec = tray_text.menu(headline, jobs, bool((status or {}).get(sp.PAUSED)), bool(status),
-                                  not status and not self.watch.starting and not self.watch.silent)
+                                  not status and not self.watch.starting and not self.watch.silent and not self.watch.fresh())
             if spec != self.menu_spec:
                 # Someone may be reading the menu: where only words change, the lines stay and none is built anew.
                 same = self.menu_spec is not None and menu_shape(spec) == menu_shape(self.menu_spec)
@@ -267,6 +269,26 @@ def run(args):
                 syncs = {e[2] for e in spec if e and e[1] == "run"}
                 self.sync_since = {k: self.sync_since.get(k, time.monotonic()) for k in syncs}
             self.window.show_status(self.watch, jobs, has_icon, afresh)
+            self._tell_outcome(status, jobs)
+
+        @staticmethod
+        def _last_run(status, key):
+            job = ((status or {}).get(sp.SYNC_JOBS) or {}).get(key) or {}
+            return job.get(sp.LAST_SYNC), (job.get(sp.JOB_ERROR) or {}).get("timestamp")
+
+        def _tell_outcome(self, status, jobs):
+            """Of the runs that were asked for here: a job that stands as it stood before would look as if nothing had happened."""
+            views = {j.key: j for j in jobs}
+            for key, (before, title) in list(self.asked.items()) if status else ():
+                view = views.get(key)
+                if view and (status.get(sp.CURRENTLY_SYNCING) == key or key in (status.get(sp.QUEUED_PATHS) or ()) or self._last_run(status, key) == before):
+                    continue
+                self.asked.pop(key, None)
+                if not view or not self.window.isVisible():
+                    continue
+                self.window.statusBar().showMessage(f"{key} has run{', and nothing has changed' if view.title == title and view.state != 'ok' else ''}. {view.title}", 15000)
+                if title is not None and view.state in tray_text.NEEDS_USER and self.window.tabs.currentIndex() == 0:
+                    self.window.show_job(key)
 
         def new_look(self):
             """Dark, light or another text size: the window is built anew, since sizes and colours were computed."""
@@ -332,6 +354,8 @@ def run(args):
             w.activateWindow()
             if job:
                 w.show_job(job)
+            else:
+                w.show_notice()
 
         def window_closed(self):
             if self.has_icon:
@@ -363,8 +387,11 @@ def run(args):
             or shows it anyway."""
             def show():
                 if self.window.isVisible() and not self.window.isMinimized():
-                    self.window.statusBar().showMessage(
-                        " ".join(f"{title}. {text}".splitlines()) if text and in_window else title, 15000)
+                    bar, line = self.window.statusBar(), " ".join(f"{title}. {text}".splitlines()) if text and in_window else title
+                    if text and in_window and self.window.question is None and bar.fontMetrics().horizontalAdvance(line) > bar.width() - 30:
+                        self.window.ask(tray_text.Question(title, text), None)      # the line at the foot would cut it off
+                    else:
+                        bar.showMessage(line, 15000)
                 else:
                     threading.Thread(target=self.notes.show, args=(title, text), daemon=True).start()
             self.later.emit(show)
@@ -387,7 +414,12 @@ def run(args):
             threading.Thread(target=work, args=a, daemon=True).start()
 
         def _ask_for(self, key, **request):
+            title = next((j.title for j in tray_text.jobs_of(self.watch.status) if j.key == key), "")
+            before = self._last_run(self.watch.status, key), title
             answer = request_run(key, **request)
+            if answer.get(sp.STATUS) == "success":
+                self.asked.pop(key, None)
+                self.asked[key] = before
             good = answer.get(sp.STATUS) == "success"
             self.say(answer.get(sp.MESSAGE) if good else f"{key} was not started", "" if good else answer.get(sp.MESSAGE))
             self.watch.look()
@@ -445,7 +477,9 @@ def run(args):
             def work():
                 status = request_status() or self.watch.status          # as it is now, not as it was at the last look
                 keys, out = tray_text.for_sync_all(status)
+                before = {k: (self._last_run(status, k), None) for k in keys}
                 answers = {k: request_run(k) for k in keys}
+                self.asked = {k: b for k, b in before.items() if answers[k].get(sp.STATUS) == "success"}
                 refused = [f"{k}: {a.get(sp.MESSAGE)}" for k, a in answers.items() if a.get(sp.STATUS) != "success"]
                 if not out:
                     return self.say(f"{len(keys) - len(refused)} of {len(keys)} jobs run now, one after another", " ".join(refused))
@@ -474,7 +508,7 @@ def run(args):
 
             def work():
                 problem = self.watch.start()
-                if problem:
+                if problem and not self.watch.fresh():      # that the window says by itself
                     log_message(f"Daemon failed to start: {problem}", level=logging.ERROR)
                     self.say("The daemon could not start", problem[:300], in_window=False)
                 self.later.emit(self.refresh)
@@ -497,10 +531,13 @@ def run(args):
             def work():
                 answer = request_reload() or {sp.MESSAGE: "The daemon is not running."}
                 good = answer.get(sp.STATUS) == "success"
-                self.say("The config file was read again" if good else "The config file was not taken over",
-                         "" if good else answer.get(sp.MESSAGE), in_window=not on_jobs)
                 self.watch.look()
+                warned = "\n\n".join((self.watch.status or {}).get(sp.CONFIG_WARNINGS) or ()) if good else ""
+                self.say("The config file was read again" if good else "The config file was not taken over",
+                         warned if good else answer.get(sp.MESSAGE), in_window=good or not on_jobs)
                 self.later.emit(self.refresh)
+                if not good:
+                    self.later.emit(lambda: self.window.show_notice())
             self.background(work)
 
         def config_file(self):

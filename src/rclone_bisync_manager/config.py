@@ -169,6 +169,8 @@ class SyncJobConfig(OptionsValidatorMixin):
         if v is None or (isinstance(v, str) and not v.strip()):
             return None
         try:
+            if len(v.split()) > 5:      # croniter takes a sixth one for seconds: a run each second
+                raise ValueError
             croniter(v)
         except ValueError as e:
             raise ValueError(
@@ -364,6 +366,7 @@ class Config:
         self.default_config_file = os.path.join(
             _xdg_base('XDG_CONFIG_HOME', '~/.config'), 'rclone-bisync-manager', 'config.yaml')
         self.config_file = self.default_config_file
+        self.warnings = []
         self._config = None
         self.args = None
         self._init_file_paths()
@@ -435,8 +438,11 @@ class Config:
             mark = getattr(e, "problem_mark", None)      # in one line: a start that fails tells only that
             said = ", ".join(x for x in (getattr(e, "context", None), getattr(e, "problem", None)) if x) or str(e)
             line = raw.decode("utf-8", errors="replace").splitlines()[mark.line:mark.line + 1] if mark else []
+            tab = "'\\t'" in said
+            if tab:
+                said = "there is a tab in this line. Put spaces in its place"
             error_message = (f"The config file cannot be read{f', line {mark.line + 1}' if mark else ''}"
-                             f"{f' ({line[0].strip()[:80]})' if line and line[0].strip() else ''}: {said}. Often the line before it is the wrong one.")
+                             f"{f' ({line[0].strip()[:80]})' if line and line[0].strip() else ''}: {said}." + ("" if tab else " Often the line before it is the wrong one."))
             log_error(error_message)
             raise ValueError(error_message)
 
@@ -448,6 +454,7 @@ class Config:
         if not isinstance(config_data, dict):
             raise ValueError(f"The config file holds no settings, but only: {str(config_data)[:80]}")
 
+        self.warnings, before = [], self.warnings
         # Before the merge: the command line sets the same keys.
         self._warn_about_dead_options(config_data)
 
@@ -465,12 +472,14 @@ class Config:
             self.log_rotation_max_mb = getattr(self._config, "log_rotation_max_mb", None)
             self.log_rotation_backup_count = getattr(self._config, "log_rotation_backup_count", None)
         except ValidationError as e:
+            self.warnings = before          # of the settings that go on
             error_message = self._format_validation_errors(e)
             log_error(f"Configuration on disk is invalid: {error_message}")
             raise ValueError(error_message)
 
         self.in_force = raw.decode('utf-8', errors='replace')
         self._warn_about_crossing_filters()
+        self._warn_about_shared_folders()
         self._populate_status_file_paths()
         self._update_internal_fields(args)
 
@@ -500,8 +509,7 @@ class Config:
             for option, instead in (('force_resync', f"`sync {key} --resync`"),
                                     ('force_operation', f"`sync {key} --force-bisync`")):
                 if isinstance(job, dict) and job.get(option):
-                    log_message(f"Job {key}: `{option}` in the config does nothing; use {instead} for a single run.",
-                                logging.WARNING)
+                    self._warn(f"Job {key}: `{option}` in the config does nothing; use {instead} for a single run.")
 
     def _warn_about_crossing_filters(self):
         c = self._config
@@ -509,10 +517,29 @@ class Config:
             found = crossing_filters(c.rclone_options, c.bisync_options, c.resync_options,
                                      job.rclone_options, job.bisync_options, job.resync_options)
             if found:
-                log_message(
+                self._warn(
                     f"Job {key} filters by {', '.join(found)}. A file that crosses such a limit (or has the marker file on one side only) counts as "
                     f"deleted for rclone: it can be deleted on the other side, or be overwritten by the other "
-                    f"side's version. Filter by name (exclude) where you can.", logging.WARNING)
+                    f"side's version. Filter by name (exclude) where you can.")
+
+    def _warn(self, text):
+        self.warnings.append(text)
+        log_message(text, logging.WARNING)
+
+    def _warn_about_shared_folders(self):
+        """Two jobs with one folder in common: the files of the one get into the other."""
+        c, seen = self._config, []
+        for key, job in c.sync_jobs.items():
+            if not job.active:
+                continue
+            here = os.path.normpath(os.path.join(str(c.local_base_path), job.local)) + "/"
+            there = f"{job.rclone_remote}:" + (os.path.normpath(job.remote).lstrip("./") + "/").lstrip("/")
+            for other, its_here, its_there in seen:
+                for mine, its in ((here, its_here), (there, its_there)):
+                    if mine.startswith(its) or its.startswith(mine):
+                        self._warn(f"The jobs {other} and {key} have a folder in common: " + (mine[:-1] or mine) + (f" and {its[:-1] or its}, one inside the other" if mine != its else "")
+                                   + ". The files of one get into the other job too. Give each job folders of its own.")
+            seen.append((key, here, there))
 
     def _merge_cli_args(self, config_data, args):
         # -d can only turn dry-run ON. Assigning it unconditionally overwrote `dry_run: true`

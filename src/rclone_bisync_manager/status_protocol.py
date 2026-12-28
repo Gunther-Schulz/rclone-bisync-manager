@@ -16,6 +16,7 @@ CURRENTLY_SYNCING = "currently_syncing"
 QUEUED_PATHS = "queued_paths"
 PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed, still: seconds without a change}
 PAUSED = "paused"          # {since, until (None: until somebody resumes)}, or None
+CONFIG_WARNINGS = "config_warnings"    # what is valid in the file, but perhaps not meant so
 CONFIG_REFUSED = "config_refused"      # {error, changes}: the file has an error, the settings from before still run
 CONFIG_CHANGED_ON_DISK = "config_changed_on_disk"
 CONFIG_FILE_LOCATION = "config_file_location"
@@ -67,6 +68,7 @@ class StatusResponse(TypedDict, total=False):
     paused: Optional[dict]
     progress: Optional[dict]
     config_refused: Optional[dict]
+    config_warnings: list
     config_changed_on_disk: bool
     config_file_location: str
     log_file_location: str | None
@@ -97,9 +99,14 @@ class DaemonState(enum.Enum):
     FAILED = "failed"
 
 
+def is_back(job):
+    """A folder that was away is there again, and the next planned run goes on."""
+    return bool((job.get(JOB_ERROR) or {}).get("back") and job.get(NEXT_RUN) and not job.get(RESYNC_REASON))
+
+
 def goes_on_soon(job):
     """The job goes on by itself soon: an earlier rclone of it still works or has just ended, or it is tried again."""
-    return bool(job.get(RETRY_AT) or job.get(CUT_OFF) and not job.get(JOB_ERROR)) or (((job.get(JOB_ERROR) or {}).get("lock") or {}).get("state") or "unknown") != "unknown"
+    return bool(job.get(RETRY_AT) or is_back(job) or job.get(CUT_OFF) and not job.get(JOB_ERROR)) or (((job.get(JOB_ERROR) or {}).get("lock") or {}).get("state") or "unknown") != "unknown"
 
 
 def _has_sync_issues(status: StatusResponse | None) -> bool:
@@ -148,6 +155,8 @@ def status_to_display_state(status: StatusResponse | None, daemon_start_error: s
     if status.get(CONFIG_CHANGED_ON_DISK) or status.get(CONFIG_REFUSED):
         return DaemonState.CONFIG_CHANGED
     if any(goes_on_soon(job) or job.get(MOVED) or job.get(DRY_RUN) or job.get(RESYNC_STATUS, "NONE") in ("NONE", "IN_PROGRESS") for job in (status.get(SYNC_JOBS) or {}).values()):
+        return DaemonState.WAITING
+    if SYNC_JOBS in status and not status[SYNC_JOBS]:       # nothing to sync yet
         return DaemonState.WAITING
     if status.get(RUNNING, False):
         return DaemonState.RUNNING

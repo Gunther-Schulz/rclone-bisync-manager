@@ -31,6 +31,7 @@ _ON = re.compile(r"^- Path([12])\s+(Do queued copies to|Resync is copying files 
                  r"\s+- (.*)$")
 _BOTH = re.compile(r"^- WARNING\s+New or changed in both paths\s+- (.*)$")
 _COPIED = re.compile(r"^(.*): (?:Multi-thread )?Copied \(([^()]*(?:\([^()]*\))?[^()]*)\)(?: to: .*)?$")
+_LINK = re.compile(r"^(.*): Can't follow symlink without")
 _MOVED = re.compile(r"^(.*): Moved \(server-side\)(?: to: .*)?$|^(.*): Moved into backup dir$")
 _DELETED = re.compile(r"^(.*): Deleted$")
 _LISTED = re.compile(r"^Checks:.*\bListed (\d+)")
@@ -45,6 +46,7 @@ class Words:
         self.changes, self.count, self.counts = [], 0, {}      # counts: of each kind and side, "new local"
         self.queued = self.copied = self.listed = 0
         self.started = self.failed_lines = False
+        self.links = []         # left out by rclone
         self._side, self._roots, self._moved, self._seen = None, {}, set(), set()
 
     def _name(self, path):
@@ -84,6 +86,11 @@ class Words:
         if sides:
             self.started = True
             self._roots = {"remote": sides[1], "local": sides[2]}
+            return
+        m = _LINK.match(said)
+        if m:
+            if m[1] not in self.links and len(self.links) < 100:
+                self.links.append(m[1])
             return
         if self._side is None:
             return
@@ -204,7 +211,7 @@ def keep(run):
     if run["result"] == "ok" and not run["count"] and run["kind"] == "sync":
         before = read(last) if last and last.endswith(".quiet") else None
         entry = {k: run[k] for k in ("job", "started", "ended", "local", "remote", "named")}
-        entry["dry"] = bool(run.get("dry"))
+        entry["dry"], entry["links"] = bool(run.get("dry")), run.get("links") or []
         if before and bool(before.get("dry")) != entry["dry"]:
             before = None
         if before:
@@ -385,7 +392,7 @@ class Recorder:
         now = (w.copied, w.queued, w.listed)
         if now != self.moved[0]:
             self.moved = (now, time.monotonic())
-        return {"kind": self.kind, "copied": w.copied, "queued": w.queued, "listed": w.listed, "still": int(time.monotonic() - self.moved[1])}
+        return {"kind": self.kind, "copied": w.copied, "queued": w.queued, "listed": w.listed, "copying": w._side is not None, "still": int(time.monotonic() - self.moved[1])}
 
     def end(self, result, error=None):
         self.catch_up()
@@ -394,7 +401,7 @@ class Recorder:
             text = "".join(self.text)
             keep({"job": self.key, "kind": self.kind, "started": self.started.isoformat(),
                   "ended": datetime.now().isoformat(), "result": result, "error": error, "changes": self.words.changes,
-                  "count": self.words.count, "counts": self.words.counts, "words": _shortened(text), "named": self.shown is not False,
+                  "count": self.words.count, "counts": self.words.counts, "links": self.words.links, "words": _shortened(text), "named": self.shown is not False,
                   "rclone": subprocess_executor.rclone_seen, "resync": self.resync, **self.about})
         self._safely(act)
         self._clean_up()

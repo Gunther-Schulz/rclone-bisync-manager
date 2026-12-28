@@ -151,6 +151,6 @@ def test_force_options_in_the_config_are_said_to_do_nothing(monkeypatch):
     from rclone_bisync_manager import config
     said = []
     monkeypatch.setattr(config, "log_message", lambda text, *a: said.append(text))
-    config.Config._warn_about_dead_options(None, {"sync_jobs": {"a": {"force_resync": True, "force_operation": False}, "b": None}})
-    config.Config._warn_about_dead_options(None, None)
+    config.Config._warn_about_dead_options(config.Config(), {"sync_jobs": {"a": {"force_resync": True, "force_operation": False}, "b": None}})
+    config.Config._warn_about_dead_options(config.Config(), None)
     assert len(said) == 1 and "force_resync" in said[0] and "does nothing" in said[0]

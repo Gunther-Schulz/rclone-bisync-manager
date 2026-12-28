@@ -228,7 +228,9 @@ def explain(output):
                 f"So nothing was deleted on the other side, and the job waits for you. The window shows the files "
                 f"and asks what to do.")
     if "all files were changed" in text:
-        return ("Every file was changed on one side since the last sync, or got another date. rclone stops then, in case a wrong folder is "
+        side = re.search(r"all files were changed on Path([12])", text)
+        where = {"1": "on the remote", "2": "on this computer"}[side[1]] if side else "on one side"
+        return (f"Every file was changed {where} since the last sync, or got another date. rclone stops then, in case a wrong folder is "
                 "there. Nothing was changed. The window shows the files and asks what to do.")
     if "mpty prior Path" in text and RESYNC_REQUIRED_MARKER not in text:
         return "rclone's record of the last sync is damaged: a run was cut off while it was written. The job needs a resync."
@@ -397,6 +399,8 @@ def perform_sync_operations(key, context=None):
     SAID.discard(key)
     earlier = _recorded_error(context)
     recorder = runs.begin(key, context) if context is not None else None
+    if context is not None:
+        (context.state_store or get_sync_state_store()).remotes[os.path.join(context.local_base_path, context.job.local)] = _remote(context)
     good = False
     note_run(key, context, begins=True)
     try:
@@ -584,7 +588,9 @@ def _perform(key, context):
                     bisync_result, _, _ = bisync(key, remote_path, local_path, context)
                 write_status(key, sync_status=bisync_result, context=context)
             else:
-                error_msg = f"Resync failed for {key}. It will be retried on the next run."
+                why = (context.state_store or get_sync_state_store()).sync_errors.get(local_path) if context.dry_run else None
+                error_msg = (f"The dry run of {key} did not come through: {str((why or {}).get('message')).removeprefix('stopped. ')}" if why else
+                             f"Resync failed for {key}. It will be retried on the next run.")
                 log_error(error_msg)
                 raise SyncError(error_msg)
         else:
@@ -604,6 +610,11 @@ def _perform(key, context):
             # Not by itself at once: a run that brought the first files and was cut off leaves the same record, and a
             # resync brings back what was deleted since. So it is told first, like every owed resync.
             reason = None if bisync_result == "COMPLETED" else WAS_EMPTY if was_empty else explain(bisync_output)
+            before = (context.state_store or get_sync_state_store()).sync_state.folders.get(key)
+            if bisync_code in RESYNC_REQUIRED_EXIT_CODES and before not in (None, [remote_path, local_path]) and bisync_result != "COMPLETED" \
+                    and resync_verdict(bisync_output) == "required":
+                reason = (f"The config names other folders for this job than at its last run: {local_path} and {remote_path}. If one of them is not written right, "
+                          "correct it in the config file.")
             without_window(key, reason)
             if reason and "is still working" in reason:
                 log_message(f"Sync of {key} waits: {reason}")
@@ -656,6 +667,8 @@ def _perform(key, context):
 
         if bisync_result == "COMPLETED":
             TOLD.pop(key, None)
+            if not context.dry_run:
+                report_two_versions(key)
 
         if context.dry_run:
             log_message(f"Dry run for {key}: results are not written to the sync state.")
@@ -688,12 +701,12 @@ def check_approved(key, remote_path, local_path, context):
                   *both_sides(remote_path, local_path, options, lambda args: run_rclone_command(args, context)))
     more = now.beyond(context.approved)
     if more:
-        msg = (f"Nothing was deleted: {len(more)} more file(s) are missing now than when you were asked "
+        msg = (f"Nothing was deleted: {len(more)} more {'file is' if len(more) == 1 else 'files are'} missing now than when you were asked "
                f"({_some(more)}). That is more than one run may delete. Look at it again.")
         tell_once(key, f"Sync of {key}: waiting", msg)
         raise SyncError(msg)
     context.approved_percent = now.percent()
-    log_message(f"{key}: the deletion of {len(now.here)} file(s) missing here and {len(now.there)} missing on the "
+    log_message(f"{key}: the deletion of {_n(now.here)} missing here and {len(now.there)} missing on the "
                 f"other side was approved; max_delete is {context.approved_percent} for this run.", logging.WARNING)
 
 
@@ -734,6 +747,20 @@ def watch_deletions(local_path, context):
         return None
 
 
+def report_two_versions(key):
+    """A file that was changed on both sides is gone under its own name, or the other version lies beside it. Seen from the run that is going on."""
+    from rclone_bisync_manager.tray_runs import _pairs
+    recorder = runs.CURRENT
+    if recorder is None or recorder.key != key:
+        return
+    recorder.catch_up()
+    pairs = _pairs({"changes": recorder.words.changes})
+    if pairs:
+        names = [" and ".join(sorted({name for name, _ in pair})) for pair in pairs]
+        notify_user(f"{key}: {_n(pairs)} in two versions", f"Both sides had changed {'it' if len(pairs) == 1 else 'them'}, so both versions were kept: {_some(names)}. "
+                    "Nothing is lost. The window says what to do.", key)
+
+
 def report_deletions(key, watch, approved=False):
     """Say so when a run deleted many files; the log has every name."""
     try:
@@ -748,7 +775,7 @@ def report_deletions(key, watch, approved=False):
         if names:
             log_message(f"Bisync of {key} deleted on {side}, because gone {gone}: " + ", ".join(names),
                         logging.WARNING)
-            parts.append(f"{len(names)} file(s) were gone {gone} and are now deleted on {side} too: {_some(names)}.")
+            parts.append(f"{_n(names)} {'was' if len(names) == 1 else 'were'} gone {gone} and {'is' if len(names) == 1 else 'are'} now deleted on {side} too: {_some(names)}.")
     if approved:
         notify_user(f"{key}: deleted as you said", " ".join(parts))
         return
@@ -840,10 +867,13 @@ def report_cut_off(key, local_path, context, stamp):
     final, names = settle_local(key, local_path, context, f"{stamp}-cut-off")
     if names:
         notify_user(f"Resync of {key}: an earlier one was cut off",
-                    f"It had replaced {len(names)} local file(s); previous versions kept in {final}: {_some(names)}")
+                    f"It had replaced {_n(names, 'local ')}; previous versions kept in {final}: {_some(names)}")
 
 
-def _resync_reason_of(said, first):
+def _resync_reason_of(said, first, dry=False):
+    if first and dry and "directory not found" in said:
+        return ("A dry run cannot show this first sync: the folder on the other side does not exist yet. Make it there, or do the first sync for real, which "
+                "makes it.")
     return NOTHING_YET if first and "error reading source root directory: directory not found" in said else reason_of(said)
 
 
@@ -886,7 +916,7 @@ def resync(key, remote_path, local_path, context):
     said = run_output(result, context, log_start)
     sync_result = handle_rclone_exit_code(
         result.returncode, local_path, "Resync", store=context.state_store or get_sync_state_store(),
-        reason=_resync_reason_of(said, first),
+        reason=_resync_reason_of(said, first, context.dry_run),
     )
     log_message(f"Resync status for {local_path}: {sync_result}")
 
@@ -931,7 +961,7 @@ def wait_for_a_choice(key, remote_path, local_path, context):
         plan = resync_plan.make(remote_path, local_path, options, here, there, run, RESYNC_DEFAULT_MODE)
         if plan["no_date"] != "times" or not plan["differ_count"]:
             return
-        differ = f"{plan['differ_count']} file(s) differ on the two sides ({_some([d['name'] for d in plan['differ']])})"
+        differ = f"{_n(plan['differ_count'])} {'differs' if plan['differ_count'] == 1 else 'differ'} on the two sides ({_some([d['name'] for d in plan['differ']])})"
     except SyncError as e:
         if dates is None or _shutting_down():
             if _shutting_down():
@@ -983,6 +1013,11 @@ def keep_versions(key, remote_path, local_path, context, stamp):
     return folder if names else None, hidden, str(local_backup)
 
 
+def _n(names, what=""):
+    n = names if isinstance(names, int) else len(names)
+    return f"{n} {what}{'file' if n == 1 else 'files'}"
+
+
 def _some(names):
     return ", ".join(map(printable, names[:5])) + (" ..." if len(names) > 5 else "")
 
@@ -1031,7 +1066,7 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
     own_folder = _configured(context, "backup_dir2")
     backup, replaced = (None, []) if own_folder is not None else settle_local(key, local_path, context, stamp)
     if replaced:
-        parts.append(f"{len(replaced)} local file(s) replaced; previous versions kept in {backup}: "
+        parts.append(f"{_n(replaced, 'local ')} replaced; previous versions kept in {backup}: "
                      + _some(replaced))
     elif own_folder is not None:
         parts.append(f"Replaced local files, if any, were moved to {own_folder}.")
@@ -1043,7 +1078,7 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
             log_message(f"Resync of {key} replaced remote file {printable(rel)}; previous version in {final}",
                         logging.WARNING)
         if remote_replaced:
-            parts.append(f"{len(remote_replaced)} remote file(s) replaced; previous versions kept in "
+            parts.append(f"{_n(remote_replaced, 'remote ')} replaced; previous versions kept in "
                          f"{final}: " + _some(remote_replaced))
     elif copies and os.path.isdir(copies):
         parts.append(f"The remote's versions of files that differ are kept in {copies}.")

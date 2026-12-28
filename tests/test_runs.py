@@ -157,7 +157,7 @@ def test_a_log_file_of_its_own_is_read_as_it_grows(tmp_path):
     r.before(["rclone", "bisync"])
     with open(log, "a") as f:
         f.write("".join(T + x + "\n" for x in SYNC[:10]) + "half a li")
-    assert r.progress() == {"kind": "sync", "copied": 1, "queued": 3, "listed": 0, "still": 0}
+    assert r.progress() == {"kind": "sync", "copied": 1, "queued": 3, "listed": 0, "copying": True, "still": 0}
     with open(log, "a") as f:
         f.write("ne\n" + "".join(T + x + "\n" for x in SYNC[10:]))
     r.end("ok")
@@ -196,3 +196,12 @@ def test_a_conflict_is_one_file_in_words():
     text = tray_runs.describe(r)
     assert "1 file changed on both sides" in text and "a.conflict1   (the version of nas:m)" in text
     assert "1 file copied to this computer:\n    b\n" in text and "copied to nas:m" not in text
+
+
+def test_links_that_rclone_leaves_out_are_named():
+    w = runs.Words()
+    for name in ("ld", "x/lf", "ld"):
+        w.hear(f"{T}NOTICE: {name}: Can't follow symlink without -L/--copy-links")
+    assert w.links == ["ld", "x/lf"] and not w.count
+    quiet = {"job": "a", "result": "quiet", "started": "2026-12-28T10:00:00", "ended": "2026-12-28T10:00:01", "links": w.links}
+    assert "Left out: 2 links (ld, x/lf)" in tray_runs.describe(quiet) and "Left out" not in tray_runs.describe({**quiet, "links": []})

@@ -548,3 +548,61 @@ def test_another_config_for_a_running_daemon_is_refused(monkeypatch, tmp_path):
     assert commands._other_config(a) is None
     a.command, a.config = "sync", str(tmp_path / "other")
     assert commands._other_config(a) is None
+
+
+@pytest.mark.parametrize("line, said", [("  a: {local: a, rclone_remote: c, remote: a, schedule: '54 20 * * * *'}", "has five parts"),
+                                        ("  a:\n\tlocal: a", "there is a tab in this line")])
+def test_slips_in_the_config_are_named(tmp_path, line, said):
+    c = Config()
+    c.config_file = str(tmp_path / "c.yaml")
+    (tmp_path / "c.yaml").write_text(f"local_base_path: {tmp_path}\nsync_jobs:\n{line}\n")
+    with pytest.raises(ValueError, match=said):
+        c.load_and_validate_config(SimpleNamespace(command="x"))
+
+
+def test_warnings_about_the_config_reach_the_window(tmp_path):
+    c = Config()
+    c.config_file = str(tmp_path / "c.yaml")
+    (tmp_path / "c.yaml").write_text(f"local_base_path: {tmp_path}\nsync_jobs:\n  a: {{local: x, rclone_remote: c, remote: a, rclone_options: {{max_size: 1M}}}}\n"
+                                     "  b: {local: x/sub, rclone_remote: c, remote: b}\n  d: {local: d, rclone_remote: c, remote: ''}\n"
+                                     "  idle: {local: x, rclone_remote: c, remote: a, active: false}\n  e: {local: xy, rclone_remote: k, remote: a}\n")
+    for _ in range(2):      # not twice as many at the second reading
+        c.load_and_validate_config(SimpleNamespace(command="x"))
+        said = "\n".join(c.warnings)
+        assert len(c.warnings) == 4 and "Job a filters by max_size" in said and "one inside the other" in said and " e " not in said and "idle" not in said
+
+
+def test_a_failure_belongs_to_the_folders_it_happened_with(tmp_path):
+    from rclone_bisync_manager.sync_state_store import SyncStateStore
+    store = SyncStateStore(str(tmp_path))
+    store.remotes["/b/x"] = "c:wrong"
+    store.update_sync_error("/b/x", "Sync", 1, "m")
+    assert store.error_of("/b/x", "c:wrong") and store.error_of("/b/x", "c:right") is None
+    del store.sync_errors["/b/x"]["remote"]         # written by an earlier version
+    assert store.error_of("/b/x", "c:right")
+
+
+def test_a_schedule_written_while_the_daemon_runs_has_missed_nothing():
+    from rclone_bisync_manager.status_server import _since_start
+    state = SimpleNamespace(schedules={})
+    assert _since_start(state, "a", "0 18 * * *") == "0 18 * * *" and _since_start(state, "a", "* * * * *") is None and _since_start(None, "a", "x") == "x"
+
+
+def test_a_file_in_two_versions_is_told(monkeypatch):
+    from rclone_bisync_manager import runs, sync
+    told = []
+    monkeypatch.setattr(sync, "notify_user", lambda *a: told.append(a))
+    rec = SimpleNamespace(key="a", catch_up=lambda: None, words=SimpleNamespace(changes=[["conflict", "local", "f.conflict2"], ["conflict", "remote", "f.conflict1"]]))
+    monkeypatch.setattr(runs, "CURRENT", rec)
+    sync.report_two_versions("a")
+    assert told[0][0] == "a: 1 file in two versions" and "f.conflict1 and f.conflict2" in told[0][1]
+    rec.words.changes = [["new", "local", "g"]]
+    sync.report_two_versions("a")
+    assert len(told) == 1
+
+
+def test_come_back_is_said_only_where_something_does():
+    from rclone_bisync_manager.tray_text import _comes_back
+    plan = {"to_local": [], "to_local_count": 0, "to_remote": ["new"], "to_remote_count": 1}
+    assert not _comes_back({"here": ["a"], "here_count": 1, "there": ["a"], "there_count": 1}, plan)
+    assert _comes_back({"there": ["new"], "there_count": 1}, plan) and _comes_back({"here": ["a"], "here_count": 9000}, plan)

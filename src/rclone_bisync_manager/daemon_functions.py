@@ -764,7 +764,10 @@ def stop_daemon():
         print("Daemon is shutting down. Use 'daemon status' to check progress.")
     else:
         msg = result.get(sp.MESSAGE, result) if isinstance(result, dict) else result
-        print(f"Error stopping daemon: {msg}")
+        if "Connection refused" in str(msg):
+            print("Daemon is not running: it has ended without clearing up. The next start does that.")
+        else:
+            print(f"Error stopping daemon: {msg}")
 
 
 def print_daemon_status():

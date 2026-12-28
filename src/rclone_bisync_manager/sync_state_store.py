@@ -80,6 +80,7 @@ class SyncStateStore:
     def __init__(self, cache_dir):
         self.cache_dir = cache_dir
         self.sync_state = SyncState()
+        self.remotes = {}       # local folder: the remote it is synced with now
         self.sync_errors = {}
         self._sync_errors_file = os.path.join(cache_dir, 'sync_errors.json')
 
@@ -221,9 +222,15 @@ class SyncStateStore:
             "sync_type": sync_type,
             "error_code": error_code,
             "message": message,
+            "remote": self.remotes.get(local_path),
             "timestamp": datetime.now().isoformat()
         }
         self._save_sync_errors()
+
+    def error_of(self, local_path, remote_path):
+        """What went wrong at the last run with these two folders; one with another remote says nothing about this one."""
+        error = self.sync_errors.get(local_path)
+        return None if isinstance(error, dict) and error.get("remote") not in (None, remote_path) else error
 
     def remove_sync_error(self, local_path):
         if local_path in self.sync_errors:

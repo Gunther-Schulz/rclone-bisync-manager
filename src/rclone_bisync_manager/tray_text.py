@@ -102,10 +102,14 @@ def job_view(key, job, status, now=None):
     rests: it may be over in a moment."""
     now = now or datetime.now()
     if status.get(sp.CURRENTLY_SYNCING) == key:
-        return _syncing(key, job, status, now)
-    if key in (status.get(sp.QUEUED_PATHS) or []):
-        return _queued(key, job, status, now)
-    return _dry(key, job, status, now) if job.get(sp.DRY_RUN) else _at_rest(key, job, status, now)
+        view = _syncing(key, job, status, now)
+    elif key in (status.get(sp.QUEUED_PATHS) or []):
+        view = _queued(key, job, status, now)
+    else:
+        view = _dry(key, job, status, now) if job.get(sp.DRY_RUN) else _at_rest(key, job, status, now)
+    if status.get(sp.SHUTTING_DOWN):        # it takes no wishes any more, and plans nothing
+        view.actions, view.when = [], ""
+    return view
 
 
 def _dry(key, job, status, now):
@@ -180,13 +184,25 @@ def _at_rest(key, job, status, now):
                      f"a backup; if no dates tell which one is newer, the job waits for you). Look at it before, and choose:")
         view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
         view.actions = [("resync", "Show what it does…")]
-    elif error or failed:
+        if job.get(sp.MOVED) and why == "record":
+            view.text = (f"The config names other folders for this job than at its last run: {view.local} and {view.remote}. If one of them is not written right, correct "
+                         f"it in the config file and reload. If they are right, a resync is needed: {'the next run (' + following + ') does it by itself' if following else 'the next run does it by itself'}. What is only on one "
+                         f"side is copied to the other, and where a file differs one version replaces the other (it is kept in a backup).")
+            view.actions.append(("config", "Open config file"))
+    elif failed and not error and not job.get(sp.MOVED):
+        view.state, view.title, view.short = "bad", "The last run failed", "failed"
+        view.text = ("The reason is not known here any more: the folders in the config were changed since, or this program was started anew. Try again runs the "
+                     "job with the settings as they are now. The Log page has that run.")
+        view.when = ", ".join(x for x in (f"failed {tried}" if tried else "", f"last good run {good}" if good else "", plan) if x)
+        view.actions = [("run", "Try again")]
+    elif error:
         kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
         view.text = _said(error) or "The log says more."
+        waits = sp.is_back(job)
         word = "failed" if kind != "empty" and _KINDS.get(kind, _KINDS["other"])[1].startswith("Failed") else "stopped"
         view.when = ", ".join(x for x in (f"{word} {when((error or {}).get('timestamp'), now) or tried}",
                                           f"last good run {good}" if good else
-                                          "no good run yet" if job.get(sp.RESYNC_STATUS, "NONE") == "NONE" else "", plan) if x)
+                                          "no good run yet" if job.get(sp.RESYNC_STATUS, "NONE") == "NONE" else "", "" if job.get(sp.RETRY_AT) else plan) if x)
         if error and error.get("live"):         # not of a run: seen in the config
             view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
         view.actions = [("run", "Try again")]
@@ -195,7 +211,7 @@ def _at_rest(key, job, status, now):
             place = view.local if here else job.get(sp.REMOTE)
             view.state = "wait"
             if error.get("back"):
-                return _is_back(view, plan)
+                return _is_back(view, plan, waits)
             view.title = f"Waiting: the {'folder' if here else 'other side'} is empty or away"
             view.short = "folder is away" if here else "other side is away"
             comes_back = (" The next run is a resync then: files that were deleted on one side since the last sync come back from the other."
@@ -206,26 +222,35 @@ def _at_rest(key, job, status, now):
             if drive:
                 view.text = f"No drive is mounted at {drive}. Nothing was changed. {again}{comes_back}"
             else:
-                view.text = (f"{place} is empty or missing, but had files before. Is a drive not mounted? Nothing was "
-                             f"changed. {again}{comes_back} If you emptied it on purpose, the README says what to do.")
+                other = str(job.get(sp.REMOTE)) if here else str(view.local)
+                view.text = (f"The config names other folders for this job than at its last run, and {place} is empty or does not exist. Is it written right? "
+                             f"Nothing was changed. If it is not, correct it in the config file and reload. If it is, choose Fill it."
+                             if job.get(sp.MOVED) else
+                             f"{place} is empty or missing, but had files before. Is a drive not mounted? Nothing was "
+                             f"changed. {again}{comes_back}\n{by_hand(other)}")
+                if job.get(sp.MOVED):
+                    view.actions.insert(0, ("config", "Open config file"))
                 source = str(job.get(sp.REMOTE)) if here else "this computer"
                 view.actions.append(("fill", f"Fill it from {source if len(source) < 30 else source.split(':')[0]}…"))
         else:
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
             if kind == "base" and error.get("back"):
-                return _is_back(view, plan)
+                return _is_back(view, plan, waits)
             if why and kind in PASSING and kind not in BY_HAND:
                 view.text = f"{'The resync you asked for' if why == 'asked' else 'A resync is needed. It'} was tried and did not come through. {view.text}"
             again = when(job.get(sp.RETRY_AT), now)
-            if again and pause:         # no try before the pause ends
-                again = "after the pause" if pause.get("until") else "when you resume"
+            if again and pause and job[sp.RETRY_AT] > (pause.get("until") or ""):         # no try before the pause ends
+                again = again if pause.get("until") else "when you resume" if job[sp.RETRY_AT] <= now.isoformat() else f"{again}, not before you resume"
+            elif again and pause:
+                again = "after the pause"
             if again:
                 view.state, view.short, view.held = "queue", f"next try {again}", True
-                view.text = f"It is tried again {again if pause else 'at ' + again}. {view.text}"
+                view.text = f"It is tried again {again if again.startswith(('after', 'when')) else 'at ' + again}. {view.text}"
             if kind in ("all_changed", "record"):
                 view.actions.insert(0, ("resync", "Show what a resync would do…"))
                 if kind == "all_changed":
-                    view.text = (f"Every file on one side was changed since the last sync, or got another date. Was that you, or a tool or the "
+                    side = "in " + view.local if "changed on this computer" in message else f"on {view.remote}" if "changed on the remote" in message else "on one side"
+                    view.text = (f"Every file {side} was changed since the last sync, or got another date. Was that you, or a tool or the "
                                  f"server? rclone stops then, in case a wrong folder is there. Nothing was changed. A resync takes the new "
                                  f"versions over: look at it first, and choose which version stays.")
             elif why and kind in PASSING and kind not in BY_HAND:
@@ -263,7 +288,7 @@ def _at_rest(key, job, status, now):
                     view.text = (f"None of the {files(number[1])} of the last run is left "
                                  + (f"in {view.local}. " if local_side else f"on {job.get(sp.REMOTE)}. " if number[2] else "on one side. ")
                                  + "A drive that is away looks the same, so nothing is deleted on the other side. If you have put the files back, press "
-                                 "Try again. If you emptied the folder on purpose, the README says what to do.")
+                                 f"Try again.\n{by_hand(str(job.get(sp.REMOTE)) if local_side else str(view.local))}")
                     del view.actions[1]
     elif job.get(sp.MOVED):
         view.state, view.title, view.short, view.when = "new", "Not synced yet with these folders", "other folders, not synced yet", plan
@@ -312,17 +337,19 @@ def _what_else(view, job, now):
             only = not gone_too.get("local" if side == "remote" else "remote")
             names = ", ".join(gone_too["names"]) + (" …" if n > len(gone_too["names"]) else "") if only else ""
             more.append(f"{files(n)} {'was' if n == 1 else 'were'} deleted {'on' if side == 'remote' else 'in'} {place} at {when(gone_too['at'], now)}, because "
-                        f"{'it was' if n == 1 else 'they were'} gone {other}{': ' if names else '.'}{names}")
+                        f"{'it was' if n == 1 else 'they were'} gone {other}{': ' if names else '.'}{names}{'. ' if names else ' '}A renamed file is told so too, under its old name.")
     if job.get(sp.MISSED):
         view.missed = when(job[sp.MISSED], now)
         more.append(f"The run planned for {view.missed} did not take place: this program or the computer was off.")
     view.text = "\n".join(x for x in (*more, view.text) if x)
 
 
-def _is_back(view, plan):
+def _is_back(view, plan, waits):
+    if waits:
+        view.state, view.held = "queue", True       # nobody is needed
     again = plan.removeprefix("next ")
     view.title, view.short = "The folder is back", "folder is back"
-    view.text = f"It was empty or away at the last run, and is not now. The job goes on at its next run ({again}), or now:"
+    view.text = f"It was empty or away at the last run, and is not now. The job goes on at its next run ({again}), or now:" if waits else "It was empty or away at the last run, and is not now. Sync now goes on with it."
     view.actions = [("run", "Sync now")]
     return view
 
@@ -439,18 +466,25 @@ def pause_end(choice, now=None):
     return end.isoformat(timespec="seconds") if end else None
 
 
-def headline(status, jobs, starting=False, silent=None, now=None):
+def headline(status, jobs, starting=False, silent=None, now=None, fresh=False):
     """The heading of the window: all there is to say; it wraps there."""
+    if fresh and not starting:
+        return NOT_SET_UP
     parts = _parts(status, jobs, starting, silent, now)
     return ", ".join([parts[0], *(p[0].lower() + p[1:] if p.startswith(("Paused", "All ", "The config")) else p for p in parts[1:])])
 
 
-def overall(status, jobs, starting=False, silent=None, now=None):
+NOT_SET_UP = "Welcome. Nothing is set up yet"
+
+
+def overall(status, jobs, starting=False, silent=None, now=None, fresh=False):
     """The first line of the icon's menu, which gets as wide as its longest line: the state of the whole, never a job's name. What there is
     to say of a job stands in its own line."""
     if status and any(j.state == "run" for j in jobs) and not (status.get(sp.PAUSED) or status.get(sp.CONFIG_REFUSED)) \
             and not any(j.state in NEEDS_USER for j in jobs) and not status.get(sp.SHUTTING_DOWN):
         return "Syncing"
+    if fresh and not starting:
+        return "Nothing is set up yet"
     held = sum(j.state == "queue" and j.held for j in jobs)
     first = _parts(status, jobs, starting, silent, now)[0]
     return ("1 job goes on by itself" if held == 1 else f"{held} jobs go on by themselves") if held and ": " in first else first
@@ -523,7 +557,7 @@ def notice(status, start_error=None, starting=False, silent=None, outdated=False
         if "Configuration file not found" in (start_error or ""):
             return ("There is no config file yet. It says which folders are synced with which cloud or server. An example can be "
                     "written for you to change; nothing is synced by it."), ("create",)
-        return start_error or "Nothing is synced until it runs.", ("start", "config") if start_error else ("start",)
+        return start_error or "Nothing is synced until it runs. Your jobs are in the config file as before; they are shown here again then.", ("start", "config") if start_error else ("start",)
     if status.get(sp.SHUTTING_DOWN):
         return "A sync that is running gets 20 seconds to finish; then rclone is stopped, which can take half a minute more.", ()
     if status.get(sp.CONFIG_ERROR_MESSAGE) and (status.get(sp.CONFIG_INVALID) or status.get(sp.IN_LIMBO)):
@@ -677,6 +711,15 @@ def _plan_names(p, plan, mode):
     return [b for b in blocks if b[2]]
 
 
+def _comes_back(p, plan):
+    """Is a file that is copied one that was deleted or renamed? Where not all names are known: perhaps."""
+    here, there = p.get("here") or [], p.get("there") or []
+    if len(here) < (p.get("here_count") or 0) or len(there) < (p.get("there_count") or 0) or len(plan["to_local"]) < plan["to_local_count"] \
+            or len(plan["to_remote"]) < plan["to_remote_count"]:
+        return bool(p.get("here_count") or p.get("there_count"))
+    return bool(set(here) & set(plan["to_local"]) or set(there) & set(plan["to_remote"]))
+
+
 def _count_lines(p, plan):
     lines = []
     for side, place, other in (("to_local", "this computer", p["remote"]), ("to_remote", p["remote"], "this computer")):
@@ -757,7 +800,7 @@ def resync_question(key, p, purpose="resync"):
         if p.get("problem"):
             lines.append("What you had deleted comes back, and a renamed file is there twice, under both names. Which of the names "
                          "below are such files, and which are new, cannot be told apart now. Delete afterwards what you do not want.")
-        elif purpose != "fill" and (p.get("here_count") or p.get("there_count")):
+        elif purpose != "fill" and _comes_back(p, plan):
             lines.append("What you deleted since the last sync comes back, and a renamed file is there twice, under both names."
                          if purpose == "resync" else "A file you had renamed is there twice then, under both names.")
     q = Question(title, "", yes, names=_plan_names({**p, "problem": "x"} if purpose == "fill" else p, plan, plan["mode"]), request=request)

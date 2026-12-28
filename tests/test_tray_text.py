@@ -244,7 +244,7 @@ def test_what_the_words_promise_before_the_click():
     assert t.menu("x", [], True)[-1][0].endswith("(the pause goes on)")
     waits = {sp.SYNC_STATUS: "FAILED", sp.RETRY_AT: datetime(2026, 12, 28, 18, 34).isoformat(), sp.JOB_ERROR: {"kind": "network", "message": "x"}}
     view = t.job_view("j", waits, {sp.PAUSED: {"until": None}}, datetime(2026, 12, 28, 18, 5))
-    assert view.short == "next try when you resume" and "18:34" not in view.text
+    assert view.short == "next try 18:34, not before you resume" and "at 18:34, not before you resume" in view.text
 
 
 def test_a_run_that_was_cut_off_is_not_in_sync():
@@ -290,6 +290,23 @@ def test_no_button_for_a_deletion_that_would_be_refused():
     def card(n, of):
         return t.job_view("j", {sp.SYNC_STATUS: "FAILED", sp.LOCAL: "/b/j", sp.REMOTE: "c:j", sp.JOB_ERROR: {
             "kind": "deletions", "message": f"Many files are gone on this computer (>50%, {n} of {of}), more than one run may delete."}}, {})
-    assert "delete" in dict(card(10, 11).actions) and "delete" not in dict(card(11, 11).actions) and "README" in card(11, 11).text
+    assert "delete" in dict(card(10, 11).actions) and "delete" not in dict(card(11, 11).actions) and "emptied it on purpose: delete the files in c:j yourself" in card(11, 11).text
     p = {"local": "/b/j", "remote": "c:j", "here_count": 8, "there_count": 0, "total": 8, "id": "1", "here": ["a"], "there": []}
     assert t.deletion_question("j", p).yes and not t.deletion_question("j", {**p, "all_gone": True}).yes
+
+
+def test_what_two_more_readers_did_not_understand():
+    empty = {"kind": "empty", "side": "local", "message": ""}
+    v = view({**empty, "back": True}, next_run="2026-12-28T06:00:00")
+    assert (v.state, v.held) == ("queue", True) and t.headline({"running": True}, [v], now=NOW) == "photos: folder is back"
+    assert view({**empty, "back": True}).state == "wait"        # no planned run: somebody has to press
+    assert view({**empty, "back": True}, next_run="2026-12-28T06:00:00", resync_reason="record").state == "wait"
+    assert "delete the files in nas:photos yourself too" in view(empty).text
+    v = view(empty, moved=True)
+    assert "other folders for this job than at its last run" in v.text and v.actions[0][0] == "config"
+    v = view(None, sync_status="FAILED")
+    assert "settings as they are now" in v.text and "log says more" not in v.text
+    v = view({"kind": "network", "message": "x"}, retry_at="2026-12-27T22:35:00", next_run="2026-12-28T06:00:00")
+    assert "22:35" in v.text and "tomorrow" not in v.when
+    v = t.job_view("j", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "next_run": "2026-12-28T06:00:00"}, {sp.SHUTTING_DOWN: True}, NOW)
+    assert not v.actions and not v.when

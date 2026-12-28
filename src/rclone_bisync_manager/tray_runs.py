@@ -51,6 +51,8 @@ def progress(p):
     if p.get("copied") or p.get("queued"):
         return f"copying {min(p['copied'] + 1, p['queued'])} of {p['queued']}" if p.get("queued") else \
             f"copied {tray_text.files(p['copied'])} so far"
+    if p.get("copying"):        # rclone names a file when it is over
+        return "copying"
     return f"comparing, {p['listed']:,} files and folders looked at" if p.get("listed") else "comparing both sides"
 
 
@@ -159,6 +161,13 @@ def changes(run):
     return lines
 
 
+def links_left_out(run):
+    links = run.get("links") or []
+    n = "1 link" if len(links) == 1 else f"{len(links)} links" if len(links) < 100 else "100 links or more"
+    return [f"Left out: {n} ({', '.join(links[:5])}{' …' if len(links) > 5 else ''}). rclone does not copy links to files or folders. With copy_links: true "
+            f"in the rclone_options it copies what they lead to."] if links else []
+
+
 def is_error(line):
     return bool(re.search(r"\b(ERROR|CRITICAL)\s*:|Failed to bisync", line))
 
@@ -175,7 +184,7 @@ def describe(run, now=None):
         if run.get("dry"):
             return f"{run['job']}: {'one dry run' if n == 1 else f'{n} dry runs'} from {since} to {until}. Nothing was changed."
         return (f"{run['job']}: {'one run' if n == 1 else f'{n} runs'} from {since} to {until}. Both sides were the "
-                f"same, so nothing was copied or deleted."
+                f"same, so nothing was copied or deleted." + "".join(f"\n\n{x}" for x in links_left_out(run))
                 + ("" if run.get("named", True) else f"\n\n{_UNNAMED}"))
     lines = [f"{run['job']}, {'resync' if run.get('kind') == 'resync' else 'sync'} from {since} to {until}",
              f"{run.get('local')}  ↔  {run.get('remote')}", ""]
@@ -201,6 +210,7 @@ def describe(run, now=None):
         lines += [_UNNAMED, ""]
     elif run["result"] == "ok" and not run.get("dry"):
         lines += ["Nothing had to be copied or deleted.", ""]
+    lines += [x for line in links_left_out(run) for x in (line, "")]
     if run.get("words"):
         lines += ["— What rclone said (errors are marked with ✖) —",
                   f"(Path1 is {run.get('remote')}, Path2 is this computer. Not needed where the words above are enough.)", "", *words(run["words"])]

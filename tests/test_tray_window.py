@@ -146,7 +146,7 @@ def window(qt, tmp_path):
     from rclone_bisync_manager.tray_window import Window
     done = []
     note = lambda name: lambda *a: done.append((name, *a))      # noqa: E731
-    app = SimpleNamespace(window=None, watch=tray_watch.DaemonWatch(), last_status=None, config_file=lambda: "/c.yaml",
+    app = SimpleNamespace(window=None, asked={}, watch=tray_watch.DaemonWatch(), last_status=None, config_file=lambda: "/c.yaml",
                           **{n: note(n) for n in ("act", "open", "sync_all", "start_daemon", "stop_daemon", "open_config",
                                                   "reload", "quit", "window_closed", "pause", "resume", "create_config", "restart", "start_at_login", "end_silent")})
     app.window = Window(app)
@@ -248,3 +248,17 @@ def test_every_state_has_its_picture(qt):
     from rclone_bisync_manager.tray_icon import LOOKS, draw
     assert set(LOOKS) == set(S) and len(set(LOOKS.values())) == 11
     assert all(not draw(s, style).isNull() for s in S for style in (1, 2))
+
+
+def test_a_start_with_a_faulty_config_names_all_errors():
+    said = "ERROR: bad: j0: wrong\nj1: wrong\nError loading configuration: j0: wrong\nj1: wrong\n"
+    assert tray_watch.start_problem(said) == "j0: wrong\nj1: wrong"
+
+
+def test_without_a_config_nothing_is_called_a_fault():
+    w = tray_watch.DaemonWatch()
+    w.known, w.start_error = True, "Configuration file not found: /c"
+    assert w.fresh() and w.state() == S.OFFLINE
+    w.start_error = "else"
+    assert not w.fresh() and w.state() == S.FAILED
+    assert tray_text.headline(None, [], fresh=True).startswith("Welcome")

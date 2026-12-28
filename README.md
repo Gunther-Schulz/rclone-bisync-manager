@@ -93,7 +93,7 @@ Trials on made-up files with rclone 1.76.1 (`tests/trials/`): first sync, change
 | **Login run out** | *Log in again…* with a made-up login server | with a real provider |
 | **Size** | 100,000 small files in a first sync | very large files, slow or metered lines |
 | **System** | installed and synced in containers: Arch, Fedora 45, openSUSE Leap 16.1 and Tumbleweed, Ubuntu 26.10; with a newer rclone also Debian 12 and 13, Ubuntu 22.04 and 24.04 (all with an earlier state of this program) | ARM, Alpine, Silverblue; macOS and Windows |
-| **Desktop** | the window and the icon in GNOME on Wayland (the icon needs an extension there) | KDE and others; suspend, logout and restart of the computer |
+| **Desktop** | the window and the icon in GNOME on Wayland (the icon needs an extension there) and in KDE Plasma 6 on Wayland; both hidden, in containers | other desktops; suspend, logout and restart of the computer |
 
 Known weak spots are under [What it does not protect you from](#what-it-does-not-protect-you-from). Two that came up with these storages:
 
@@ -537,11 +537,11 @@ A sign stands in the middle only where something is held or needs you.
 | blue | none | a sync is running |
 | yellow, purple | none | starting, stopping |
 | red | ! | a job needs you |
-| amber | … | a job waits for its next try, or was not synced yet |
-| purple | ! | the config file has an error and the daemon has no earlier settings to go on with: nothing is synced |
+| amber | … | a job waits for its next try, was not synced yet, or no job is set up |
 | amber | ? | the config file was changed and not read again yet, or has an error and the settings from before go on |
 | gray | ‖ | paused, no job starts by itself |
-| gray, red | × | the daemon is not running |
+| gray | × | the daemon is not running |
+| red | × | the daemon could not start, for example because the config file has an error |
 
 The tooltip and the menu say the state in words.
 

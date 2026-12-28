@@ -12,7 +12,7 @@ def parse_args():
                                help='Print log messages to the console in addition to the log files. Only with daemon start; '
                                     'sync always prints what it does.')
     global_parser.add_argument('-d', '--dry-run', action='store_true',
-                               help='Perform a dry run without making any changes. Only with sync and daemon start.')
+                               help='Perform a dry run: no file is changed; a missing local folder is created. Only with sync and daemon start.')
     global_parser.add_argument('--config', type=str,
                                help='Specify a custom config file location. A daemon that is running keeps its own: a command '
                                     'for it is refused where the two differ.')

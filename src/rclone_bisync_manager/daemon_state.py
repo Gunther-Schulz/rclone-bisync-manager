@@ -14,6 +14,7 @@ class DaemonRuntimeState:
     def __init__(self):
         self.running = True
         self.started = datetime.now()
+        self.schedules = {}         # of each job as the daemon was started, else as it was first seen
         self.shutting_down = False
         self.shutdown_complete = False
         self.sync_queue = Queue()

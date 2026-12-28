@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A file changed on both sides** is told by a notification, with the names of both versions.
+- **A failure is shown only for the folders it happened with.** After a corrected config a job still showed the old one, also that the right folder was empty.
+- **Warnings about the config reach the window**, not only the log: after a reload and on the Program page. New among them: two jobs with a folder in common.
+- A schedule with six parts is an error; the sixth was taken for seconds, and the job ran each second.
+- Links that rclone leaves out are named on the Log page, which said that both sides were the same.
+- What you start in the window is answered there when it is over, the view follows the job, and a config error is brought into view. A message too long for the line at the foot opens as a dialog.
+- Without a config the window says that nothing is set up yet, instead of a failed start. A start with a faulty config names all errors, a tab in the file is called one, and a mistyped folder is not called an unmounted drive.
+- What to do about a folder emptied on purpose stands at the job.
 - **`--force-bisync` lifted the limit for deletions for jobs that were not named** (`sync --resync a --force-bisync`, or no name at all). It needs the names after `sync` now, and holds for those only.
 - **The same setting twice in one block** is an error that names both lines; the later one used to win without a word.
 - `rclone_remote: "cloud:"` with a colon at the end was taken, and the files went to a new folder in the cloud. It is an error now that says what to write.

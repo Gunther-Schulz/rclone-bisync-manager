@@ -123,8 +123,8 @@ class Card(QFrame):
             grid.addWidget(label(tray_text.breakable(job.text)), 1, 1)
         if trouble:
             grid.addWidget(when, 2, 1)
-        elif job.local:
-            grid.addWidget(label(tray_text.breakable(f"{job.local}  ↔  {job.remote}"), dim=True), 2, 1)
+        if job.local:
+            grid.addWidget(label(tray_text.breakable(f"{job.local}  ↔  {job.remote}"), dim=True), 3, 1)
         row = QHBoxLayout()
         for action, text in job.actions:
             row.addWidget(button(text, lambda a=action: app.act(job.key, a)))
@@ -143,7 +143,7 @@ class Card(QFrame):
         self.menu.addAction("Resync…", lambda: app.act(job.key, "resync"))
         more.setMenu(self.menu)
         row.addWidget(more)
-        grid.addLayout(row, 3, 1)
+        grid.addLayout(row, 4, 1)
 
 
 class Window(QMainWindow):
@@ -234,7 +234,7 @@ class Window(QMainWindow):
 
     def show_status(self, watch, jobs, icon_shown, afresh=False):
         status = watch.status
-        self.head.setText(tray_text.headline(status, jobs, watch.starting, watch.silent))
+        self.head.setText(tray_text.headline(status, jobs, watch.starting, watch.silent, fresh=watch.fresh()))
         text, offered = tray_text.notice(status, watch.start_error, watch.starting, watch.silent, watch.outdated)
         self.notice.setVisible(bool(text or offered))
         self.notice_text.setText(text)
@@ -256,6 +256,9 @@ class Window(QMainWindow):
                 QVBoxLayout(slot).setContentsMargins(0, 0, 0, 0)
                 self.jobs_box.insertWidget(place, slot)
                 self.cards[job.key] = (slot, None)
+            follow = next((k for k, (_, title) in reversed(self.app.asked.items()) if title is not None and k in self.cards), None)
+            if follow:      # the job that was just asked for moved: the view goes with it
+                QTimer.singleShot(0, lambda: follow in self.cards and self.area.ensureWidgetVisible(self.cards[follow][0]))
         changed = False
         for job in jobs:
             slot, card = self.cards[job.key]
@@ -282,6 +285,11 @@ class Window(QMainWindow):
         self._show_program(watch, icon_shown)
         self.read_log()
         QTimer.singleShot(0, self._smallest)
+
+    def show_notice(self):
+        """What is wrong with the whole stands above the jobs, perhaps out of sight."""
+        if self.notice.isVisibleTo(self) and self.tabs.currentIndex() == 0:
+            QTimer.singleShot(0, lambda: self.area.verticalScrollBar().setValue(0))
 
     def _leave_it_so(self):
         try:
@@ -411,7 +419,11 @@ class Window(QMainWindow):
         kept, word = self.kept.of(keys), self.only.text().strip()
         if word:
             rows, reach = tray_runs.search(kept, word, job=one)
-            reach = reach if rows else f"No file with \"{word}\" in its name. {reach}"
+            if one and not rows:
+                rows, _ = tray_runs.search(self.kept.of(self._job_keys()), word)
+                reach = f"No file with \"{word}\" in its name in the runs of {one}. {'These are of other jobs.' if rows else 'None in those of the other jobs either.'}"
+            else:
+                reach = reach if rows else f"No file with \"{word}\" in its name. {reach}"
         else:
             rows, reach = [tray_runs.row(p, r, with_job=not one) for p, r in kept], ""
             s = self.app.watch.status or {}
@@ -589,7 +601,7 @@ class Window(QMainWindow):
         mine, its = version(), status.get(sp.VERSION)
         self.version_line.setText(mine if its in (None, mine) else
                                   f"{mine}, but the running daemon is {its}. Stop and start it to use the new one.")
-        self.config_line.setText(self.app.config_file())
+        self.config_line.setText("\n\n".join([self.app.config_file(), *(f"⚠ {w}" for w in status.get(sp.CONFIG_WARNINGS) or ())]))
         self.log_line.setText((self.app.last_status or {}).get(sp.LOG_FILE_LOCATION) or "Known once the daemon runs.")
         self.icon_line.setText("Closing the window leaves the icon." if icon_shown else
                                "No icon is shown, so closing the window ends this program.")
@@ -615,7 +627,7 @@ class Window(QMainWindow):
         outer.addWidget(area, 1)
         box.addWidget(label(tray_text.breakable(question.title), bold=True, bigger=1.2))
         box.addWidget(label(tray_text.breakable(question.text)))
-        names = tray_text.name_lines(question.names)
+        names, both = tray_text.name_lines(question.names), None
         radios = {}
         if question.choices:
             box.addWidget(label(question.ask, bold=True))
@@ -631,7 +643,8 @@ class Window(QMainWindow):
             view.setMinimumHeight(min(10, len(names) + 1) * em * 5 // 4)
             box.addWidget(view, 1)
             if question.compare:
-                self._offer_both_versions(question.compare, view, box)
+                both = self._offer_both_versions(question.compare, view)
+                outer.addLayout(both)       # beside the buttons, not in what is scrolled
         else:
             box.addStretch()
         row = QHBoxLayout()
@@ -670,11 +683,11 @@ class Window(QMainWindow):
         edge = outer.contentsMargins()
         wide = em * 38
         need = box.totalHeightForWidth(wide - edge.left() - edge.right()) + row.sizeHint().height() + outer.spacing() \
-            + edge.top() + edge.bottom()
+            + edge.top() + edge.bottom() + (both.sizeHint().height() + outer.spacing() if both else 0)
         d.resize(wide, min(need, room - em * 6))
         d.open()
 
-    def _offer_both_versions(self, files, view, box):
+    def _offer_both_versions(self, files, view):
         """Of the file at the cursor, else of the first one."""
         def at_cursor():
             block = view.textCursor().block()
@@ -690,7 +703,7 @@ class Window(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(both)
         row.addWidget(label("Click on another file in the list to choose it.", dim=True), 1)
-        box.addLayout(row)
+        return row
 
     def closeEvent(self, event):
         event.ignore()

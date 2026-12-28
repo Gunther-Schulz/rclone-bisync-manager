@@ -61,6 +61,7 @@ class FakeSyncState:
 
 
 class FakeStore:
+    remotes = {}
     def __init__(self):
         self.sync_state = FakeSyncState()
         self.sync_errors = {}

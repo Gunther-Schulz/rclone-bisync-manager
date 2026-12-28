@@ -230,6 +230,7 @@ def generate_status_report(state=None, config=None):
             sp.QUEUED_PATHS: _in_turn(s),
             sp.PAUSED: pause.as_text(getattr(s, "pause", None)),
             sp.CONFIG_REFUSED: getattr(s, "config_refused", None),
+            sp.CONFIG_WARNINGS: list(getattr(c, "warnings", None) or []),
             sp.CONFIG_CHANGED_ON_DISK: getattr(c, "config_changed_on_disk", False),
             sp.CONFIG_FILE_LOCATION: str(getattr(c, "config_file", "") or ""),
             sp.LOG_FILE_LOCATION: str(c_config.log_file_path) if c_config else None,
@@ -252,17 +253,20 @@ def generate_status_report(state=None, config=None):
             for key, value in c_config.sync_jobs.items():
                 if value.active:
                     local = os.path.join(str(c_config.local_base_path), value.local)
-                    error = status[sp.SYNC_ERRORS].get(local)
+                    error = store.error_of(local, f"{value.rclone_remote}:{value.remote}")
                     at = (getattr(s, "retries", None) or {}).get(key, (0, None))[1]
                     retry = _iso_or_none(at) if at and error else None
                     told = _job_error(error, local, f"{value.rclone_remote}:{value.remote}")
-                    cannot = LATER.get(("cannot", key), lambda v=value: _cannot_run(c_config, v))
+                    cannot = LATER.get(("cannot", key, value.rclone_remote), lambda v=value: _cannot_run(c_config, v))
+                    if not cannot and told and told["kind"] == "no_remote":        # it has been set up since
+                        error = told = None
                     if cannot:
                         told, retry = {**describe({"message": cannot, "sync_type": "Sync"}, local), "live": True}, None
                         error = error or {"message": cannot}
                     if told and told["kind"] == "login":
                         told["account"] = LATER.get(("account", key), lambda v=value: _account(c_config, v))
-                    if error and not sp.goes_on_soon({sp.JOB_ERROR: told, sp.RETRY_AT: retry}):
+                    if error and not sp.goes_on_soon({sp.JOB_ERROR: told, sp.RETRY_AT: retry, sp.RESYNC_REASON: owed_reason(store.sync_state.get_job_state(key)),
+                                                          sp.NEXT_RUN: value.schedule}):
                         errors[local] = error
                     job_state = store.sync_state.get_job_state(key)
                     status[sp.SYNC_JOBS][key] = {
@@ -282,7 +286,7 @@ def generate_status_report(state=None, config=None):
                         sp.RESYNC_STATUS: standardize_status(job_state["resync_status"]),
                         sp.RESYNC_REASON: owed_reason(job_state),
                         sp.DELETED: LATER.get(("deleted", key), lambda k=key: runs.deleted_lately(k)),
-                        sp.MISSED: _iso_or_none(_missed(value.schedule, job_state, getattr(s, "started", None))),
+                        sp.MISSED: _iso_or_none(_missed(_since_start(s, key, value.schedule), job_state, getattr(s, "started", None))),
                         sp.KEPT_TWICE: LATER.get(("twice", key), lambda k=key, p=local: runs.kept_twice(k, p)) or [],
                         sp.HASH_WARNINGS: hash_warnings.get(key, False)
                     }
@@ -322,6 +326,12 @@ def owed_reason(job_state):
         return None     # never synced
     # Written since 0.4.0b6; before that, NONE after a good run came from changed filters only.
     return job_state["resync_reason"] or ("filters" if job_state["resync_status"] == "NONE" else "broken")
+
+
+def _since_start(state, key, schedule):
+    """A schedule that was written while the daemon ran cannot have missed anything before its start."""
+    seen = getattr(state, "schedules", None)
+    return schedule if seen is None or seen.setdefault(key, schedule) == schedule else None
 
 
 def _missed(schedule, job_state, started):
