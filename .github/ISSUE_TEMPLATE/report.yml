@@ -1,0 +1,56 @@
+name: Problem, or "it works with ..."
+description: Something went wrong, or you use a storage or system that is not in the README's "tried" column.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public. Take private names and paths out first:** names of files, folders, jobs and people, server addresses, passwords. Never paste your `rclone.conf`.
+
+        Are files missing? Stop the daemon first (`rclone-bisync-manager daemon stop`) and leave the backup folders and `~/.cache` as they are.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is it?
+      options:
+        - Something went wrong
+        - Files are missing or were overwritten
+        - It works, with something not tried so far
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distro and version; for the window or the icon also the desktop.
+      placeholder: Fedora 45, KDE
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The first line of `rclone version`, and `rclone-bisync-manager --version`.
+      placeholder: rclone v1.76.1, manager 0.4.0b6
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+      description: The kind of remote, and who runs it. No address.
+      placeholder: WebDAV, Nextcloud at a hoster
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what came instead. Or what works, and for how long.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: The lines around it, from the Log page of the window or from `~/.local/state/rclone-bisync-manager/logs/`. They contain file names and paths, so read them through first.
+      render: text
