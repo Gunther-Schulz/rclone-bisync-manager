@@ -14,7 +14,7 @@ from rclone_bisync_manager.subprocess_executor import terminate_current_child
 
 # How long a sync in flight gets to finish on its own before shutdown stops rclone.
 SHUTDOWN_SYNC_GRACE_SECONDS = 20
-from rclone_bisync_manager.utils import check_and_create_lock_file, handle_filter_changes, release_start_guard
+from rclone_bisync_manager.utils import check_and_create_lock_file, handle_filter_changes, release_start_guard, rules_file_problem
 from rclone_bisync_manager import locks, resync_plan
 from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.preview import NAMES, look, missing_drive, mounted_at, run_quietly
@@ -873,6 +873,9 @@ def reload_config():
         state.config_invalid = False
         state.in_limbo = False
         state.config_error_message = state.config_refused = None
+        problem = rules_file_problem(getattr(_daemon_config._config, "exclusion_rules_file", None))
+        if problem:
+            notify_user("No job is synced: the exclusion file is missing", f"{problem}. What it excludes would be synced too.")
         return True
     except Exception as e:
         error_message = f"Error reloading config: {in_words(e)}"

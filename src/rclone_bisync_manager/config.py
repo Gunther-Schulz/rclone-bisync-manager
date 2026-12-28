@@ -77,6 +77,23 @@ _EXPECTED = {"string_type": "has to be one text; put it in quotes", "bool_parsin
              "path_type": "has to be the path of a folder"}
 
 
+def _written_twice(text):
+    """YAML lets the last of two entries of the same name win without a word: the first job would simply not be synced any more."""
+    top = yaml.compose(text, Loader=yaml.SafeLoader)
+    if not isinstance(top, yaml.MappingNode):
+        return None
+    blocks = [v for k, v in top.value if k.value == "sync_jobs" and isinstance(v, yaml.MappingNode)]
+    for keys, what in (([k for k, _ in top.value if k.value == "sync_jobs"], "sync_jobs"), *(([k for k, _ in b.value], "the job") for b in blocks)):
+        lines = {}
+        for k in keys:
+            if k.value in lines and k.value != "<<":
+                name = what if what == "sync_jobs" else f"{what} {k.value}"
+                return (f"Line {k.start_mark.line + 1}: {name} stands there a second time, the first is in line {lines[k.value]}. Only the last one would "
+                        f"count. " + ("Put all jobs below one." if what == "sync_jobs" else "Give one of them another name."))
+            lines[k.value] = k.start_mark.line + 1
+    return None
+
+
 def _and(words):
     return " and ".join(x for x in (", ".join(words[:-1]), words[-1]) if x)
 
@@ -390,7 +407,9 @@ class Config:
                 raw = f.read()
             self.tried = hashlib.sha256(raw).digest()
             self.last_config_stat = None        # look anew
-            config_data = yaml.safe_load(raw.decode('utf-8', errors='replace'))
+            text = raw.decode('utf-8', errors='replace')
+            config_data = yaml.safe_load(text)
+            twice = _written_twice(text)
         except yaml.YAMLError as e:
             mark = getattr(e, "problem_mark", None)      # in one line: a start that fails tells only that
             said = ", ".join(x for x in (getattr(e, "context", None), getattr(e, "problem", None)) if x) or str(e)
@@ -400,6 +419,9 @@ class Config:
             log_error(error_message)
             raise ValueError(error_message)
 
+        if twice:
+            log_error(twice)
+            raise ValueError(twice)
         if config_data is None:
             raise ValueError(f"The config file is empty: {self.config_file}")
         if not isinstance(config_data, dict):

@@ -52,6 +52,7 @@ class Job:
     twice: int = 0              # files there in two versions
     deleted: int = 0            # by a run of the last day
     missed: str = ""
+    dry: bool = False           # dry_run: nothing is really synced
 
 
 def shorten(name, most=40):
@@ -104,7 +105,29 @@ def job_view(key, job, status, now=None):
         return _syncing(key, job, status, now)
     if key in (status.get(sp.QUEUED_PATHS) or []):
         return _queued(key, job, status, now)
-    return _at_rest(key, job, status, now)
+    return _dry(key, job, status, now) if job.get(sp.DRY_RUN) else _at_rest(key, job, status, now)
+
+
+def _dry(key, job, status, now):
+    """Whatever an earlier run left behind: "In sync" would be untrue as long as nothing is carried over."""
+    rest = _at_rest(key, {**job, sp.JOB_ERROR: job.get(sp.JOB_ERROR) if (job.get(sp.JOB_ERROR) or {}).get("live") else None, sp.RESYNC_REASON: None,
+                          sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.CUT_OFF: None, sp.HASH_WARNINGS: None, sp.MOVED: None,
+                          sp.KEPT_TWICE: [], sp.DELETED: None}, status, now)
+    if rest.state != "ok":
+        return rest
+    view = _fresh(key, job, now)
+    view.state, view.title, view.short, view.dry = "new", "Dry run: nothing is really synced", "dry run", True
+    view.text = ("dry_run is set in the config. A run changes no file; the Log page has what rclone would have done. To sync for real, take dry_run out of the "
+                 "config and reload it.")
+    view.when, view.actions = rest.when, [("run", "Try it (dry run)")]
+    return view
+
+
+def dry_question(q, job):
+    """Before the yes to something that this job would only try."""
+    if job.get(sp.DRY_RUN) and q.yes:
+        q.text = f"This job is a dry run (dry_run in the config): your yes changes no file, rclone only writes down what it would do.\n\n{q.text}"
+    return q
 
 
 def _fresh(key, job, now):
@@ -151,7 +174,7 @@ def _at_rest(key, job, status, now):
     why, twice = job.get(sp.RESYNC_REASON), job.get(sp.KEPT_TWICE) or []
     if why and (not error or (error.get("kind", "other") in PASSING and error.get("type") != "Resync")):
         view.state, view.title, view.short = "wait", "Needs a resync", "needs a resync"
-        cause = f"{_said(error)}\n" if error and error.get("kind", "other") != "other" else ""
+        cause = f"{_said(error)}\n" if error and (error.get("kind", "other") != "other" or why == "broken") else ""
         view.text = (f"{cause}{WHY[why]} The next run{f' ({following})' if following else ''} does the resync by itself, "
                      f"without asking: deleted files come back, and where a file differs one version replaces the other (it is kept in "
                      f"a backup; if no dates tell which one is newer, the job waits for you). Look at it before, and choose:")
@@ -164,6 +187,8 @@ def _at_rest(key, job, status, now):
         view.when = ", ".join(x for x in (f"{word} {when((error or {}).get('timestamp'), now) or tried}",
                                           f"last good run {good}" if good else
                                           "no good run yet" if job.get(sp.RESYNC_STATUS, "NONE") == "NONE" else "", plan) if x)
+        if error and error.get("live"):         # not of a run: seen in the config
+            view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
         view.actions = [("run", "Try again")]
         if kind == "empty":
             here = error.get("side") == "local"
@@ -233,7 +258,7 @@ def _at_rest(key, job, status, now):
                     "Was that you? Nothing is deleted on the other side, and nothing synced, until you decide. Both "
                     "buttons show the names first and ask. If you have put the files back, press Try again.")
                 view.actions = [("restore", "Bring the files back…"),
-                                ("delete", "Delete them on the other side too…"), ("run", "Try again")]
+                                ("delete", "Delete them on this computer too…" if number and number[2] == "remote" else "Delete them on the other side too…"), ("run", "Try again")]
                 if number and number[0] == number[1] and "Nothing was deleted: " not in message:       # rclone refuses that, also after a yes
                     view.text = (f"None of the {files(number[1])} of the last run is left "
                                  + (f"in {view.local}. " if local_side else f"on {job.get(sp.REMOTE)}. " if number[2] else "on one side. ")
@@ -465,10 +490,15 @@ def _parts(status, jobs, starting=False, silent=None, now=None):
     if not jobs:
         return ["No active job in the config"]
     if not count and not running and not held and not waiting and not pause:
-        fresh = sum(j.state == "new" for j in jobs)
+        fresh = sum(j.state == "new" and not j.dry for j in jobs)
         since = when(min((j.good for j in jobs if j.good), default=""), now)       # of the job that ran the longest ago
         text = f"{fresh} of {len(jobs)} jobs not synced yet" if fresh else f"All in sync as of {since}" if since else "All in sync"
-        if any(j.twice for j in jobs):      # not "in sync" where two versions wait for a decision
+        if all(j.dry for j in jobs):
+            text = "Dry run: nothing is really synced"
+        elif any(j.dry for j in jobs) and not fresh:
+            n = sum(j.dry for j in jobs)
+            text = f"{'1 job is' if n == 1 else f'{n} jobs are'} only a dry run, the others in sync"
+        elif any(j.twice for j in jobs):      # not "in sync" where two versions wait for a decision
             text = f"All synced at {since}" if since else "All synced"
         parts.append(text)
     for some, one, more in () if count else (([j for j in jobs if j.missed], "a run was missed", "jobs missed a run"),

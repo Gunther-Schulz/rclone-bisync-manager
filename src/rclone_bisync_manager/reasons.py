@@ -54,7 +54,10 @@ def _errors(output):
 
 def first_error(output):
     """rclone's own words for what went wrong first; the last line only says that it gave up."""
-    lines = _errors(output) or [line.strip() for line in (output or "").splitlines() if line.strip()][-1:]
+    lines = _errors(output)
+    if not lines:       # where rclone writes a log, only its notices can be a reason; "Copied (new)" is none
+        said = [line.strip() for line in (output or "").splitlines() if line.strip()]
+        lines = ([x for x in said if re.search(r"NOTICE\s*: ", x)] if any(re.search(r"(?:INFO|DEBUG|NOTICE)\s*: ", x) for x in said) else said)[-1:]
     said = _STAMP.sub("", lines[0]).strip().lstrip(": ") if lines else ""
     said = re.sub(r'(https?://[^\s?"]+)\?[^\s"]*', r"\1", said)       # what follows the ? of an address tells the user nothing
     return (said if len(said) < 300 else said[:300] + " …") or "it gave no reason"

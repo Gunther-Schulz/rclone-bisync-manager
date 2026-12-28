@@ -114,6 +114,8 @@ class Watch:
             self.max_delete = min(int(limit), 100)
         except (TypeError, ValueError):
             self.max_delete = DEFAULT_MAX_DELETE
+        # What rclone puts behind the name where both sides had changed a file and both versions are kept.
+        self.suffixes = tuple(x.strip(" .") for x in str(options.get('conflict_suffix') or 'conflict').split(","))
 
     def result(self):
         """(names deleted on the remote, names deleted locally) if together they are many, else None.
@@ -125,7 +127,8 @@ class Watch:
         path = max(written, key=os.path.getmtime)
         before, after = self.earlier[path][1], read_listing(path)
         new = {after[n] for n in after if n not in before}
-        gone = sorted(n for n in before if n not in after and before[n] not in new)
+        twice = {n[:m.start()] for n in after if n not in before for m in [re.search(r"\.+(%s)\d+$" % "|".join(map(re.escape, self.suffixes)), n)] if m}
+        gone = sorted(n for n in before if n not in after and before[n] not in new and n not in twice)
         # Half of what max_delete lets pass is no ordinary day in a small job.
         if len(gone) < AT_LEAST or (len(gone) < MANY and len(gone) * 200 < self.max_delete * len(before)):
             return None

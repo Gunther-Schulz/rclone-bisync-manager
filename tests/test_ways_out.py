@@ -431,3 +431,82 @@ def test_a_removed_job_is_named_among_what_is_not_in_force(tmp_path):
     assert c.not_in_force() == ["taken out: b: (and 2 more lines below it)"]
     (tmp_path / "c").write_text("sync_jobs:\n  a:\n    local: a\n    remote: [\nlast: 1\n")
     assert "taken out: b:" in c.not_in_force()
+
+
+# --- the reports of C1 and C2
+def test_a_dry_run_is_never_called_in_sync():
+    now = datetime(2026, 12, 28, 19, 10)
+    for left in ({}, {sp.RESYNC_REASON: "filters", sp.RESYNC_STATUS: "NONE"}, {sp.SYNC_STATUS: "FAILED", sp.JOB_ERROR: {"kind": "network", "message": "x"}}):
+        job = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.LAST_GOOD: "2026-12-28T19:05:00", sp.DRY_RUN: True, **left}
+        for others in ({}, {"b": {**job, sp.DRY_RUN: False, **{k: "COMPLETED" for k in left if "STATUS" in k}}} if not left else {}):
+            s = {"running": True, sp.SYNC_JOBS: {"a": job, **others}}
+            jobs = t.jobs_of(s, now)
+            assert "Dry run" in jobs[0].title + jobs[-1].title and not t.headline(s, jobs, now=now).startswith("All in sync")
+            assert "dry run" in t.headline(s, jobs, now=now).lower()
+    q = t.dry_question(t.Question("x", "will be copied", "Resync"), job)
+    assert q.text.startswith("This job is a dry run") and t.dry_question(t.Question("x", "y", "z"), {}).text == "y"
+
+
+def test_a_resync_that_waits_for_the_user_is_no_green_icon():
+    job = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "NONE", sp.RESYNC_REASON: "filters"}
+    assert sp.status_to_display_state({"running": True, sp.SYNC_JOBS: {"a": job}}) == sp.DaemonState.SYNC_ISSUES
+
+
+def test_names_that_begin_like_rclones_own_marks():
+    from rclone_bisync_manager.runs import Words
+    w = Words()
+    for line in ('Synching Path1 "r:/" with Path2 "/l/"', "- Path1    Queue copy to Path2       - /l/- liste.txt", "- Path2    Do queued copies to                          - Path1",
+                 "- liste.txt: Copied (new)", "- alt.txt: Deleted", "x: Copied (new)"):
+        w.hear("2026/12/28 11:00:00 INFO  : " + line)
+    assert w.changes == [["new", "remote", "- liste.txt"], ["deleted", "remote", "- alt.txt"], ["new", "remote", "x"]]
+
+
+def test_a_file_kept_in_two_versions_is_not_told_as_deleted(tmp_path, monkeypatch):
+    from rclone_bisync_manager import deletions
+    before, after = tmp_path / "before", tmp_path / "after"
+    line = '- {} - - 2026-12-28T11:00:0{}.000000000+0000 "{}"\n'
+    before.write_text("".join(line.format(9, i, f"f{i}") for i in range(8)))
+    w = deletions.Watch(str(tmp_path), {"workdir": str(tmp_path / "none")})
+    for names, told in (([f"f{i}.conflict{n}" for i in range(4) for n in (1, 2)], None), ([], 4)):
+        after.write_text("".join(line.format(9, i, f"f{i}") for i in range(4, 8)) + "".join(line.format(5, 1, n) for n in names))
+        w.earlier = {str(after): ((0, 0), deletions.read_listing(str(before)))}
+        monkeypatch.setattr(deletions, "_listings", lambda *a: [str(after)])
+        found = w.result()
+        assert found is None if told is None else len(found[0]) + len(found[1]) == told
+
+
+def test_two_jobs_of_the_same_name_are_an_error(tmp_path):
+    c = Config()
+    c.config_file = str(tmp_path / "c.yaml")
+    job = "    local: a\n    rclone_remote: c\n    remote: a\n"
+    for text, said in ((f"sync_jobs:\n  a:\n{job}  a:\n{job}", "the job a stands there a second time, the first is in line 3"),
+                       (f"sync_jobs:\n  a:\n{job}sync_jobs:\n  b:\n{job}", "Put all jobs below one")):
+        (tmp_path / "c.yaml").write_text(f"local_base_path: {tmp_path}\n{text}")
+        with pytest.raises(ValueError) as e:
+            c.load_and_validate_config(SimpleNamespace(command="x"))
+        assert said in str(e.value)
+
+
+def test_a_filter_changed_back_before_any_run_owes_no_resync(tmp_path, monkeypatch):
+    from rclone_bisync_manager import utils
+    store = SyncStateStore(str(tmp_path))
+    now, state = ["A"], store.sync_state
+    monkeypatch.setattr(utils, "compute_filter_fingerprint", lambda *a: now[0])
+    cfg = SimpleNamespace(_config=SimpleNamespace(sync_jobs={"a": None}))
+    state.sync_status["a"] = state.resync_status["a"] = "COMPLETED"
+
+    def filters(f):
+        now[0] = f
+        utils._mark_changed_filters(cfg, store, [])
+        return state.resync_status["a"], state.resync_reasons.get("a")
+    assert filters("A") == ("COMPLETED", None)
+    assert filters("B") == filters("C") == ("NONE", "filters") and filters("A") == ("COMPLETED", None)
+    filters("B")
+    state.filters_before.pop("a")       # what a run does when it begins
+    assert filters("A") == ("NONE", "filters")
+
+
+def test_rclone_that_was_ended_gives_no_success_as_the_reason():
+    from rclone_bisync_manager import sync
+    assert "ended from outside" in sync.reason_of("2026/12/28 11:00:00 INFO  : n0: Copied (new)\n")
+    assert "went wrong" in sync.reason_of("went wrong\n") and "limit" in sync.reason_of("INFO  : x\n2026/12/28 11:00:00 NOTICE: limit\n")

@@ -111,8 +111,16 @@ def _mark_changed_filters(cfg, store, changed):
         # No previous fingerprint means we have never recorded one (fresh install, or an upgrade
         # from a version without them). Record it, but don't force a resync off the back of it --
         # that would make upgrading kick off a full resync of every job.
-        if previous is not None and previous != fingerprint:
+        state = store.sync_state
+        if previous is not None and previous != fingerprint and fingerprint == state.filters_before.get(job_key) \
+                and state.resync_reasons.get(job_key) == "filters":
+            state.filters_before.pop(job_key)       # as at the last run, and none was since: rclone's record fits again
+            state.resync_status[job_key] = "COMPLETED"
+            state.resync_reasons.pop(job_key)
+        elif previous is not None and previous != fingerprint:
             changed.append(job_key)
+            if state.resync_status.get(job_key) == state.sync_status.get(job_key) == "COMPLETED" and not state.resync_reasons.get(job_key):
+                state.filters_before[job_key] = previous
             store.sync_state.resync_status[job_key] = "NONE"  # back into the resync branch
             store.sync_state.resync_reasons[job_key] = "filters"
         store.sync_state.filter_fingerprints[job_key] = fingerprint

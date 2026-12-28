@@ -45,6 +45,8 @@ def test_a_dry_first_sync_is_no_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "resync", lambda *a, **k: ("COMPLETED", 0))
     monkeypatch.setattr(sync, "bisync", lambda *a, **k: ran.append(1) or ("COMPLETED", 0, ""))
     ctx.state_store.sync_state.resync_status["j1"] = "NONE"
+    os.makedirs(os.path.join(ctx.local_base_path, ctx.job.local), exist_ok=True)
+    open(os.path.join(ctx.local_base_path, ctx.job.local, "a"), "w").close()        # a job with nothing in it needs no bisync
     ctx.dry_run = True
     sync.perform_sync_operations("j1", context=ctx)
     assert ran == []

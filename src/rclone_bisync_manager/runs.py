@@ -71,10 +71,8 @@ class Words:
         if not m:
             return
         said = m[1]
-        if said.startswith("- "):
-            on = _ON.match(said)
-            if not on:
-                return
+        on = _ON.match(said)
+        if on:
             if on[2].startswith(("Do queued", "Resync is")):
                 self._side, self._moved = SIDE.get(on[4].strip()[-1:]), set()
             elif on[2].startswith("Queue copy"):
@@ -206,6 +204,9 @@ def keep(run):
     if run["result"] == "ok" and not run["count"] and run["kind"] == "sync":
         before = read(last) if last and last.endswith(".quiet") else None
         entry = {k: run[k] for k in ("job", "started", "ended", "local", "remote", "named")}
+        entry["dry"] = bool(run.get("dry"))
+        if before and bool(before.get("dry")) != entry["dry"]:
+            before = None
         if before:
             entry.update(started=before["started"], times=before.get("times", 1) + 1)
         return _write(last if before else path + ".quiet", {"result": "quiet", "times": 1, **entry})

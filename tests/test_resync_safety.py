@@ -50,7 +50,7 @@ class FakeSyncState:
         self.last_sync_times = {}
         self.had_files = {"j1": True}
         self.filter_fingerprints = {"j1": "old"}
-        self.resync_reasons, self.resync_choices, self.unfinished, self.folders = {}, {}, {}, {}
+        self.resync_reasons, self.resync_choices, self.unfinished, self.folders, self.filters_before = {}, {}, {}, {}, {}
         self.chosen = lambda *a: None
 
     def update_job_state(self, key, sync_status=None, resync_status=None, last_sync=None):
@@ -349,7 +349,11 @@ def test_filters_changed_during_a_run_leave_the_resync_owed(tmp_path, monkeypatc
 
     monkeypatch.setattr(sync, "bisync", bisync)
     monkeypatch.setattr(sync, "resync", lambda *a, **k: ("COMPLETED", 0))
-    perform_sync_operations("j1", context=make_context(tmp_path, store))
+    context = make_context(tmp_path, store)
+    folder = tmp_path / context.job.local
+    folder.mkdir(exist_ok=True)
+    (folder / "a").touch()
+    perform_sync_operations("j1", context=context)
     assert store.sync_state.resync_status["j1"] == "NONE"
     monkeypatch.setattr(sync, "bisync", lambda *a, **k: ("COMPLETED", 0, ""))
     perform_sync_operations("j1", context=make_context(tmp_path, store))

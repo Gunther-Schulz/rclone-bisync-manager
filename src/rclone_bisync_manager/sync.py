@@ -257,7 +257,9 @@ NOTHING_YET = ("There is nothing to sync yet: the folder on the other side does 
 
 def reason_of(output):
     """For a run that failed: what is the matter, or at least rclone's own words for it."""
-    return explain(output) or f'rclone broke off. It says: "{first_error(output)}"'
+    said = first_error(output)
+    return explain(output) or ("rclone ended without giving a reason. Perhaps it was ended from outside." if said == "it gave no reason" else
+                               f'rclone broke off. It says: "{said}"')
 
 
 def _remote(context):
@@ -409,6 +411,7 @@ def note_run(key, context, begins):
         with STATE_LOCK:
             if begins:
                 store.sync_state.unfinished[key] = datetime.now().isoformat()
+                store.sync_state.filters_before.pop(key, None)
             elif store.sync_state.unfinished.pop(key, None) is None:
                 return
             store.save()
@@ -522,6 +525,11 @@ def _perform(key, context):
         resync_result = status.get("resync_status", "NONE")
         bisync_result = status.get("sync_status", "NONE")
 
+        was_empty = (context.state_store or get_sync_state_store()).sync_state.had_files.get(key) is False
+        if was_empty and resync_status == "COMPLETED" and not context.dry_run:
+            # rclone's bisync fails at an empty record. Nothing can have been deleted since, so a resync does the same as a sync.
+            resync_status = "NONE"
+            (context.state_store or get_sync_state_store()).sync_state.resync_reasons.setdefault(key, "empty")
         if context.force_resync or resync_status in RESYNC_PENDING_STATES:
             log_message(f"Initiating resync for {key}. Force resync: {context.force_resync}, Resync status: {resync_status}")
             if not context.dry_run:
@@ -552,7 +560,11 @@ def _perform(key, context):
                 log_message(f"Resync completed for {key}, proceeding with bisync.")
                 # Here too: rclone's bisync of an empty job fails, and must not count as "had files".
                 remember_files(key, local_path, context)
-                bisync_result, _, _ = bisync(key, remote_path, local_path, context)
+                if (context.state_store or get_sync_state_store()).sync_state.had_files.get(key) is False:
+                    log_message(f"{key}: both sides are empty, nothing to do yet.")
+                    bisync_result = "COMPLETED"
+                else:
+                    bisync_result, _, _ = bisync(key, remote_path, local_path, context)
                 write_status(key, sync_status=bisync_result, context=context)
             else:
                 error_msg = f"Resync failed for {key}. It will be retried on the next run."
@@ -589,6 +601,11 @@ def _perform(key, context):
                     if not context.dry_run:
                         (context.state_store or get_sync_state_store()).sync_state.resync_reasons[key] = resync_reason(bisync_output)
                     write_status(key, resync_status=resync_result, context=context)
+                    if not reason and not context.dry_run:
+                        from rclone_bisync_manager.tray_text import WHY
+                        why = resync_reason(bisync_output)
+                        tell_once(key, f"{key}: needs a resync", f"{reason_of(bisync_output) if why == 'broken' else WHY[why]} "
+                                  "The job needs a resync now; the window shows what it does.")
                 elif verdict == "retryable":
                     streak = RETRYABLE_STREAK.get(key, 0) + 1
                     RETRYABLE_STREAK[key] = streak

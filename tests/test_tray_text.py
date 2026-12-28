@@ -134,8 +134,8 @@ def test_status_of_a_job_taken_out_and_of_one_without_schedule(tmp_path, monkeyp
     store.sync_state.update_job_state("photos", "COMPLETED", "COMPLETED", last_sync=datetime(2026, 1, 1), next_run=NOW)
     store.sync_state.update_job_state("photos", "FAILED", last_sync=datetime(2026, 1, 2))
     monkeypatch.setattr(status_server, "get_sync_state_store", lambda: store)
-    job = SimpleNamespace(active=True, local="photos", rclone_remote="nas", remote="photos", schedule=None)
-    config = SimpleNamespace(_config=SimpleNamespace(sync_jobs={"photos": job}, local_base_path="/b", log_file_path="/l/x"))
+    job = SimpleNamespace(active=True, local="photos", rclone_remote="nas", remote="photos", schedule=None, rclone_options={}, bisync_options={}, resync_options={})
+    config = SimpleNamespace(_config=SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None, sync_jobs={"photos": job}, local_base_path="/b", log_file_path="/l/x"))
     s = json.loads(status_server.generate_status_report(SimpleNamespace(in_limbo=False), config))
     assert list(s["sync_errors"]) == ["/b/photos"]
     got = s["sync_jobs"]["photos"]

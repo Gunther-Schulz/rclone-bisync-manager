@@ -1,4 +1,5 @@
 """The cases of CASES.md. Runs inside the container only (see run.sh): python3 trials.py CASE SETTING"""
+import gzip
 import json
 import os
 import re
@@ -750,6 +751,32 @@ def emptied_on_purpose(w):
     w.want("new", w.put(w.local, "new", "new", 70)); p = tray(w, "request_preview('job', resync=True)")
     tray(w, f"request_run('job', resync=True, looked='{p['look']}')"); w.idle(); w.stop()
     w.expect(w.names(w.local) == w.names(w.remote) == ["new"], "goes on with the first new file")
+
+
+@case
+def told_as_it_was(w):
+    """What the window and the notifications say of conflicts, odd names, dry runs, a job with nothing in it, and a config with a mistake."""
+    def go(): tray(w, "request_run('job')"); time.sleep(2); w.idle(); return card(w)
+    def conf(change):
+        path = w.env["HOME"] + "/.config/rclone-bisync-manager/config.yaml"; text = open(path).read(); open(path, "w").write(change(text))
+        subprocess.run(["rclone-bisync-manager", "daemon", "reload"], env=w.env, stdout=subprocess.DEVNULL); time.sleep(2); card(w); time.sleep(2); return text, card(w)
+    def told(): return w.read(f"{ROOT}/notify.log")
+    for side in (w.local, w.remote): os.makedirs(side, exist_ok=True)
+    w.daemon(); go(); w.expect(go()[0].startswith("In sync") and not told(), "both folders empty: nothing to say")
+    for i in range(10): w.want(f"f{i:02}", w.put(w.local, f"f{i:02}", f"f{i:02} original", i))
+    w.expect(go()[0].startswith("In sync") and w.names(w.local) == w.names(w.remote) and len(w.names(w.local)) == 10, "the first files are carried over")
+    for n in ("f01", "f02", "f03", "f04"): w.wanted.pop(n)
+    for n in ("f01", "f02", "f03", "f04"): w.both_changed(n)
+    w.expect("two versions" in go()[0] and "deleted" not in told(), "conflicts are no deletions")
+    for n in ("- liste", "- einkauf"): w.want(n, w.put(w.local, n, n, 60))
+    go(); runs = "".join(gzip.open(os.path.join(d, n), "rt").read() for d, _, names in os.walk(w.env["HOME"] + "/.local/state") for n in names if n.endswith(".run"))
+    w.expect("- liste" in runs and "- einkauf" in runs, "names that begin with a dash are in the list of runs")
+    text, _ = conf(lambda t: t.replace('"sync_jobs": {', '"sync_jobs": {"job": {"local": "x", "rclone_remote": "r", "remote": "x"},', 1))
+    w.expect("a second time" in told(), "a doubled job is told"); conf(lambda _: text)
+    _, c = conf(lambda t: t.replace('"sync_jobs": {', '"exclusion_rules_file": "/t/none", "sync_jobs": {', 1)); w.expect("exclusion file" in c[0] and "No job is synced" in told(), "a missing rules file is told at the reload")
+    conf(lambda _: text); _, c = conf(lambda t: t.replace('"sync_jobs": {', '"dry_run": true, "sync_jobs": {', 1))
+    before = w.names(w.remote); w.put(w.local, "dry", "x", 60); w.expect(c[0].startswith("Dry run") and go()[0].startswith("Dry run") and w.names(w.remote) == before, "a dry run is called that")
+    conf(lambda _: text); w.expect(go()[0].startswith("In sync") and "dry" in w.names(w.remote), "and for real again"); w.stop()
 
 
 @case

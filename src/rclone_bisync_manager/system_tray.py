@@ -436,6 +436,7 @@ def run(args):
                         return
                     q = tray_text.deletion_question(key, found) if action == "delete" else \
                         tray_text.resync_question(key, found, action)
+                    q = tray_text.dry_question(q, ((self.watch.status or {}).get(sp.SYNC_JOBS) or {}).get(key) or {})
                     self.window.ask(q, lambda: self.background(lambda: self._ask_for(key, **q.request)))
                 self.later.emit(ask)
             self.background(work)
@@ -487,11 +488,13 @@ def run(args):
                 self.say("The daemon was not stopped", (answer or {}).get(sp.MESSAGE) or "It gave no answer.")
 
         def reload(self):
+            on_jobs = self.window.tabs.currentIndex() == 0      # that page shows the reason anyway
+
             def work():
                 answer = request_reload() or {sp.MESSAGE: "The daemon is not running."}
                 good = answer.get(sp.STATUS) == "success"
                 self.say("The config file was read again" if good else "The config file was not taken over",
-                         "" if good else answer.get(sp.MESSAGE), in_window=False)
+                         "" if good else answer.get(sp.MESSAGE), in_window=not on_jobs)
                 self.watch.look()
                 self.later.emit(self.refresh)
             self.background(work)

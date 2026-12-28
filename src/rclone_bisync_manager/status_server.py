@@ -1,4 +1,5 @@
 import os
+import re
 import socket
 from queue import Queue
 import json
@@ -11,8 +12,9 @@ from rclone_bisync_manager.runtime_paths import get_status_socket_path
 from croniter import croniter
 from pydantic import BaseModel
 from rclone_bisync_manager.preview import missing_drive
-from rclone_bisync_manager.reasons import describe
-from rclone_bisync_manager.sync_context import rclone_log_path
+from rclone_bisync_manager.reasons import describe, no_remote
+from rclone_bisync_manager.sync_context import dry_run_in_options, rclone_log_path
+from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.sync_state_store import get_sync_state_store
 from typing import Any
 from datetime import datetime, date
@@ -254,6 +256,10 @@ def generate_status_report(state=None, config=None):
                     at = (getattr(s, "retries", None) or {}).get(key, (0, None))[1]
                     retry = _iso_or_none(at) if at and error else None
                     told = _job_error(error, local, f"{value.rclone_remote}:{value.remote}")
+                    cannot = LATER.get(("cannot", key), lambda v=value: _cannot_run(c_config, v))
+                    if cannot:
+                        told, retry = {**describe({"message": cannot, "sync_type": "Sync"}, local), "live": True}, None
+                        error = error or {"message": cannot}
                     if told and told["kind"] == "login":
                         told["account"] = LATER.get(("account", key), lambda v=value: _account(c_config, v))
                     if error and not sp.goes_on_soon({sp.JOB_ERROR: told, sp.RETRY_AT: retry}):
@@ -269,6 +275,7 @@ def generate_status_report(state=None, config=None):
                         sp.JOB_ERROR: told,
                         sp.RETRY_AT: retry,
                         sp.MOVED: store.sync_state.folders.get(key) not in (None, [f"{value.rclone_remote}:{value.remote}", local]),
+                        sp.DRY_RUN: bool(getattr(c_config, "dry_run", False) or getattr(value, "dry_run", False) or dry_run_in_options(c_config, value)),
                         sp.CUT_OFF: store.sync_state.unfinished.get(key) if key != status.get(sp.CURRENTLY_SYNCING) else None,
                         sp.BACKUPS: LATER.get(("backups", key), lambda k=key, b=str(c_config.local_base_path): _backups(k, b)),
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),
@@ -334,6 +341,24 @@ def _account(config, job):
     path = relogin.conf_path({**config.rclone_options, **job.rclone_options}.get("config"))
     remote = relogin.account(path, job.rclone_remote)
     return {"conf": path, "remote": remote} if remote else None
+
+
+_CONF = {}
+
+
+def _cannot_run(config, job):
+    """What keeps the job from running, seen in the config already: told at once, not only when its time has come."""
+    problem = rules_file_problem(getattr(config, "exclusion_rules_file", None))
+    if problem:
+        return f"{problem}. Nothing is synced, because what it excludes would be synced too. If you need no rules, remove the line from the config."
+    name = job.rclone_remote
+    if not re.fullmatch(r"[\w+@. -]+", name) or any(k.startswith("RCLONE_CONFIG_") and k != "RCLONE_CONFIG_PASS" for k in os.environ):
+        return None         # written out, or set up in the environment
+    option = {**(getattr(config, "rclone_options", None) or {}), **(getattr(job, "rclone_options", None) or {})}.get("config")
+    if not _CONF.get(option):
+        _CONF[option] = relogin.conf_path(option)
+    known = relogin.remotes(_CONF[option])
+    return no_remote(name) if known is not None and name not in known else None
 
 
 def _job_error(error, local, remote=None):

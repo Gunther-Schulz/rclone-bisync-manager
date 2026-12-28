@@ -108,6 +108,8 @@ def row(path, run, now=None, with_job=True):
     name = f"{tray_text.shorten(run['job'])}: " if with_job else ""
     if run["result"] == "quiet":
         n, since = run.get("times", 1), tray_text.when(run.get("started"), now)
+        if run.get("dry"):
+            return Row("", f"{at}  {name}" + ("Dry run" if n == 1 else f"{n} dry runs since {since}") + ", nothing was changed", path, when=run.get("ended") or "")
         return Row("", f"{at}  {name}" + ("1 run, nothing to do" if n == 1 else f"{n} runs since {since}, nothing to do"),
                    path, when=run.get("ended") or "")
     if run["result"] == "failed":
@@ -152,7 +154,7 @@ def changes(run):
         if what == "conflict" and pairs:
             continue
         some = names.get((what, side), [])
-        lines += [f"{tray_text.files(n)} {said(run, what, side, '')}:", *(f"    {x}" for x in some),
+        lines += [f"{tray_text.files(n)} {said(run, what, side, '').replace('it was gone', 'it was gone' if n == 1 else 'they were gone')}:", *(f"    {x}" for x in some),
                   *([f"    … and {n - len(some):,} more, whose names are not kept"] if n > len(some) else []), ""]
     return lines
 
@@ -170,6 +172,8 @@ def describe(run, now=None):
     since, until = tray_text.when(run.get("started"), now), tray_text.when(run.get("ended"), now)
     if run["result"] == "quiet":
         n = run.get("times", 1)
+        if run.get("dry"):
+            return f"{run['job']}: {'one dry run' if n == 1 else f'{n} dry runs'} from {since} to {until}. Nothing was changed."
         return (f"{run['job']}: {'one run' if n == 1 else f'{n} runs'} from {since} to {until}. Both sides were the "
                 f"same, so nothing was copied or deleted."
                 + ("" if run.get("named", True) else f"\n\n{_UNNAMED}"))
@@ -239,7 +243,7 @@ def search(kept, word, now=None, job=None):
                 if len(rows) >= HITS:
                     more += 1
                     continue
-                state = {"deleted": "bad", "conflict": "wait"}.get(what, "ok")
+                state = {"deleted": "", "conflict": "wait"}.get(what, "ok")
                 rows.append(Row(state, f"{tray_text.when(run.get('ended'), now)}  {tray_text.shorten(run['job'])}: {name}\n"
                                        f"{said(run, what, side, name)}", path, name, run.get("ended") or ""))
     oldest = min((r.get("first") or r.get("started") or "" for _, r in kept), default="")

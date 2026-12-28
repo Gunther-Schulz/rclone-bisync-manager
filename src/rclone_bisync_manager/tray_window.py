@@ -5,7 +5,7 @@ import os
 import platform
 
 from PySide6.QtCore import Qt, QTimer, qVersion
-from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPalette, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPalette, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
@@ -256,6 +256,7 @@ class Window(QMainWindow):
                 QVBoxLayout(slot).setContentsMargins(0, 0, 0, 0)
                 self.jobs_box.insertWidget(place, slot)
                 self.cards[job.key] = (slot, None)
+        changed = False
         for job in jobs:
             slot, card = self.cards[job.key]
             if card is not None and (card.job == job or card.menu.isVisible()):
@@ -267,13 +268,17 @@ class Window(QMainWindow):
                 slot.layout().removeWidget(card)
                 card.hide()
                 card.deleteLater()
-            new = Card(self.app, job)
+            new, changed = Card(self.app, job), True
             slot.layout().addWidget(new)
             self.cards[job.key] = (slot, new)
             self._mark(new)
             for b in new.findChildren(QPushButton) if had_focus else ():
                 if b.text() == had_focus:
                     b.setFocus()
+        if changed:     # a box made anew would come last for the Tab key
+            order = [b for _, card in self.cards.values() if card for b in card.findChildren(QPushButton)]
+            for one, following in zip(order, order[1:]):
+                self.setTabOrder(one, following)
         self._show_program(watch, icon_shown)
         self.read_log()
         QTimer.singleShot(0, self._smallest)
@@ -464,8 +469,21 @@ class Window(QMainWindow):
         elif path.startswith("now:"):
             bar.setValue(bar.maximum())
         elif name:
-            self.log.find(name)
+            self._mark_name(name)
         self.shown_run = (path, name)
+
+    def _mark_name(self, name):
+        """The whole name, not another one that begins the same."""
+        block = self.log.document().begin()
+        while block.isValid():
+            line = block.text()
+            if line.startswith("    " + name) and line[4 + len(name):][:3] in ("", "   "):
+                cursor = QTextCursor(block)
+                cursor.setPosition(block.position() + 4)
+                cursor.setPosition(block.position() + 4 + len(name.encode("utf-16-le")) // 2, QTextCursor.MoveMode.KeepAnchor)
+                return self.log.setTextCursor(cursor)
+            block = block.next()
+        self.log.find(name)
 
     def _copy_run(self):
         item = self.runs.currentItem()

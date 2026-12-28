@@ -44,6 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The icon's menu says *Open Rclone Bisync Manager* instead of *Open window*.
 - The log names the way in a terminal again when deletions are held back.
 - **A run that was cut off is not "in sync" any more:** when the program was stopped or the computer went off in the middle of a sync, the job showed the good result of the run before and waited for its next planned time, although files were missing on the other side. It now says so and goes on by itself at the next start.
+- **A job with `dry_run` said "In sync"** although nothing was carried over. It is called a dry run now, also in the heading, on the Log page and before the yes to a question.
+- **Two jobs of the same name in the config:** the first was dropped without a word. It is an error now that names both lines.
+- **Files changed on both sides were announced as deleted.** Both versions had been kept.
+- Files whose names begin with "- " were missing on the Log page.
+- A job with nothing on either side is in sync, and its first file is carried over; it said that rclone's record was damaged.
+- A file that cannot be read or written is named with the reason at the first run, with a notification; before, the job only said that it needs a resync.
+- A missing exclusion file and a cloud that rclone does not know are told when the config is read, not only at the next run.
+- A filter that is added and taken out again before any run no longer leaves a resync behind.
+- The icon warns too where a job needs a resync.
+- Where files are gone on the other side, the button says *Delete them on this computer too…*.
+- The Tab key goes through the jobs in the order in which they stand.
 - **`add-sync JOB -d` synced for real**, deletions included, although `-d` promises a dry run. It is refused now. So are other options that a command dropped without a word: `--hours` without `pause`, `--config` with `add-sync` and `daemon reload`, and a name after `--resync` that is not among the jobs of the command.
 - **`recover` is on unless the config sets it.** A job that was cut off in the middle of a run goes on by itself; without it it could need a resync, which brings deleted files back. Two versions of a file are kept somewhat more often. `recover: false` switches it off.
 - **`resilient` is on unless the config sets it.** After a run that stopped because a folder was empty, *Try again* did a resync without a word and brought deleted files back. Now it is an ordinary sync. Where a resync is owed all the same, the job says so before the press.
