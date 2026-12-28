@@ -54,15 +54,44 @@ def progress(p):
     return f"comparing, {p['listed']:,} files and folders looked at" if p.get("listed") else "comparing both sides"
 
 
+def _pairs(run):
+    """The files that were changed on both sides: [[(name, side), ...]], both versions of a file together. rclone
+    tells them apart by the number at the end of the name; where one version won, only the other is renamed."""
+    found = {}
+    for what, side, name in run.get("changes") or ():
+        if what == "conflict":
+            found.setdefault(re.sub(r"\d+$", "", name), []).append((name, side))
+    return list(found.values())
+
+
+def _numbers(run):
+    """{(what, side): how many}, also of those whose names were not kept."""
+    if run.get("counts"):
+        found = {tuple(k.split()): n for k, n in run["counts"].items()}
+    else:
+        found = {}
+        for what, side, _ in run.get("changes") or ():
+            found[what, side] = found.get((what, side), 0) + 1
+    twice = _kept_twice(run)
+    for what, side, name in run.get("changes") or ():
+        if what == "new" and name in twice:     # told as a conflict already
+            found[what, side] -= 1
+    return {k: n for k, n in found.items() if n > 0}
+
+
+def _kept_twice(run):
+    return {name for what, _, name in run.get("changes") or () if what == "conflict"}
+
+
 def _done(run):
     """3 copied, 1 deleted"""
     counts = {"new": 0, "replaced": 0, "deleted": 0, "conflict": 0}
-    for what, _, _ in run.get("changes") or ():
-        counts[what] += 1
-    words = [f"{counts[w]} {t}" for w, t in (("new", "copied"), ("replaced", "updated"), ("deleted", "deleted"),
-                                             ("conflict", "kept twice, changed on both sides")) if counts[w]]
-    if run.get("count", 0) > len(run.get("changes") or ()):
-        return f"{run['count']:,} changes"
+    for (what, _), n in _numbers(run).items():
+        counts[what] += n
+    if counts["conflict"] and run.get("count", 0) <= len(run.get("changes") or ()):
+        counts["conflict"] = len(_pairs(run))
+    words = [f"{counts[w]:,} {t}" for w, t in (("new", "copied"), ("replaced", "updated"), ("deleted", "deleted"),
+                                             ("conflict", "changed on both sides, both versions kept")) if counts[w]]
     return ", ".join(words) or "nothing to do"
 
 
@@ -108,17 +137,23 @@ def said(run, what, side, name):
 
 def changes(run):
     """The changes in blocks, one per kind and side."""
-    heads = {}
+    names, twice = {}, _kept_twice(run)
     for what, side, name in run.get("changes") or ():
-        heads.setdefault((what, side), []).append(name)
+        if what != "new" or name not in twice:
+            names.setdefault((what, side), []).append(name)
     order = ("conflict", "deleted", "replaced", "new")
     lines = []
-    for (what, side), names in sorted(heads.items(), key=lambda x: order.index(x[0][0])):
-        text = said(run, what, side, "")
-        lines += [f"{tray_text.files(len(names))} {text}:", *(f"    {n}" for n in names), ""]
-    more = run.get("count", 0) - len(run.get("changes") or ())
-    if more > 0:
-        lines += [f"… and {more:,} more changes that are not listed here.", ""]
+    pairs = _pairs(run)
+    if pairs:
+        lines += [f"{tray_text.files(len(pairs))} changed on both sides since the last sync. Both versions are kept, on "
+                  f"both sides:",
+                  *(f"    {name}   (the version of {place(run, side)})" for pair in pairs for name, side in sorted(pair)), ""]
+    for (what, side), n in sorted(_numbers(run).items(), key=lambda x: order.index(x[0][0])):
+        if what == "conflict" and pairs:
+            continue
+        some = names.get((what, side), [])
+        lines += [f"{tray_text.files(n)} {said(run, what, side, '')}:", *(f"    {x}" for x in some),
+                  *([f"    … and {n - len(some):,} more, whose names are not kept"] if n > len(some) else []), ""]
     return lines
 
 
@@ -160,7 +195,8 @@ def describe(run, now=None):
     elif run["result"] == "ok" and not run.get("dry"):
         lines += ["Nothing had to be copied or deleted.", ""]
     if run.get("words"):
-        lines += ["— What rclone said (errors are marked with ✖) —", "", *words(run["words"])]
+        lines += ["— What rclone said (errors are marked with ✖) —",
+                  f"(Path1 is {run.get('remote')}, Path2 is this computer. Not needed where the words above are enough.)", "", *words(run["words"])]
     return "\n".join(lines)
 
 

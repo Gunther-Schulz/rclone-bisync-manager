@@ -54,8 +54,8 @@ def test_many_changes_are_cut_with_the_number(monkeypatch):
     monkeypatch.setattr(runs, "NAMES", 3)
     w = words(["INFO  : - Path1    Resync is copying files to         - Path2", *(f"INFO  : f{i}: Copied (new)" for i in range(9))])
     assert len(w.changes) == 3 and w.count == 9
-    text = tray_runs.describe(run(changes=w.changes, count=w.count))
-    assert "6 more changes" in text
+    text = tray_runs.describe(run(changes=w.changes, count=w.count, counts=w.counts))
+    assert "9 files copied to this computer:" in text and "6 more" in text
 
 
 START = datetime(2026, 12, 27, 10)
@@ -186,3 +186,13 @@ def test_progress_in_words():
     status = {sp.CURRENTLY_SYNCING: "x", sp.PROGRESS: {"copied": 2, "queued": 12}, sp.QUEUED_PATHS: ["x"]}
     from rclone_bisync_manager.tray_text import job_view
     assert job_view("x", {}, status).text == "Copying 3 of 12. Runs once more afterwards."
+
+
+def test_a_conflict_is_one_file_in_words():
+    changes = [["conflict", "remote", "a.conflict1"], ["conflict", "local", "a.conflict2"], ["new", "remote", "a.conflict2"],
+               ["new", "local", "a.conflict1"], ["new", "local", "b"]]
+    r = run(changes=changes, count=5)
+    assert "1 copied, 1 changed on both sides" in tray_runs.row("p", r).text
+    text = tray_runs.describe(r)
+    assert "1 file changed on both sides" in text and "a.conflict1   (the version of nas:m)" in text
+    assert "1 file copied to this computer:\n    b\n" in text and "copied to nas:m" not in text

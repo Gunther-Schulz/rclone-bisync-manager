@@ -42,7 +42,7 @@ class Words:
     side it happened on) or conflict (the side whose version got the name)."""
 
     def __init__(self):
-        self.changes, self.count = [], 0
+        self.changes, self.count, self.counts = [], 0, {}      # counts: of each kind and side, "new local"
         self.queued = self.copied = self.listed = 0
         self.started = self.failed_lines = False
         self._side, self._roots, self._moved, self._seen = None, {}, set(), set()
@@ -57,6 +57,7 @@ class Words:
         if (what, side, name) in self._seen:
             return
         self.count += 1
+        self.counts[f"{what} {side}"] = self.counts.get(f"{what} {side}", 0) + 1
         if len(self.changes) < NAMES:
             self._seen.add((what, side, name))
             self.changes.append([what, side, name])
@@ -279,7 +280,7 @@ class Recorder:
         ended = os.path.getmtime(log) if os.path.exists(log) else time.time()
         keep({"job": self.key, "kind": earlier.get("kind", "sync"), "started": earlier["started"],
               "ended": datetime.fromtimestamp(ended).isoformat(), "result": "cut", "error": None,
-              "changes": words.changes, "count": words.count, "words": _shortened(text), "named": True,
+              "changes": words.changes, "count": words.count, "counts": words.counts, "words": _shortened(text), "named": True,
               "local": earlier.get("local"), "remote": earlier.get("remote")})
 
     def before(self, args):
@@ -331,7 +332,7 @@ class Recorder:
             text = "".join(self.text)
             keep({"job": self.key, "kind": self.kind, "started": self.started.isoformat(),
                   "ended": datetime.now().isoformat(), "result": result, "error": error, "changes": self.words.changes,
-                  "count": self.words.count, "words": _shortened(text), "named": self.shown is not False,
+                  "count": self.words.count, "counts": self.words.counts, "words": _shortened(text), "named": self.shown is not False,
                   "rclone": subprocess_executor.rclone_seen, **self.about})
         self._safely(act)
         self._clean_up()
