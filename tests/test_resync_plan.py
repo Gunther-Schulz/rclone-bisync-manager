@@ -148,6 +148,8 @@ def test_a_resync_nobody_asked_for_waits_where_no_dates_tell(monkeypatch):
     with pytest.raises(SyncError) as e:
         w.run()
     assert kind_of(str(e.value)) == "choice" and "(a)" in str(e.value) and w.told
+    with pytest.raises(SyncError, match="waits for your choice"):
+        Waits(monkeypatch).run(mode="newer")        # chosen while nobody could look
     with pytest.raises(SyncError, match="could not be looked up"):
         Waits(monkeypatch, plan=SyncError("x")).run()
 
@@ -186,7 +188,9 @@ def test_a_choice_of_the_version_before(tmp_path):
     (tmp_path / "sync_state.json").write_text(json.dumps({"sync_status": {}, "resync_status": {}, "resync_modes": {"j": "path2"}}))
     store = SyncStateStore(str(tmp_path))
     store.load()
-    assert store.sync_state.chosen("j", "r:j", "/b/j") == "path2"
+    context = SimpleNamespace(force_resync=False, resync_mode=None, recorder=None)
+    sync._begin_resync("j", context, store, "r:j", "/b/j")
+    assert context.resync_mode == "path2" and store.sync_state.chosen("j", "r:k", "/b/j") is None      # tied to its folders now
     store.sync_state.resync_choices["j"] = ["path1", "r:j", "/b/j"]
     store.save()
     assert json.loads((tmp_path / "sync_state.json").read_text())["resync_modes"] == {"j": "path1"}

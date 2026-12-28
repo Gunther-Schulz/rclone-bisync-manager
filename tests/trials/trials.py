@@ -1059,6 +1059,18 @@ def no_dates_waits(w):
 
 
 @case
+def no_dates_newer_chosen_blind(w):
+    """The server is away while the user is asked, so "the newer one" is offered and chosen. It still waits."""
+    without_dates(w); shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
+    conf = w.rclone_conf; w.rclone_conf = conf.replace("2022", "2023")
+    w.daemon(); tray(w, "request_run('job', resync=True, mode='newer')"); w.idle()
+    w.rclone_conf = conf; w.config(); w.ask(); w.ask()
+    tray(w, "request_run('job', resync=True, mode='newer')"); w.idle()
+    w.expect(open(f"{w.local}/f01").read() == "f01 newer here\n" and open(f"{w.remote}/f01").read() == "f01 older there!\n", "nothing is changed")
+    w.expect(w.status()["sync_jobs"]["job"]["error"]["kind"] == "choice", "it waits"); w.stop()
+
+
+@case
 def no_dates_nothing_differs(w):
     """The same, but no file differs: no reason to wait."""
     without_dates(w); shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")

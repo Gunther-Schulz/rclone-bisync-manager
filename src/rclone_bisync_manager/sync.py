@@ -65,6 +65,7 @@ RESYNC_BACKUP_DIRNAME = ".rclone-bisync-backups"
 # Where the replaced local files go while a resync runs. Found there at the start of the next one, they are from
 # a run that was cut off before it could name them.
 LOCAL_PENDING = "local-pending"
+BY_DATE = ("newer", "older")        # the ways of --resync-mode that need file times
 
 
 def resync_verdict(output):
@@ -101,6 +102,8 @@ def _begin_resync(key, context, store, remote_path, local_path):
             state.resync_choices[key] = [context.resync_mode, remote_path, local_path]
     else:
         context.resync_mode = state.chosen(key, remote_path, local_path)
+        if context.resync_mode:     # one of an older version came without its folders
+            state.resync_choices[key] = [context.resync_mode, remote_path, local_path]
         if key not in state.sync_status and not state.resync_reasons.get(key):
             state.resync_reasons[key] = "first"
     recorder = getattr(context, "recorder", None)
@@ -712,7 +715,8 @@ def resync(key, remote_path, local_path, context):
                f"backup_dir2 (local) in the resync_options of {key}, both outside the synced folders.")
         tell_once(key, f"Resync of {key}: waiting", msg)
         raise SyncError(msg)
-    if not context.dry_run and not context.force_resync:
+    # "The newer one" may have been chosen in the window while nobody could look whether the remote keeps file times.
+    if not context.dry_run and (not context.force_resync or getattr(context, "resync_mode", None) in BY_DATE):
         wait_for_a_choice(key, remote_path, local_path, context)
     safety = resync_safety_args(key, local_path, context)
     first = not expects_files(key, context)
@@ -757,7 +761,8 @@ def cannot_look(key, error):
 def wait_for_a_choice(key, remote_path, local_path, context):
     """A resync nobody asked for does not start where files differ and the remote keeps no file times: rclone would let
     the remote's version win, newer or not. Raises then. Jobs whose remote keeps file times are not concerned."""
-    if getattr(context, "resync_mode", None) or str(_configured(context, "resync_mode") or RESYNC_DEFAULT_MODE) not in ("newer", "older"):
+    mode = getattr(context, "resync_mode", None) or _configured(context, "resync_mode") or RESYNC_DEFAULT_MODE
+    if str(mode) not in BY_DATE:
         return      # the user has chosen a side, for this resync or in the config
     options = options_for('resync', context, context.job)
     context = copy.copy(context)
