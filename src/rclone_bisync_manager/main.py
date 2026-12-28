@@ -3,7 +3,7 @@
 import sys
 
 from rclone_bisync_manager.cli import parse_args
-from rclone_bisync_manager.commands import run_command
+from rclone_bisync_manager.commands import is_systemd_service, run_command
 from rclone_bisync_manager.config import get_config
 from rclone_bisync_manager.logging_utils import log_error
 
@@ -14,6 +14,15 @@ def _get_version():
         return version("rclone-bisync-manager")
     except Exception:
         return "unknown"
+
+
+def _tell_of_failed_start(problem):
+    """Nobody sees the output of a service. systemd may try it several times: told once."""
+    from rclone_bisync_manager.runtime_paths import read_crash_log, write_crash_log
+    from rclone_bisync_manager.sync import notify_user
+    if problem not in (read_crash_log() or ""):
+        write_crash_log(problem)
+        notify_user("The daemon could not start", f"Nothing is synced. {problem[:300]}")
 
 
 def main():
@@ -46,6 +55,8 @@ def main():
     except Exception as e:
         print(f"Error loading configuration: {str(e)}")
         if not talks_to_daemon_only:
+            if getattr(args, "command", None) == "daemon" and is_systemd_service():
+                _tell_of_failed_start(str(e))
             sys.exit(1)
         print(f"Continuing anyway: '{getattr(args, 'action', args.command)}' does not need a valid config.")
 

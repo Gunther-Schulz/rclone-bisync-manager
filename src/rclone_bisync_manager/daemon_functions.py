@@ -240,8 +240,6 @@ def daemon_main():
             state.config_invalid = True
             state.config_error_message = str(e)
             write_crash_log(error_message)  # So tray can show "Show Full Error" when daemon exits
-            if "INVOCATION_ID" in os.environ:       # a service of systemd: no window has started it that would show this
-                notify_user("The daemon could not start", f"Nothing is synced. {str(e)[:300]}")
             sys.exit(1)  # Child exit with failure code so "daemon start" fails
 
         # --- Main loop + graceful shutdown ---
