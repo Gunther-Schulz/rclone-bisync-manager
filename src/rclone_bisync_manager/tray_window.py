@@ -171,7 +171,9 @@ class Window(QMainWindow):
 
     # -- jobs
     def _jobs_page(self):
-        page = QWidget()
+        whole, page = QWidget(), QWidget()
+        outer = QVBoxLayout(whole)          # what stands on top stays there while the jobs are scrolled
+        outer.setContentsMargins(0, 0, 0, 0)
         self.jobs_box = QVBoxLayout(page)
         top = QHBoxLayout()
         self.head = label(bold=True, bigger=1.35)
@@ -186,7 +188,9 @@ class Window(QMainWindow):
             choices.addAction(text, lambda c=choice: self.app.pause(c))
         self.pause_all.setMenu(choices)
         top.addWidget(self.pause_all)
-        self.jobs_box.addLayout(top)
+        margins = self.jobs_box.contentsMargins()
+        top.setContentsMargins(margins.left(), margins.top(), margins.right(), 0)
+        outer.addLayout(top)
         self.notice = QFrame()
         self.notice.setFrameShape(QFrame.Shape.StyledPanel)
         box = QVBoxLayout(self.notice)
@@ -225,7 +229,8 @@ class Window(QMainWindow):
         self.area.setWidgetResizable(True)
         self.area.setFrameShape(QFrame.Shape.NoFrame)
         self.area.setWidget(page)
-        self.tabs.addTab(self.area, "Jobs")
+        outer.addWidget(self.area, 1)
+        self.tabs.addTab(whole, "Jobs")
 
     def show_status(self, watch, jobs, icon_shown, afresh=False):
         status = watch.status
@@ -246,7 +251,7 @@ class Window(QMainWindow):
                 slot.hide()
                 slot.deleteLater()
             self.cards = {}
-            for place, job in enumerate(jobs, 3):       # after the head, the notice and the hint
+            for place, job in enumerate(jobs, 2):       # after the notice and the hint
                 slot = QWidget()
                 QVBoxLayout(slot).setContentsMargins(0, 0, 0, 0)
                 self.jobs_box.insertWidget(place, slot)

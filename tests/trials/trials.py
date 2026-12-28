@@ -665,10 +665,9 @@ def _cut(w, cut):
         title = card(w)[0]; done = set(names) <= set(w.names(w.remote)); seen.append((title, done))     # in this order: the run may end between
         if done and title.startswith("In sync") or title == "Needs a resync": break
         time.sleep(1)
-    # By the moment of the cut rclone's record is whole or set aside. `recover` goes on from there; without it a resync is owed, and said.
-    recovers = any("recover" in o for o in (w.cfg["rclone_options"], w.cfg.get("bisync_options") or {}, w.job.get("bisync_options") or {}))
+    # By the moment of the cut rclone's record is whole or set aside; `recover`, which is on by itself, goes on from there.
     print("  ended as:", *seen[-1])
-    w.expect(seen[-1][1] and seen[-1][0].startswith("In sync") or not recovers and seen[-1][0] == "Needs a resync", "it goes on by itself, or says what it needs")
+    w.expect(seen[-1][1] and seen[-1][0].startswith("In sync"), "it goes on by itself and comes to its end")
     w.expect(not any(t.startswith("In sync") and not d for t, d in seen), "never in sync while files are missing")
     w.stop()
 
@@ -904,6 +903,17 @@ def tried_again(w):
     w.expect("n1" in w.names(w.remote) and card(w)[0].startswith("In sync"), "synced without being asked"); w.server_dies(); w.ask()
     for _ in range(4): time.sleep(20); w.idle()
     w.expect(w.read(f"{ROOT}/notify.log").count("job: the other side cannot be reached") == 1, "told once, after the last try"); w.stop()
+
+
+@case
+def server_goes_in_the_middle(w):
+    """The server goes away during a run and a resync is owed after it, which waits for its planned time: that is told, once."""
+    w.serve("sftp"); w.seed(); w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1, "contimeout": "3s", "timeout": "5s"}); w.sync()
+    w.job.setdefault("rclone_options", {}).update({"bwlimit": "1M", "transfers": 1}); w.daemon()
+    for i in range(4): w.want(f"n{i}", w.put(w.local, f"n{i}", "n", 60, 5_000_000))
+    tray(w, "request_run('job')"); time.sleep(4); w.server_dies(); time.sleep(8); w.idle(); title, text, _ = card(w); print(title, "|", text)
+    told = w.read(f"{ROOT}/notify.log").count("job: the other side"); w.expect(told == (0 if "tried again at" in text else 1), "told, unless it is tried again soon")
+    w.job["rclone_options"]["bwlimit"] = "0"; w.serve("sftp"); w.stop(); w.sync("--resync", "job")
 
 
 @case

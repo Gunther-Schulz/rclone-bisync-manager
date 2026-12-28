@@ -70,6 +70,33 @@ def get_default_config_file() -> str:
         _xdg_base('XDG_CONFIG_HOME', '~/.config'), 'rclone-bisync-manager', 'config.yaml')
 
 
+# What pydantic calls the kinds of values, for somebody who writes a config file.
+_EXPECTED = {"string_type": "has to be one text; put it in quotes", "bool_parsing": "has to be true or false", "bool_type": "has to be true or false",
+             "dict_type": "has to be a list of settings below it, each set in further with a colon, like max_delete: 20",
+             "int_parsing": "has to be a whole number", "int_type": "has to be a whole number", "missing": "is missing",
+             "path_type": "has to be the path of a folder"}
+
+
+def _and(words):
+    return " and ".join(x for x in (", ".join(words[:-1]), words[-1]) if x)
+
+
+def _unknown(name, known):
+    near = difflib.get_close_matches(name, [k for k in known if k not in ("force_operation",)], 1)
+    return f"There is no setting called {name}" + (f". Did you mean {near[0]}?" if near else "")
+
+
+def _in_words(error, known):
+    """One finding of pydantic: the setting first, then what is the matter with it."""
+    field = ".".join(str(x) for x in error.get("loc") or ())
+    kind, said = error.get("type", ""), str(error.get("msg", "")).removeprefix("Value error, ")
+    if kind == "extra_forbidden":
+        return _unknown(field, known)
+    if kind == "value_error":           # our own words; those about the jobs name the job
+        return said if field in ("", "sync_jobs") else f"{field}: {said}"
+    return f"{field} {_EXPECTED[kind]}" if kind in _EXPECTED else f"{field}: {said}"
+
+
 class OptionsValidatorMixin(BaseModel):
     rclone_options: Dict[str, Any] = Field(default_factory=dict)
     bisync_options: Dict[str, Any] = Field(default_factory=dict)
@@ -107,9 +134,9 @@ class SyncJobConfig(OptionsValidatorMixin):
             croniter(v)
         except ValueError as e:
             raise ValueError(
-                f"Invalid cron string {str(v)!r}. It has five parts: minute, hour, day, month, weekday. "
+                f"{str(v)!r} is no time this program knows. A schedule has five parts: minute, hour, day, month, weekday. "
                 f'"30 7 * * *" is every day at 7:30, "0 * * * *" every hour, "0 18 * * 1-5" at 18:00 from Monday '
-                f'to Friday. ({e})')
+                f'to Friday.')
         return v.strip() or None
 
 
@@ -240,17 +267,20 @@ class ConfigSchema(OptionsValidatorMixin):
     def validate_sync_jobs(cls, v):
         if v is None:
             raise ValueError(
-                "sync_jobs cannot be None. Please provide at least one sync job.")
+                "There is no job below sync_jobs yet. It needs at least one.")
         if not isinstance(v, dict):
             raise ValueError(
-                "sync_jobs must be a mapping (dict) of job keys to job configs.")
+                "Below sync_jobs each job has to begin with its name and a colon, like docs:")
 
         validated_jobs = {}
         errors = []
 
         for key, job in v.items():
             if not isinstance(key, str):
-                errors.append(f"Invalid job key: {key}. Job keys must be strings.")
+                errors.append(f"The name of the job {key} has to stand in quotes: \"{key}\"")
+                continue
+            if not isinstance(job, dict):
+                errors.append(f"Job '{key}': below its name its settings have to stand, set in further, like local: Documents")
                 continue
 
             try:
@@ -258,29 +288,26 @@ class ConfigSchema(OptionsValidatorMixin):
                 required_keys = {'local', 'rclone_remote', 'remote'}
                 missing_keys = required_keys - set(job.keys())
                 if missing_keys:
-                    errors.append(f"Missing required keys in sync job '{key}': {', '.join(missing_keys)}")
+                    errors.append(f"Job '{key}': {_and(sorted(missing_keys))} {'is' if len(missing_keys) == 1 else 'are'} missing")
 
                 # Check for invalid keys
                 allowed_keys = set(SyncJobConfig.model_fields.keys())
                 invalid_keys = set(job.keys()) - allowed_keys
                 if invalid_keys:
-                    errors.append(f"Invalid keys found in sync job '{key}': {', '.join(invalid_keys)}")
+                    errors += [f"Job '{key}': t{_unknown(k, allowed_keys)[1:]}" for k in sorted(map(str, invalid_keys))]
 
                 if not missing_keys and not invalid_keys:
                     validated_jobs[key] = SyncJobConfig(**job)
             except ValidationError as e:
                 for error in e.errors():
-                    loc = error.get('loc', []) if isinstance(error, dict) else []
-                    msg = error.get('msg', str(error)) if isinstance(error, dict) else str(error)
-                    field = '.'.join(str(x) for x in loc) if loc else '?'
-                    errors.append(f"Validation error for sync job '{key}': {field} - {msg}")
+                    errors.append(f"Job '{key}': {_in_words(error, allowed_keys)}")
 
         if errors:
             raise ValueError("\n".join(errors))
 
         if not validated_jobs:
             raise ValueError(
-                "No valid sync jobs found. Please provide at least one valid sync job.")
+                "There is no job below sync_jobs yet. It needs at least one.")
 
         return validated_jobs
 
@@ -416,8 +443,12 @@ class Config:
         for what, a, b, c, d in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
             if what != "equal":
                 found += [f"line {n + 1}: {new[n].strip()[:80]}" for n in range(c, d) if new[n].strip()]
-                if c == d:
-                    found += [f"taken out: {line.strip()[:80]}" for line in old[a:b] if line.strip()]
+                gone = [line.strip()[:80] for line in old[a:b] if line.strip()]
+                if c == d and gone:
+                    found.append(f"taken out: {gone[0]}" + (f" (and {len(gone) - 1} more lines below it)" if len(gone) > 2 else
+                                                            " (and the line below it)" if len(gone) == 2 else ""))
+                elif c != d:        # a job that was taken out beside another change
+                    found += [f"taken out: {x}" for x in gone if x.endswith(":") and x not in map(str.strip, new)]
         return found[:most] + ([f"and {len(found) - most} more"] if len(found) > most else [])
 
     def _warn_about_dead_options(self, config_data):
@@ -480,13 +511,7 @@ class Config:
     def _format_validation_errors(self, e):
         error_messages = []
         for error in e.errors():
-            if isinstance(error, dict):
-                loc = error.get('loc', [])
-                msg = error.get('msg', str(error))
-                field = '.'.join(str(x) for x in loc) if loc else '?'
-                error_messages.append(f"Error in {field}: {msg}")
-            else:
-                error_messages.append(str(error))
+            error_messages.append(_in_words(error, set(ConfigSchema.model_fields)))
         return "\n".join(error_messages)
 
     def _populate_status_file_paths(self):

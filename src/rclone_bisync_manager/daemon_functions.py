@@ -19,7 +19,7 @@ from rclone_bisync_manager import locks, resync_plan
 from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.preview import NAMES, look, missing_drive, mounted_at, run_quietly
 from rclone_bisync_manager.sync import (
-    HOLD, RESYNC_DEFAULT_MODE, SAID, STOP_ASKED, backup_folder, in_words, note_run, perform_sync_operations, record_failure, notify_user, tell_failure, tell_once,
+    HOLD, RESYNC_DEFAULT_MODE, SAID, STOP_ASKED, backup_folder, in_words, note_run, perform_sync_operations, record_failure, notify_user, tell_failure, tell_once, tell_withheld,
 )
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.config import options_for, signal_handler
@@ -240,6 +240,8 @@ def daemon_main():
             state.config_invalid = True
             state.config_error_message = str(e)
             write_crash_log(error_message)  # So tray can show "Show Full Error" when daemon exits
+            if "INVOCATION_ID" in os.environ:       # a service of systemd: no window has started it that would show this
+                notify_user("The daemon could not start", f"Nothing is synced. {str(e)[:300]}")
             sys.exit(1)  # Child exit with failure code so "daemon start" fails
 
         # --- Main loop + graceful shutdown ---
@@ -326,6 +328,7 @@ def process_sync_queue():
             if by_hand:             # the tries that go by themselves are not used up by it
                 state.retries.pop(key, None)
             plan_retry(state, key)
+            tell_withheld(key, soon=state.shutting_down or bool(state.retries.get(key, (0, None))[1]))
             if not state.shutting_down:
                 note_run(key, ctx, begins=False)        # also where the run could not even begin
         if key is not None:

@@ -102,3 +102,4 @@ What each one expects stands in its description in `trials.py`.
 | nothing-yet, remote-folder-away, other-folders | a new job with no file on either side; the folder on the other side is away; the config names other folders for a job |
 | emptied-here, emptied-there, emptied-not-resilient | a folder is empty at a run and comes back without one file, with changes on both sides meanwhile; the last with `resilient: false` |
 | emptied-on-purpose | what the README says to do when a folder was emptied on purpose |
+| server-goes-in-the-middle | the server goes away during a run, a resync is owed after it: told once, nothing lost |

@@ -369,17 +369,65 @@ def test_small_words_of_the_testers():
     assert "cannot start again" in t.stop_question(None, refused=True).text and "cannot start" not in t.stop_question(None).text
 
 
-@pytest.mark.parametrize("options, given", [({}, True), ({"resilient": False}, False), ({"resilient": None}, True)])
-def test_resilient_unless_the_config_says_otherwise(options, given):
+@pytest.mark.parametrize("name", ["resilient", "recover"])
+@pytest.mark.parametrize("options, given", [({}, True), ({"x": False}, False), ({"x": None}, True)])
+def test_resilient_and_recover_unless_the_config_says_otherwise(options, given, name):
+    options = {name: v for v in options.values()}
     from rclone_bisync_manager import sync
     job = SimpleNamespace(rclone_options={}, bisync_options=options, resync_options={})
     context = SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={}, job=job, dry_run=False, force_bisync=False,
                               exclusion_rules_file=None, rclone_log_file_path=None, resync_mode=None, redirect_rclone_log_output=False)
-    assert ("--resilient" in sync.get_rclone_args("bisync", context)) is given
-    assert "--resilient" not in sync.get_rclone_args("resync", context)
+    assert (f"--{name}" in sync.get_rclone_args("bisync", context)) is given
+    assert f"--{name}" not in sync.get_rclone_args("resync", context)
 
 
 def test_try_again_says_when_it_is_a_resync():
     job = {sp.SYNC_STATUS: "FAILED", sp.RESYNC_STATUS: "FAILED", sp.LOCAL: "/b/j", sp.JOB_ERROR: {"kind": "empty", "side": "local", "message": "x"}}
     assert "come back" in t.job_view("j", {**job, sp.RESYNC_REASON: "broken"}, {}).text
     assert "come back" not in t.job_view("j", {**job, sp.RESYNC_STATUS: "COMPLETED"}, {}).text
+
+
+def test_a_failure_held_back_is_told_when_no_try_follows(monkeypatch):
+    """The server fails in the middle, the job needs a resync now, and that waits for its planned time: nobody heard of it."""
+    from rclone_bisync_manager import sync
+    told, body = [], "The other side did not answer as it should. rclone says: \"x\""
+    state = SimpleNamespace(sync_state=SimpleNamespace(resync_reasons={"a": "broken"}))
+    monkeypatch.setattr(sync, "notify_user", lambda *a: told.append(a))
+    monkeypatch.setattr(sync, "get_sync_state_store", lambda: state)
+    monkeypatch.setattr(sync, "_shutting_down", lambda: False)
+    sync.TOLD.clear()
+    for soon in (True, False):
+        sync.HOLD.add("a")
+        sync.tell_once("a", "Sync of a: failed", body)
+        assert not told
+        sync.tell_withheld("a", soon)
+        assert bool(told) is not soon and not sync.WITHHELD
+    assert told[0][0] == "a: the other side has a problem" and "needs a resync now" in told[0][1] and "rclone says" not in told[0][1]
+    sync.TOLD.clear()
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"shedule": "x"}, "Did you mean schedule?"), ({"active": "maybe"}, "active has to be true or false"),
+    ({"rclone_remote": None}, "rclone_remote has to be one text"), ({"schedule": "every hour"}, "is no time this program knows")])
+def test_a_mistake_in_the_config_is_said_in_words(change, said, tmp_path):
+    from rclone_bisync_manager.config import Config
+    import yaml
+    job = {"local": "a", "rclone_remote": "c", "remote": "a", **change}
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"local_base_path": str(tmp_path), "sync_jobs": {"docs": job}}))
+    c = Config()
+    c.config_file = str(path)
+    with pytest.raises(ValueError) as e:
+        c.load_and_validate_config(SimpleNamespace(config=str(path), command="x"))
+    assert str(e.value).startswith("Job 'docs': ") and said in str(e.value) and "Value error" not in str(e.value)
+
+
+def test_a_removed_job_is_named_among_what_is_not_in_force(tmp_path):
+    from rclone_bisync_manager.config import Config
+    c = Config()
+    c.config_file = str(tmp_path / "c")
+    c.in_force = "sync_jobs:\n  a:\n    local: a\n    remote: a\n  b:\n    local: b\n    remote: b\nlast: 1\n"
+    (tmp_path / "c").write_text("sync_jobs:\n  a:\n    local: a\n    remote: a\nlast: 1\n")
+    assert c.not_in_force() == ["taken out: b: (and 2 more lines below it)"]
+    (tmp_path / "c").write_text("sync_jobs:\n  a:\n    local: a\n    remote: [\nlast: 1\n")
+    assert "taken out: b:" in c.not_in_force()

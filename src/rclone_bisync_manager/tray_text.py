@@ -297,7 +297,7 @@ def _what_else(view, job, now):
 def _is_back(view, plan):
     again = plan.removeprefix("next ")
     view.title, view.short = "The folder is back", "folder is back"
-    view.text = f"It was empty or away at the last run. The job goes on at its next run ({again}), or now:"
+    view.text = f"It was empty or away at the last run, and is not now. The job goes on at its next run ({again}), or now:"
     view.actions = [("run", "Sync now")]
     return view
 
@@ -417,7 +417,7 @@ def pause_end(choice, now=None):
 def headline(status, jobs, starting=False, silent=None, now=None):
     """The heading of the window: all there is to say; it wraps there."""
     parts = _parts(status, jobs, starting, silent, now)
-    return ", ".join([parts[0], *(p[0].lower() + p[1:] if p.startswith(("Paused", "All ")) else p for p in parts[1:])])
+    return ", ".join([parts[0], *(p[0].lower() + p[1:] if p.startswith(("Paused", "All ", "The config")) else p for p in parts[1:])])
 
 
 def overall(status, jobs, starting=False, silent=None, now=None):
@@ -452,6 +452,8 @@ def _parts(status, jobs, starting=False, silent=None, now=None):
         parts.append("1 job needs you" if count == 1 else f"{count} jobs need you")
     if pause:
         parts.append(pause)
+    if status.get(sp.CONFIG_CHANGED_ON_DISK) and not status.get(sp.CONFIG_REFUSED):
+        parts.append("The config file was changed")
     if running:
         parts.append(f"{shorten(running)} is syncing")
     held = [j for j in jobs if j.state == "queue" and j.held]
@@ -676,6 +678,9 @@ def resync_question(key, p, purpose="resync"):
     elif purpose == "resync" and p.get("kind") == "all_changed" and not p.get("reason"):
         lines.append("Why: every file on one side was changed since the last sync, and an ordinary sync stops at that, in case a wrong folder is "
                      "there. If the changes are right, this resync takes them over. It does not know what was deleted, and brings it back.")
+    elif purpose == "resync" and p.get("kind") == "record" and not p.get("reason"):
+        lines.append("Why: rclone's record of the last sync is damaged, so nobody can tell what was changed or deleted since. Without a resync the job "
+                     "stays as it is. It does not know what was deleted, and brings it back.")
     elif purpose == "resync":
         lines.append(f"Why: {WHY[p['reason']]}" if p.get("reason") else
                      {"new": "This job has not been synced yet. Its first run does the same as this resync.",

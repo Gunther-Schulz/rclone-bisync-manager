@@ -144,6 +144,7 @@ TOLD = {}
 SAID = set()
 # Jobs that are tried again soon if the other side cannot be reached: that is told only when the last try fails too.
 HOLD = set()
+WITHHELD = {}       # job -> (title, body) of what was not told for that reason
 # Jobs whose present run the user has stopped.
 STOP_ASKED = set()
 
@@ -164,9 +165,10 @@ def tell_once(key, title, body):
         return
     if key in HOLD and kind_of(body) in ("network", "server"):
         log_message(f"{title} -- {body} (not shown yet: it is tried again soon)", logging.WARNING)
+        WITHHELD[key] = title, body
         return
     kind = kind_of(body)
-    if title.endswith((": failed", ": waiting")) and kind in SHORT:
+    if title.endswith((": failed", ": waiting", ": the resync did not start")) and kind in SHORT:
         title = f"{key}: {SHORT[kind]}"
     if plain(body) != body:
         log_message(f"{title} -- {body}", logging.WARNING)
@@ -178,6 +180,15 @@ def tell_once(key, title, body):
         return
     TOLD[key] = same
     notify_user(title, body, key)
+
+
+def tell_withheld(key, soon):
+    """After the run: `soon` says whether it is really tried again soon. A run that made a resync necessary is not."""
+    HOLD.discard(key)
+    title, body = WITHHELD.pop(key, (None, None))
+    if title and not soon:
+        owed = get_sync_state_store().sync_state.resync_reasons.get(key)
+        tell_once(key, title, plain(body) + (" The job needs a resync now; the window shows what it does." if owed else ""))
 
 
 def tell_failure(key, error):
@@ -322,7 +333,7 @@ def refuse_missing_side(key, path):
     it, and once the real one is back its old files would count as the newest changes: they overwrite
     what changed meanwhile, and what is new on the other side is deleted."""
     msg = (f"{path} is empty or missing, but this job had files there. Is a drive not mounted? Nothing "
-           f"was changed; the job goes on by itself once the files are back. If the folder is meant to be "
+           f"was changed. Once the files are back, the job goes on at its next run. If the folder is meant to be "
            f"empty and should be filled from the other side: choose 'Fill it' in the window.")
     log_message(f"Without the window, to fill it: stop the daemon and run `rclone-bisync-manager sync {shlex.quote(key)} --resync`.")
     tell_once(key, f"Sync of {key}: waiting", msg)
@@ -446,7 +457,7 @@ def _perform(key, context):
 
     if not os.path.isdir(context.local_base_path):
         raise SyncError(f"{context.local_base_path} (local_base_path) is not there. Is a drive not mounted? "
-                        f"Nothing was changed; the job goes on by itself once it is back.")
+                        f"Nothing was changed. Once it is back, the job goes on at its next run.")
 
     problem = rclone_problem()
     if problem:
@@ -455,7 +466,7 @@ def _perform(key, context):
     problem = rules_file_problem(context.exclusion_rules_file)
     if problem:
         raise SyncError(f"{problem}. Nothing was synced, because what it excludes would be synced too; the job goes "
-                        f"on by itself once the file is back. If you need no rules, remove the line from the config.")
+                        f"on at its next run once the file is back. If you need no rules, remove the line from the config.")
 
     twin = twin_job(key, context)
     if twin:
@@ -488,7 +499,7 @@ def _perform(key, context):
         if drive:       # it may have gone since the resync was asked for
             msg = (f"No drive is mounted at {drive}, so {local_path} is not the real folder, but this job had files "
                    f"there. Nothing was changed. Mount the drive, then ask for the resync again if it is still needed.")
-            tell_once(key, f"Resync of {key}: waiting", msg)
+            tell_once(key, f"{key}: the resync did not start", msg)
             raise SyncError(msg)
     if not os.path.isdir(local_path) and _must_have_files(key, "local", context):
         refuse_missing_side(key, local_path)
@@ -806,7 +817,7 @@ def resync(key, remote_path, local_path, context):
         msg = (f"Not started, nothing was changed: there is no place for the files it would replace, because "
                f"every folder for them lies inside a synced folder or cannot be written to. Set backup_dir1 (on the remote) and "
                f"backup_dir2 (local) in the resync_options of {key}, both outside the synced folders.")
-        tell_once(key, f"Resync of {key}: waiting", msg)
+        tell_once(key, f"{key}: the resync did not start", msg)
         raise SyncError(msg)
     # "The newer one" may have been chosen in the window while nobody could look whether the remote keeps file times.
     if not context.dry_run and (not context.force_resync or getattr(context, "resync_mode", None) in BY_DATE):
@@ -818,7 +829,7 @@ def resync(key, remote_path, local_path, context):
             report_cut_off(key, local_path, context, stamp)
         except OSError as e:
             msg = f"Not started, nothing was changed: the backups of an earlier resync cannot be put away ({e})."
-            tell_once(key, f"Resync of {key}: waiting", msg)
+            tell_once(key, f"{key}: the resync did not start", msg)
             raise SyncError(msg)
         copies, hidden, local_backup = keep_versions(key, remote_path, local_path, context, stamp)
         if has_files(local_path) and (copies or _configured(context, "backup_dir1") is not None):
@@ -846,7 +857,7 @@ def resync(key, remote_path, local_path, context):
 
 def cannot_look(key, error):
     msg = f"Not started, nothing was changed: {str(error).rstrip('.')}." + ("" if kind_of(str(error)) in BY_HAND else " The next run tries again.")
-    tell_once(key, f"Resync of {key}: waiting", msg)
+    tell_once(key, f"{key}: the resync did not start", msg)
     raise SyncError(msg)
 
 
@@ -888,7 +899,7 @@ def wait_for_a_choice(key, remote_path, local_path, context):
     msg = (f"Not started, nothing was changed: {differ}, and the remote keeps no file times, so nobody can tell which version is "
            f"newer. The resync {CHOICE}: choose the side in the window.")
     log_message(f"Without the window: set `resync_mode: path2` (this computer wins) or `path1` (the remote wins) in the resync_options of {key}.")
-    tell_once(key, f"Resync of {key}: waiting", msg)
+    tell_once(key, f"{key}: the resync did not start", msg)
     raise SyncError(msg)
 
 
@@ -925,13 +936,16 @@ def keep_versions(key, remote_path, local_path, context, stamp):
     except (SyncError, OSError) as e:
         msg = (f"Not started, nothing was changed: the versions it may replace have to be saved first, "
                f"and that failed ({e}). The next run tries again.")
-        tell_once(key, f"Resync of {key}: waiting", msg)
+        tell_once(key, f"{key}: the resync did not start", msg)
         raise SyncError(msg)
     return folder if names else None, hidden, str(local_backup)
 
 
 def _some(names):
     return ", ".join(map(printable, names[:5])) + (" ..." if len(names) > 5 else "")
+
+
+NOTHING_MISSING = "No file was missing on either of them."
 
 
 def _brought_back(context):
@@ -948,7 +962,7 @@ def _brought_back(context):
     here, there = counts.get("new local", 0), counts.get("new remote", 0)
     said = " and ".join(f"{n} file{'' if n == 1 else 's'} to {place}" for n, place in ((here, "this computer"), (there, "the other side")) if n)
     if not here and not there:
-        return "No file was missing on either of them."
+        return NOTHING_MISSING
     return (f"What was on one side only was copied: {said}. "
             f"The Log page names them. If you had deleted or renamed one of them since the last sync, it is back under its old name.")
 
@@ -1003,8 +1017,10 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
         remote_kept = os.path.join(root_of_copies, f"{stamp}-remote") if (root_of_copies := os.path.dirname(copies or "")) else None
         recorder.resync["kept"] = [p for p in (backup if replaced else None, remote_kept, *earlier) if p and os.path.isdir(p)]
     if sync_result == "COMPLETED":
-        body = " ".join([f"The resync is done. {_brought_back(context)}",
-                         body or "No file was replaced."])
+        brought = _brought_back(context)
+        why = (getattr(recorder, "resync", None) or {}).get("why")
+        first = first or why == "first" and brought == NOTHING_MISSING      # both sides were there already, and the same
+        body = " ".join([f"The resync is done. {brought}", body or "No file was replaced."])
         if parts or context.force_resync or not first:
             notify_user(title, body)
         else:       # a first sync, which nobody has to be told of: with many jobs that is a flood
@@ -1021,6 +1037,8 @@ def get_rclone_args(operation_type, context):
         # rclone's documentation names it for runs in the background: a run that stops, for an empty folder or a lost
         # connection, then needs no resync, which would bring deleted files back. `resilient: false` switches it off.
         merged_options.setdefault('resilient', None)
+        # And for a run that was cut off (computer switched off): the next one goes on from rclone's record of the run before.
+        merged_options.setdefault('recover', None)
     if operation_type == 'resync' and getattr(context, "resync_mode", None):
         merged_options['resync_mode'] = context.resync_mode
 

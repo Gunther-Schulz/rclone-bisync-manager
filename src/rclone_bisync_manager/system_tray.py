@@ -313,7 +313,7 @@ def run(args):
                 self.show_window(key)
 
         def chosen(self, action, job):
-            {"window": lambda: self.show_window(job), "pause": lambda: self.pause(job), "resume": self.resume, "all": self.sync_all, "start": self.start_daemon,
+            {"window": lambda: self.show_window(job), "pause": lambda: self.pause(job), "resume": self.resume, "all": self.sync_all, "start": lambda: self.start_daemon() if os.path.exists(self.config_file()) else self.show_window(),
              "quit": self.quit}[action]()
 
         def _clicked(self, reason):
@@ -471,7 +471,7 @@ def run(args):
                 problem = self.watch.start()
                 if problem:
                     log_message(f"Daemon failed to start: {problem}", level=logging.ERROR)
-                    self.say("The daemon could not start", problem[-300:], in_window=False)
+                    self.say("The daemon could not start", problem[:300], in_window=False)
                 self.later.emit(self.refresh)
             self.background(work)
 

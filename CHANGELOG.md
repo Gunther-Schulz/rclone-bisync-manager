@@ -44,8 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The icon's menu says *Open Rclone Bisync Manager* instead of *Open window*.
 - The log names the way in a terminal again when deletions are held back.
 - **A run that was cut off is not "in sync" any more:** when the program was stopped or the computer went off in the middle of a sync, the job showed the good result of the run before and waited for its next planned time, although files were missing on the other side. It now says so and goes on by itself at the next start.
+- **`recover` is on unless the config sets it.** A job that was cut off in the middle of a run goes on by itself; without it it could need a resync, which brings deleted files back. Two versions of a file are kept somewhat more often. `recover: false` switches it off.
 - **`resilient` is on unless the config sets it.** After a run that stopped because a folder was empty, *Try again* did a resync without a word and brought deleted files back. Now it is an ordinary sync. Where a resync is owed all the same, the job says so before the press.
 - **What goes on now decides what the window says.** A job that was syncing or waiting could still show what its last run had left: "a run was missed", "The folder is back", "1 job needs you". The first line of the icon's menu says the state of the whole in a few words; what there is to say of a job stands in its own line.
+- A server that went away in the middle of a run could leave a job in need of a resync without a notification. It is told now.
+- Mistakes in the config file are named in plain words ("Job 'docs': there is no setting called shedule. Did you mean schedule?"), and a job that was taken out stands among the changes that are not in force yet.
+- The heading and the main buttons stay in place while the jobs are scrolled.
+- A daemon that systemd starts and that cannot start because of its config sends a notification.
 - No *Delete them on the other side too…* where every file is gone: rclone refused it after the yes. The README says what to do when a folder was emptied on purpose.
 - A job whose folders were changed in the config is "not synced yet with these folders", no longer "in sync". A new job with nothing on either side says what to do. A folder that is missing on the other side is called that at the first run, with a notification. A config that cannot be read names the line, also at the start of the daemon.
 - *Try again* no longer uses up one of the tries that go by themselves while the other side is away. The heading does not say "in sync" while a file is there in two versions.
