@@ -784,6 +784,40 @@ def broken_reload(w):
     w.expect(not w.status().get("config_refused"), "repaired: read by itself"); w.stop()
 
 
+LOGIN_SERVER = '''import http.server, json, os, urllib.parse as u
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(s, *a): pass
+    def do_GET(s):
+        q = u.parse_qs(u.urlparse(s.path).query)
+        s.send_response(302); s.send_header("Location", q["redirect_uri"][0] + "?" + u.urlencode({"state": q["state"][0], "code": "c"})); s.end_headers()
+    def do_POST(s):
+        asked = s.rfile.read(int(s.headers["Content-Length"])).decode(); good = "authorization_code" in asked or "NEWR" in asked
+        b = json.dumps({"access_token": "NEW", "token_type": "Bearer", "refresh_token": "NEWR", "expires_in": 3600} if good else {"error": "invalid_grant"}).encode()
+        s.send_response(200 if good else 400); s.send_header("Content-Type", "application/json"); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+http.server.HTTPServer(("127.0.0.1", 8099), H).serve_forever()
+'''
+
+
+@case
+def log_in_again(w):
+    """The login to a cloud has run out. A made-up login server and a made-up browser; the cloud itself cannot be reached from here."""
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1}); w.seed(); w.daemon(); w.ask(); plain = w.rclone_conf
+    with open("/usr/local/bin/xdg-open", "w") as f: f.write('#!/bin/sh\nexec python3 -c "import urllib.request, sys; urllib.request.urlopen(sys.argv[1])" "$1"\n')
+    os.chmod("/usr/local/bin/xdg-open", 0o755); server = subprocess.Popen(["python3", "-c", LOGIN_SERVER]); time.sleep(1)
+    w.rclone_conf = ("[r]\ntype = drive\nclient_id = a\nclient_secret = b\nteam_drive = T1\nauth_url = http://127.0.0.1:8099/auth\ntoken_url = http://127.0.0.1:8099/token\n"
+                     'token = {"access_token":"old","token_type":"Bearer","refresh_token":"r","expiry":"2020-01-01T00:00:00Z"}\n')
+    w.config(); w.ask(); w.ask(); time.sleep(2); w.status(); time.sleep(2); title, text, actions = card(w); print(title, "|", text, "|", actions)
+    w.expect("login is refused" in title and actions[0] == "login", "the button is there")
+    code = ("import json; from rclone_bisync_manager import relogin, tray_text; from rclone_bisync_manager.daemon_client import request_status; "
+            "q = tray_text.login_question('job', request_status()); print(json.dumps([q.request, relogin.login(q.request['conf'], q.request['remote'], 60)]))")
+    out = subprocess.run(["/venv/bin/python3", "-c", code], env=w.env, capture_output=True, text=True); print(out.stdout, out.stderr)
+    asked, (good, said) = json.loads(out.stdout); w.expect(good, "logged in"); now = w.read(asked["conf"])
+    w.expect('"NEW"' in now and "team_drive = T1" in now and '"old"' not in now, "only the token is new")
+    subprocess.run(["rclone-bisync-manager", "add-sync", "job"], env=w.env, capture_output=True); w.idle(); title, text, actions = card(w); print(title, "|", text)
+    w.expect("login" not in title and "login" not in actions, "the login is no longer the trouble"); server.kill(); w.rclone_conf = plain; w.config()
+    w.want("n1", w.put(w.local, "n1", "new", 60)); w.ask(); w.ask(); w.expect("n1" in w.names(w.remote), "synced"); w.stop()
+
+
 @case
 def two_syncs(w):
     w.seed(); w.slow(); w.both_changed()

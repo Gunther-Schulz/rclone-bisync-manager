@@ -147,6 +147,8 @@ def job_view(key, job, status, now=None):
                                  f"versions over: look at it first, and choose which version stays.")
             elif why and kind in PASSING:
                 view.actions.append(("resync", "Show what the resync does…"))
+            if kind == "login" and error.get("account"):
+                view.actions.insert(0, ("login", "Log in again…"))
             if kind == "choice":
                 view.text = (f"{WHY[why] + ' ' if why else ''}Files differ on the two sides, and {job.get(sp.REMOTE)} keeps no dates of "
                              f"files, so nobody can tell which version is newer. Nothing was changed, and this job is not synced until "
@@ -246,6 +248,14 @@ def end_question(pid):
     return Question("End the daemon and start it anew?", f"Process {pid} is ended, by force if it does not listen. A sync that is running is cut "
                     "off; no file is lost by that, and the job goes on at its next run. If the computer is only busy, waiting helps too.",
                     "End it and start anew")
+
+
+def login_question(key, status):
+    """None: there is no login to renew any more. request: conf and remote."""
+    at = ((status.get(sp.SYNC_JOBS) or {}).get(key, {}).get(sp.JOB_ERROR) or {}).get("account")
+    return at and Question(f"Log in to {at['remote']} again?", f"rclone opens your browser; log in there with the same account as before. The new login is "
+                           f"then written into rclone's config file, {at['conf']}. Nothing else in it changes, and a copy of the file as it is "
+                           f"now is kept beside it. After that {key} runs again.", "Open the browser", request=at)
 
 
 def stop_run_question(key):

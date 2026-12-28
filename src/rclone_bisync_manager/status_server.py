@@ -18,7 +18,7 @@ from datetime import datetime, date
 
 from rclone_bisync_manager.logging_utils import log_error, log_message
 from rclone_bisync_manager.env_helpers import RUNNING_CODE
-from rclone_bisync_manager import locks, pause, runs
+from rclone_bisync_manager import locks, pause, relogin, runs
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.status_protocol import StatusResponse
 
@@ -253,6 +253,8 @@ def generate_status_report(state=None, config=None):
                     at = (getattr(s, "retries", None) or {}).get(key, (0, None))[1]
                     retry = _iso_or_none(at) if at and error else None
                     told = _job_error(error, local, f"{value.rclone_remote}:{value.remote}")
+                    if told and told["kind"] == "login":
+                        told["account"] = LATER.get(("account", key), lambda v=value: _account(c_config, v))
                     if error and not sp.goes_on_soon({sp.JOB_ERROR: told, sp.RETRY_AT: retry}):
                         errors[local] = error
                     job_state = store.sync_state.get_job_state(key)
@@ -308,6 +310,13 @@ def owed_reason(job_state):
         return None     # never synced
     # Written since 0.4.0b6; before that, NONE after a good run came from changed filters only.
     return job_state["resync_reason"] or ("filters" if job_state["resync_status"] == "NONE" else "broken")
+
+
+def _account(config, job):
+    """{conf, remote}: where a login in the browser renews what the job was refused with; None: no such login."""
+    path = relogin.conf_path({**config.rclone_options, **job.rclone_options}.get("config"))
+    remote = relogin.account(path, job.rclone_remote)
+    return {"conf": path, "remote": remote} if remote else None
 
 
 def _job_error(error, local, remote=None):

@@ -95,3 +95,4 @@ What each one expects stands in its description in `trials.py`.
 | lock-of-a-dead-run, lock-of-a-live-run, lock-of-nobody-knows-whom | rclone's lock file after a run was cut off: cleared by itself, waited for, or left until the user says so |
 | window-state-disk-full, window-all-changed, window-too-many-gone, window-server-away, window-login-refused | what the window says when something is wrong, whether there is a way out without a terminal, and whether it is well again afterwards |
 | tried-again, stop-one-run, broken-reload | the server comes back; one run is ended by the user; a changed config with an error |
+| log-in-again | the login to a cloud has run out: made-up login server and browser |

@@ -10,7 +10,7 @@ E=.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com
 one() {
   T=$OUT/$1; mkdir -p "$T/shots" "$T/home/$E"; rm -rf "${T:?}"/{shots/*,out.txt,calls,slow,opened,tray.log,away}
   timeout ${LIMIT:-75} bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --unshare-pid --die-with-parent \
-    --tmpfs /tmp --tmpfs /run/user --tmpfs /home --bind "$T" /tmp/t --ro-bind "$SRC" /tmp/src \
+    --unshare-net --tmpfs /tmp --tmpfs /run/user --tmpfs /home --bind "$T" /tmp/t --ro-bind "$SRC" /tmp/src \
     --ro-bind "$H/bin" /tmp/rig --ro-bind "$H/cases" /tmp/cases --ro-bind "$HOME/$E" "/tmp/t/home/$E" \
     ${QT:+--ro-bind "$QT" /tmp/qt} --clearenv --setenv HOME /tmp/t/home --setenv USER trial --setenv LANG C.UTF-8 --setenv TZ Europe/Berlin \
     --setenv XDG_CONFIG_HOME /tmp/t/home/.config --setenv XDG_CACHE_HOME /tmp/t/home/.cache \

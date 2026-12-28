@@ -31,7 +31,7 @@ _SAID = (
     ("password", r"decrypt configuration|unable to decrypt|RCLONE_CONFIG_PASS|config(?:uration)? password"),
     ("remote_full", r"insufficient storage|quota ?exceeded|quotaExceeded|not enough (?:quota|space)|507 "),
     ("full", r"no space left on device|disk quota exceeded"),
-    ("login", r"invalid_grant|couldn't fetch token|token (?:has )?expired|\b401 |unauthorized|unauthenticated|unable to authenticate|"
+    ("login", r"invalid_grant|couldn't fetch token|token (?:has )?expired|\b401 |error 401\b|invalid authentication credentials|unauthorized|unauthenticated|unable to authenticate|"
               r"invalidaccesskeyid|signaturedoesnotmatch|authentication ?failed|login incorrect|empty token found"),
     ("network", r"no such host|connection refused|network is unreachable|no route to host|name resolution|connection timed out|"
                 r"i/o timeout|connection reset|connection lost|TLS handshake timeout|dial tcp|unexpected EOF|broken pipe"),
@@ -50,6 +50,7 @@ def first_error(output):
     """rclone's own words for what went wrong first; the last line only says that it gave up."""
     lines = _errors(output) or [line.strip() for line in (output or "").splitlines() if line.strip()][-1:]
     said = _STAMP.sub("", lines[0]).strip().lstrip(": ") if lines else ""
+    said = re.sub(r'(https?://[^\s?"]+)\?[^\s"]*', r"\1", said)       # what follows the ? of an address tells the user nothing
     return (said if len(said) < 300 else said[:300] + " …") or "it gave no reason"
 
 

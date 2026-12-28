@@ -12,7 +12,7 @@ import time
 
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager import tray_link, tray_text
-from rclone_bisync_manager import autostart, starter
+from rclone_bisync_manager import autostart, relogin, starter
 from rclone_bisync_manager.config import get_default_config_file
 from rclone_bisync_manager.daemon_client import (
     request_pause, request_preview, request_reload, request_resume, request_run, request_stop, request_stop_run)
@@ -374,6 +374,19 @@ def run(args):
                     answer = request_stop_run(key)
                     self.say(answer.get(sp.MESSAGE))
                 self.window.ask(tray_text.stop_run_question(key), lambda: self.background(stop))
+                return
+            if action == "login":
+                q = tray_text.login_question(key, self.watch.status)
+                if not q:
+                    return self.refresh()
+
+                def login():
+                    self.say(f"Log in to {q.request['remote']} in the browser", "It waits for ten minutes.")
+                    good, said = relogin.login(q.request["conf"], q.request["remote"])
+                    self.say(f"Logged in to {q.request['remote']}" if good else f"Not logged in to {q.request['remote']}", said)
+                    if good:
+                        self._ask_for(key)
+                self.window.ask(q, lambda: self.background(login))
                 return
             if action == "unlock":
                 q = tray_text.unlock_question(key, self.watch.status)

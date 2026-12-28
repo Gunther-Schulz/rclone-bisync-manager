@@ -1,2 +1,5 @@
 #!/bin/sh
+# writes down what was to be opened; a made-up browser that logs in while /tmp/t/browser exists
 echo "$@" >> /tmp/t/opened
+[ -e /tmp/t/browser ] && exec python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1])' "$1"
+exit 0

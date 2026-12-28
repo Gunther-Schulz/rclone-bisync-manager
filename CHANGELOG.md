@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **"Log in again…"** where the login to a cloud has run out: rclone opens the browser, and only the new token is written into `rclone.conf`, with a copy of the file kept beside it.
 - **The other side was not to be reached:** the job is tried again after 5, 15 and 60 minutes instead of at its next planned time, and a notification comes only when the last try fails too.
 - **"Stop this run…"** where nothing has moved for minutes; the other jobs then go on.
 - **A changed config with an error stops nothing any more:** the settings from before go on, and you are told which lines are not in force.
