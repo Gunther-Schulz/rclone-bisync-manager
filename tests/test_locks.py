@@ -75,7 +75,7 @@ def test_later_runs_do_not_push_the_note_out(lock, monkeypatch):
 
 def test_what_cannot_be_told(lock, tmp_path):
     pid = ended()
-    assert locks.look(lock(pid + 1)).state == "unknown"             # not started by the manager
+    assert locks.look(lock(2 ** 30)).state == "unknown"             # not started by the manager
     assert locks.look(lock(pid, session="/x")).state == "unknown"
     assert locks.look(lock(pid, renewed=timedelta(hours=-1))).state == "unknown"        # of a process before it
     for text in ("", str(pid), "{", "[]"):
@@ -83,9 +83,9 @@ def test_what_cannot_be_told(lock, tmp_path):
         with open(path, "w") as f:
             f.write(text)
         assert locks.look(path).state == "unknown" and not locks.clear_if_ended("j", f'rclone deletefile "{path}"')
-    found = locks.look(lock(1, expires=timedelta(minutes=2)))
+    found = locks.look(lock(2 ** 30, expires=timedelta(minutes=2)))
     assert found.state == "unknown" and found.until
-    assert locks.look(lock(1, expires=timedelta(minutes=-2))).state == "expired"
+    assert locks.look(lock(2 ** 30, expires=timedelta(minutes=-2))).state == "expired"
 
 
 def test_a_process_that_lives(lock, monkeypatch):
