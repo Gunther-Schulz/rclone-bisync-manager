@@ -28,6 +28,7 @@ class DaemonRuntimeState:
         self.looks = {}
         self.looking = set()
         self.may_be_empty = {}
+        self.resync_modes = {}      # job_key -> which side a waiting resync lets win, where the user chose
         self.sync_lock = Lock()
         self.currently_syncing = None
         self.current_sync_start_time = None

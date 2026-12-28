@@ -333,13 +333,15 @@ def run(args):
             self.later.emit(self.refresh)
 
         def act(self, key, action):
+            if action == "folder":
+                return self.open(next((j.local for j in tray_text.jobs_of(self.watch.status) if j.key == key), None))
             if action == "run":
                 self.background(self._ask_for, key)
                 return
-            self.window.statusBar().showMessage(f"Comparing both sides of {key}. A question follows.")
+            self.window.statusBar().showMessage(f"Comparing both sides of {key}. A question follows; with very many files that takes minutes.")
 
             def work():
-                found = request_preview(key)
+                found = request_preview(key, resync=action != "delete")
 
                 def ask():
                     self.window.statusBar().clearMessage()

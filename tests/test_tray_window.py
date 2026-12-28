@@ -188,6 +188,23 @@ def test_the_questions_default_is_no(window):
     assert said == [1]
 
 
+def test_the_choice_of_the_winner(window):
+    window.feed(status())
+    said = []
+    q = tray_text.Question("Resync?", "text", "Resync", names=[("Differs", ["a"], 1)], request={"resync": True},
+                           choices=[("path2", "this one", [("Differs", ["a here"], 1)]), ("path1", "that one", [("Differs", ["a there"], 1)])],
+                           ask="keep:")
+    window.ask(q, lambda: said.append(dict(q.request)))
+    from PySide6.QtWidgets import QPlainTextEdit, QPushButton, QRadioButton
+    d = window.question
+    yes = [b for b in d.findChildren(QPushButton) if b.text() == "Resync"][0]
+    assert not yes.isEnabled()
+    [r for r in d.findChildren(QRadioButton) if r.text() == "that one"][0].setChecked(True)
+    assert yes.isEnabled() and "a there" in d.findChildren(QPlainTextEdit)[0].toPlainText()
+    yes.click()
+    assert said == [{"resync": True, "mode": "path1"}]
+
+
 def test_no_daemon_and_no_icon(window):
     for _ in range(3):
         window.feed(None, icon=False)

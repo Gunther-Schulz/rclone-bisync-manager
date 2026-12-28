@@ -76,6 +76,36 @@ def resync_verdict(output):
     return "unknown"
 
 
+def resync_reason(output):
+    """Why rclone wants a resync, as a word for the window (tray_text.WHY)."""
+    text = output or ""
+    if MISSING_LISTINGS_MARKER in text:
+        return "record"
+    if "empty prior Path" in text:
+        return "empty"
+    return "filters" if "filters file has changed" in text else "broken"
+
+
+def _begin_resync(key, context, store):
+    """The user's choice of the winner holds until the resync has come through, also when it is cut off and the next
+    run does it again."""
+    state = store.sync_state
+    if context.force_resync:
+        if state.resync_reasons.get(key) in (None, "first"):     # else the Log page tells why it was needed
+            state.resync_reasons[key] = "asked"
+        state.resync_modes.pop(key, None)
+        if getattr(context, "resync_mode", None):
+            state.resync_modes[key] = context.resync_mode
+    else:
+        context.resync_mode = state.resync_modes.get(key)
+        if key not in state.sync_status and not state.resync_reasons.get(key):
+            state.resync_reasons[key] = "first"
+    recorder = getattr(context, "recorder", None)
+    if recorder is not None:
+        recorder.resync = {"why": state.resync_reasons.get(key), "mode": getattr(context, "resync_mode", None)
+                           or _configured(context, "resync_mode") or RESYNC_DEFAULT_MODE, "kept": []}
+
+
 def notify_user(title, body, job=None):
     """Desktop notification from the daemon. Scheduled runs have no tray action behind them, so
     without this a resync or an unexplained abort is visible only to someone reading the log."""
@@ -394,6 +424,10 @@ def _perform(key, context):
 
         if context.force_resync or resync_status in RESYNC_PENDING_STATES:
             log_message(f"Initiating resync for {key}. Force resync: {context.force_resync}, Resync status: {resync_status}")
+            if not context.dry_run:
+                _begin_resync(key, context, context.state_store or get_sync_state_store())
+            elif not context.force_resync:
+                context.resync_mode = (context.state_store or get_sync_state_store()).sync_state.resync_modes.get(key)
             write_status(key, resync_status="IN_PROGRESS", context=context)
             try:
                 resync_result, _ = resync(key, remote_path, local_path, context)
@@ -401,6 +435,11 @@ def _perform(key, context):
                 write_status(key, resync_status="FAILED", context=context)     # still owed
                 raise
             with STATE_LOCK:
+                if resync_result == "COMPLETED" and not context.dry_run:
+                    done = (context.state_store or get_sync_state_store()).sync_state
+                    done.resync_modes.pop(key, None)        # it was for this resync, not for one that is owed anew
+                    if still_owed(resync_result) == "COMPLETED":
+                        done.resync_reasons.pop(key, None)
                 write_status(key, resync_status=still_owed(resync_result), context=context)
 
             if resync_result == "COMPLETED" and context.dry_run:
@@ -442,6 +481,8 @@ def _perform(key, context):
                         f"are unusable. Scheduling a resync for the next run."
                     )
                     resync_result = "FAILED"
+                    if not context.dry_run:
+                        (context.state_store or get_sync_state_store()).sync_state.resync_reasons[key] = resync_reason(bisync_output)
                     write_status(key, resync_status=resync_result, context=context)
                 elif verdict == "retryable":
                     streak = RETRYABLE_STREAK.get(key, 0) + 1
@@ -622,7 +663,7 @@ def backup_folder(key, local_path, context, job_paths=None):
 def resync_safety_args(key, local_path, context, job_paths=None):
     """--resync-mode and --backup-dir2 for a resync, unless the job's options already set them."""
     args = []
-    if _configured(context, "resync_mode") is None:
+    if _configured(context, "resync_mode") is None and not getattr(context, "resync_mode", None):
         args.extend(["--resync-mode", RESYNC_DEFAULT_MODE])
     if _configured(context, "backup_dir2") is None:
         backup = backup_folder(key, local_path, context, job_paths)
@@ -745,6 +786,24 @@ def _some(names):
     return ", ".join(map(printable, names[:5])) + (" ..." if len(names) > 5 else "")
 
 
+def _brought_back(context):
+    """How many files a resync copied to the side that lacked them: new ones, and those that had been deleted."""
+    plain = "What was missing on one of them was copied from the other."
+    recorder = getattr(context, "recorder", None)
+    try:
+        if recorder is None or recorder.shown is False:
+            return plain
+        recorder.catch_up()
+        counts = recorder.words.counts
+    except Exception:
+        return plain
+    here, there = counts.get("new local", 0), counts.get("new remote", 0)
+    if not here and not there:
+        return "No file was missing on either of them."
+    return (f"Files that were on one side only were copied to the other: {here} to this computer, {there} to the remote. "
+            f"One that had been deleted or renamed since the last sync is back under its old name; the Log page names them.")
+
+
 def report_resync(key, local_path, context, sync_result, copies, stamp, reason=None, first=False):
     """Tell the user which files a resync replaced, on both sides, and where the old versions are."""
     parts = [reason] if sync_result != "COMPLETED" else []
@@ -770,8 +829,12 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
     elif _configured(context, "backup_dir1") is not None:
         parts.append(f"Replaced remote files, if any, were moved to {_configured(context, 'backup_dir1')}.")
     title, body = f"Resync of {key}: {sync_result}", " ".join(parts)
+    recorder = getattr(context, "recorder", None)
+    if recorder is not None and getattr(recorder, "resync", None):
+        remote_kept = os.path.join(root_of_copies, f"{stamp}-remote") if (root_of_copies := os.path.dirname(copies or "")) else None
+        recorder.resync["kept"] = [p for p in (backup if replaced else None, remote_kept) if p and os.path.isdir(p)]
     if sync_result == "COMPLETED":
-        body = " ".join(["Both sides are the same now. What was missing on one of them was copied from the other.",
+        body = " ".join([f"Both sides are the same now. {_brought_back(context)}",
                          body or "No file was replaced."])
         if parts or context.force_resync or not first:
             notify_user(title, body)
@@ -785,6 +848,8 @@ def get_rclone_args(operation_type, context):
     args = []
     merged_options = options_for(operation_type, context, context.job)
     merged_options['dry_run'] = context.dry_run
+    if operation_type == 'resync' and getattr(context, "resync_mode", None):
+        merged_options['resync_mode'] = context.resync_mode
 
     if context.force_bisync and operation_type == 'bisync':
         # --force does exactly one thing in bisync: bypass the --max-delete guard. Only add it

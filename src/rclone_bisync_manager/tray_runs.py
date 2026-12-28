@@ -187,6 +187,9 @@ def describe(run, now=None):
         lines += ["STOPPED", "The daemon was stopped during this run. The job goes on at its next run.", ""]
     elif run.get("dry"):
         lines += ["Dry run: nothing was changed. rclone's words below say what it would have done.", ""]
+    about = run.get("resync")
+    if about and run["result"] != "failed":
+        lines += [*_resync_lines(run, about), ""]
     found = changes(run)
     if found:
         lines += (["What was done before it ended:", ""] if run["result"] != "ok" else []) + found
@@ -198,6 +201,18 @@ def describe(run, now=None):
         lines += ["— What rclone said (errors are marked with ✖) —",
                   f"(Path1 is {run.get('remote')}, Path2 is this computer. Not needed where the words above are enough.)", "", *words(run["words"])]
     return "\n".join(lines)
+
+
+def _resync_lines(run, about):
+    why, mode = about.get("why"), str(about.get("mode"))
+    if why == "first":
+        return []
+    winner = tray_text._BY.get(mode) or {"path1": f"the version on {run.get('remote')}", "path2": "the version on this computer"}.get(mode, mode)
+    date = f" (where a side keeps no dates: the version on {run.get('remote')})" if mode in ("newer", "older") else ""
+    return ["Why a resync: " + ("you asked for it." if why == "asked" else tray_text.WHY.get(why, "it was owed.")),
+            f"Where a file differed, {winner} stayed{date}. A file that was on one side only was copied to the other, also one that "
+            f"had been deleted or renamed.",
+            *(f"The replaced versions are in {p}" for p in about.get("kept") or ())]
 
 
 _UNNAMED = ("rclone did not name the files: log_level, quiet or use_json_log in the config file keeps it from that. "

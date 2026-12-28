@@ -8,8 +8,13 @@ from rclone_bisync_manager import preview, status_server, tray_text as t
 from rclone_bisync_manager.sync_state_store import SyncStateStore
 
 NOW = datetime(2026, 12, 27, 22, 30)
-P = {"local": "/b/photos", "remote": "nas:photos", "mounted_at": "/", "missing_drive": None, "resync_mode": "newer",
+P = {"state": "well", "local": "/b/photos", "remote": "nas:photos", "mounted_at": "/", "missing_drive": None, "resync_mode": "newer",
      "backup": "/b/.old/photos", "id": "x", "total": 8, "here": ["a", "b"], "here_count": 2, "there": [], "there_count": 0}
+
+
+PLAN = {"mode": "newer", "by": "newer", "no_date": None, "to_local": ["a", "b", "fresh"], "to_local_count": 3,
+        "to_remote": ["n"], "to_remote_count": 1, "differ_count": 1, "differ": [
+            {"name": "d", "loses": "local", "loses_by": "local", "local": [19, "2026-12-20T09:00:00"], "remote": [2400, "2026-12-22T18:00:00"]}]}
 
 
 def view(error=None, **job):
@@ -44,7 +49,7 @@ def test_questions_name_numbers_places_and_files():
     assert "2 files of 8 are missing in /b/photos, and will be deleted on nas:photos too" in q.text
     assert q.yes == "Delete 2 files" and q.request == {"approved": "x"} and q.names[0][1] == ["a", "b"]
     q = t.resync_question("photos", P, "restore")
-    assert "2 files to /b/photos" in q.text and "the newer one wins" in q.text and "/b/.old/photos" in q.text
+    assert "2 files to this computer" in q.text and "the newer version stays" in q.text and "/b/.old/photos" in q.text
     assert t.deletion_question("photos", {**P, "here_count": 0}).request == {}
 
 
@@ -99,8 +104,10 @@ def test_too_many_deletions_are_told_with_number_and_side():
 
 
 def test_filling_an_empty_folder_says_nothing_of_versions():
-    q = t.resync_question("photos", {**P, "here_count": 8}, "fill")
-    assert "different versions" not in q.text and "8 files to /b/photos" in q.text
+    plan = {**PLAN, "differ": [], "differ_count": 0, "to_remote": [], "to_remote_count": 0, "to_local_count": 8}
+    q = t.resync_question("photos", {**P, "here_count": 8, "plan": plan}, "fill")
+    assert "8 files are only on nas:photos and will be copied to this computer" in q.text
+    assert "differ" not in q.text and "replaced" not in q.text and not q.choices
 
 
 def test_no_resync_without_a_place_for_old_versions():
@@ -132,3 +139,62 @@ def test_status_of_a_job_taken_out_and_of_one_without_schedule(tmp_path, monkeyp
     got = s["sync_jobs"]["photos"]
     assert got["next_run"] is None and got["last_good"].startswith("2026-01-01") and got["last_sync"].startswith("2026-01-02")
     assert got["error"]["kind"] == "deletions"
+
+
+def names(q, mode=None):
+    return "\n".join(t.name_lines(q.names if mode is None else next(n for m, _, n in q.choices if m == mode)))
+
+
+def test_a_resync_says_why_what_and_which_side_wins():
+    q = t.resync_question("photos", {**P, "plan": PLAN, "reason": "filters"})
+    assert "Why: The filters of this job were changed" in q.text and "Not needed" not in q.text
+    assert "3 files are only on nas:photos and will be copied to this computer" in q.text and "1 file differs" in q.text
+    assert q.chosen == "newer" and [c[0] for c in q.choices] == ["newer", "path2", "path1"]
+    said = names(q)
+    assert said.index("stays:       nas:photos") < said.index("replaced:  this computer") and "2 kB" in said
+    assert "Comes back to this computer, deleted or renamed there since the last sync: 2 files" in said
+    assert "New, copied to this computer: 1 file\n    fresh" in said and "Differs on the two sides: 1 file" in said
+    said = names(q, "path2")
+    assert said.index("stays:       this computer") < said.index("replaced:  nas:photos")
+
+
+def test_without_the_record_nobody_claims_to_know_what_was_deleted():
+    q = t.resync_question("photos", {**P, "here": [], "here_count": 0, "plan": PLAN, "reason": "record", "problem": "no record"})
+    assert "cannot be told apart now" in q.text and "kept in /b/.old/photos" in q.text and "Comes back" not in names(q) and "Copied to this computer" in names(q)
+
+
+def test_without_dates_the_user_has_to_choose():
+    plan = {**PLAN, "mode": "path1", "by": None, "no_date": "times"}
+    q = t.resync_question("photos", {**P, "plan": plan})
+    assert q.chosen is None and [c[0] for c in q.choices] == ["path2", "path1"] and "you have to choose" in q.text
+    assert "stays" not in names(q) and "Not needed" in q.text and "changed 22 Dec" not in names(q)
+    assert t.resync_question("photos", {**P, "resync_mode": "path1", "plan": plan}).chosen == "path1"
+
+
+def test_an_owed_resync_is_no_failure():
+    e = {"kind": "other", "type": "Bisync", "message": "Fatal error"}
+    v = view(e, resync_status="FAILED", resync_reason="record", next_run="2026-12-28T06:00:00")
+    assert v.title == "Needs a resync" and "cache was emptied" in v.text and "(tomorrow 06:00)" in v.text and v.actions[0][0] == "resync"
+    v = view({**e, "type": "Resync", "message": "no room"}, resync_status="FAILED", resync_reason="record")
+    assert v.title == "Failed" and v.text == "no room" and [a[0] for a in v.actions] == ["run", "resync"]
+    assert view({"kind": "empty", "side": "local", "message": ""}, resync_reason="record").title.startswith("Waiting")
+
+
+def test_two_versions_are_shown_on_the_card():
+    v = view(kept_twice=["a.txt.conflict1", "a.txt.conflict2"])
+    assert v.state == "ok" and "1 file is there in two versions" in v.title and ("folder", "Open folder") in v.actions
+
+
+def test_what_a_resync_by_itself_keeps():
+    plan = {**PLAN, "mode": "path1", "by": None, "no_date": "times"}
+    assert "by itself keeps the version on nas:photos" in t.resync_question("photos", {**P, "plan": plan}).text
+    q = t.resync_question("photos", {**P, "resync_mode": "path2", "plan": {**plan, "mode": "path2"}})
+    assert "by itself keeps the version on this computer" in q.text and "have to choose" not in q.text and q.chosen == "path2"
+    q = t.resync_question("photos", {**P, "plan": PLAN, "chosen": "path2"})
+    assert q.chosen == "path2" and "You chose the version on this computer before" in q.text and "stays:       this computer" in names(q)
+
+
+def test_not_needed_is_said_of_a_job_that_is_well_only():
+    for state, said in (("new", "has not been synced yet"), ("trouble", "did not end well")):
+        q = t.resync_question("photos", {**P, "plan": PLAN, "state": state})
+        assert said in q.text and "Not needed" not in q.text

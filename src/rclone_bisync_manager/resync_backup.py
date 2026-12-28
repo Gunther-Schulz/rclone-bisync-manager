@@ -55,6 +55,18 @@ def option_args(options):
     return args
 
 
+def list_entries(path, options, run, more=()):
+    """What `rclone lsjson` says about files, with their size and time."""
+    result = run(['rclone', 'lsjson', path, '--recursive', '--files-only', '--no-mimetype', *more,
+                  *option_args(_for_copy(options))])
+    if result.returncode not in OK_CODES:
+        raise SyncError(f"could not list {path} (rclone exit {result.returncode})")
+    try:
+        return json.loads(result.stdout or "[]")
+    except ValueError as e:
+        raise SyncError(f"could not read rclone's list of {path} ({e})")
+
+
 def list_files(path, options, run):
     """Names of the files bisync would see under path. A folder that does not exist has none."""
     args = ['rclone', 'lsjson', path, '--recursive', '--files-only', '--no-modtime', '--no-mimetype']
@@ -129,11 +141,30 @@ def copy_down(remote_path, local_path, names, options, folder, earlier, run):
     kept = _for_copy(without_filters(options))
     # A name in an old encoding comes out of the listing with a mark in place of the odd byte. rclone finds
     # no file of that name and says nothing, so such files are asked for by pattern.
+    if 'download_hash' in options or 'ignore_times' in options:
+        # Such a resync replaces files that neither size, date nor a checksum of the remote tells apart. So they are
+        # compared by their content, as the resync does, and all that is not proven equal is kept.
+        equal = _equal(remote_path, local_path, [n for n in names if BAD_BYTE not in n], kept, run)
+        names = [n for n in names if n not in equal]
+        local_path = None
     odd = [n for n in names if BAD_BYTE in n]
     plain = [n for n in names if BAD_BYTE not in n]
     for flag, lines in (('--files-from-raw', plain), ('--include-from', [_pattern(n) for n in odd])):
         if lines:
             _copy(flag, lines, remote_path, local_path, options, kept, folder, earlier, run)
+
+
+def _equal(remote_path, local_path, names, kept, run):
+    with tempfile.TemporaryDirectory(prefix='rclone-bisync-equal-') as d:
+        asked, same = os.path.join(d, 'names'), os.path.join(d, 'same')
+        with open(asked, 'w', encoding='utf-8') as f:
+            f.write("\n".join(names) + "\n")
+        run(['rclone', 'check', remote_path, local_path, '--download', '--files-from-raw', asked, '--match', same] + option_args(kept))
+        try:
+            with open(same, encoding='utf-8', errors='replace') as f:
+                return set(f.read().split("\n"))
+        except FileNotFoundError:
+            return set()
 
 
 def _pattern(name):
@@ -153,11 +184,12 @@ def _copy(flag, lines, remote_path, local_path, options, kept, folder, earlier, 
         # Without --no-update-dir-modtime rclone wants to set the time of every subfolder, also of those it
         # did not make because nothing in them differs, and fails.
         args = ['rclone', 'copy', remote_path, folder, flag, f.name, '--no-update-dir-modtime',
-                '--compare-dest', local_path, '--backup-dir', earlier] + option_args(kept)
+                '--backup-dir', earlier] + option_args(kept)
+        args += ['--compare-dest', local_path] if local_path else ['--ignore-times']
         # Equal size and time count as equal here. Where the job compares checksums, a resync also
         # replaces files that differ in nothing else.
         compare = str(options.get('compare') or '')
-        by_checksum = 'checksum' in compare or 'checksum' in options
+        by_checksum = local_path and ('checksum' in compare or 'checksum' in options)
         for extra in ([], ['--checksum']) if by_checksum else ([],):
             result = run(args + extra)
             if result.returncode not in OK_CODES:

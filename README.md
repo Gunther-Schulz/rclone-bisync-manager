@@ -251,7 +251,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 | Filter-change resync | always on | Changing what you filter (the filters file, or any `exclude`/`include`/`min-size`/`max-age` option) makes previously-synced files drop out of rclone's listings — which bisync would read as deletions and propagate. Affected jobs are forced to resync first. |
 | `--force-bisync` | off | **Turns `max_delete` OFF.** Deletions become unlimited. Only use it when you have decided that a large deletion is correct. |
 | Resync only on rclone's word | always on | A bisync that aborts with exit 7 is resynced only if rclone says `Must run --resync to recover`. Missing prior listings count as needing one too (under `--resilient` rclone calls them retryable, but no bisync can recreate them — changing a job's `remote` or `local` causes this). If rclone says the error is `retryable without --resync` (e.g. a dropped listing call), the next run simply retries the bisync; three such aborts in a row raise a desktop notification. If it says neither, nothing is resynced and you get a desktop notification. |
-| Resync keeps the newer file | `resync_mode: newer` | A resync keeps one version of every file that differs. Plain `--resync` means `--resync-mode path1` — the **remote** — which replaces local edits not yet uploaded with older remote copies. Unless a job sets `resync_mode` itself, the newer file wins. |
+| Resync keeps the newer file | `resync_mode: newer` | A resync keeps one version of every file that differs. Plain `--resync` means `--resync-mode path1` — the **remote** — which replaces local edits not yet uploaded with older remote copies. Unless a job sets `resync_mode` itself, the newer file wins, **where rclone can compare dates**: if one side keeps no file times (WebDAV with `vendor = other`) or `compare` leaves `modtime` out, rclone ignores the mode and the remote's version stays. The window says which case it is and lets you choose the side; a resync that runs by itself takes the remote's. The replaced version is kept either way. |
 | Empty or missing side | always on | A job that had files is not resynced by itself while one side is empty or missing (a drive that is not mounted). It waits and tells you; ask for a resync yourself if the side is meant to be refilled. |
 | Resync backup | `<local_base_path>/.rclone-bisync-backups/<job>/<timestamp>/` and `.../<timestamp>-remote/` | Every file a resync replaces is kept: local ones are moved to the first folder (`--backup-dir2`), the remote's versions are copied to the second **before** the resync. If that copy fails, the resync does not start. A desktop notification names the files. Where a job is `local_base_path` itself, `~/.local/state/rclone-bisync-manager/backups/<job>/` is used. Old backups are never deleted for you. Set `backup_dir2` / `backup_dir1` in a job's `resync_options` to let rclone keep them elsewhere. |
 
@@ -363,13 +363,20 @@ look for that name instead.
 ```yaml
 rclone_options:
   modify_window: 1s
-  # only for servers that keep no file times (vendor "other" in the rclone config):
-  compare: size,modtime,checksum
+```
+
+For servers that keep no file times (`vendor = other` in the rclone config) instead:
+
+```yaml
+rclone_options:
+  compare: size,checksum
   download_hash: null
 ```
 
 - **`modify_window: 1s`:** WebDAV keeps file times in whole seconds. After a resync rclone notes the server's times for the local files too, takes all of them for changed at the next run and stops with "all files were changed".
-- **`download_hash`:** with `vendor = other` rclone cannot tell a changed file of the same size from an unchanged one. It is not copied, and a later change on the other side overwrites it without a word. With `download_hash` rclone reads every file at every run to compare them, which takes time and traffic. `owncloud` as vendor keeps times and does not need it.
+- **`download_hash`:** with `vendor = other` rclone cannot tell a changed file of the same size from an unchanged one. It is not copied, and a later change on the other side overwrites it without a word. With `download_hash` rclone reads every file at every run to compare them, which takes time and traffic (a resync reads them twice: once to keep the versions it replaces). `owncloud` as vendor keeps times and does not need it.
+- **No `modtime` in `compare` there:** such a server gives the time of the upload as the time of the file. With `modtime` in it, files uploaded with older dates count as changed at the next run, which stops with "all files were changed".
+- **A resync cannot tell the newer version there:** see "Resync keeps the newer file" under [Safety](#safety-what-stops-a-bad-sync-from-deleting-your-files).
 
 (Tried with rclone 1.76.1 and its own WebDAV server.)
 
@@ -458,6 +465,8 @@ rclone-bisync-manager-tray [options]
 **What is kept of the runs:** the last 20 per job in which something happened, in `~/.local/state/rclone-bisync-manager/runs/` (runs without a change are only counted). Of one run at most 5,000 names are kept, so after a first sync of many files the search does not find each of them; the numbers are always right. A first sync of 100,000 files took 23 kB. rclone is run with `-v` for this where your config does not say how much it logs; with `quiet`, `use_json_log` or a `log_level` above `INFO` the files cannot be named.
 
 ***Pause all*** (Jobs page and icon menu), for an hour, until 6 in the morning, or until you resume: no job starts by itself. A sync that is running finishes, and what you ask for (*Sync now*, `add-sync`) runs. Afterwards each job that was due meanwhile runs once. A restart of the daemon or the computer does not end the pause.
+
+***Resync*:** *Show what it does…* (or *More → Resync…*) says why a resync is needed, or that it is not; which files differ, with both versions and the one that stays; and which files are copied to which side. Deleted files come back by a resync, and a renamed one is there under both names. While rclone's record of the last sync is there, the window names these files; without it, nobody can tell them from new ones. You choose which version wins. The look is a dry run of rclone and changes nothing; it takes about as long as a sync in which nothing has changed.
 
 *Delete them on the other side too* never uses `--force`: it allows the deletions you were shown and no others. If more files are missing when the run starts, nothing is deleted.
 

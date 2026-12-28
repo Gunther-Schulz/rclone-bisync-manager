@@ -114,6 +114,7 @@ def _mark_changed_filters(cfg, store, changed):
         if previous is not None and previous != fingerprint:
             changed.append(job_key)
             store.sync_state.resync_status[job_key] = "NONE"  # back into the resync branch
+            store.sync_state.resync_reasons[job_key] = "filters"
         store.sync_state.filter_fingerprints[job_key] = fingerprint
 
 

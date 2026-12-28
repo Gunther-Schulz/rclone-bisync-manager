@@ -60,6 +60,8 @@ class SyncContext:
     # For a resync the user was asked about: the sides that were empty then ("local", "remote"). None: not asked.
     may_be_empty: Optional[set] = None
     approved_percent: Optional[int] = None
+    # Which version a resync lets win (rclone's --resync-mode), where the user chose. None: as configured.
+    resync_mode: Optional[str] = None
 
 
 def build_sync_context(

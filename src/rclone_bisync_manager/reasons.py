@@ -24,7 +24,7 @@ def describe(error, local):
         return None
     message = str(error.get("message") or "")
     return {"kind": kind_of(message), "side": "local" if local_side_is_empty(message, local) else "remote",
-            "message": message, "timestamp": error.get("timestamp")}
+            "message": message, "type": error.get("sync_type"), "timestamp": error.get("timestamp")}
 
 
 def gone(message):

@@ -146,9 +146,9 @@ def _ask_json(path, payload, timeout):
         return {sp.STATUS: "error", sp.MESSAGE: f"The daemon did not answer ({e})."}
 
 
-def request_preview(job_key, timeout=660):
+def request_preview(job_key, resync=False, timeout=4900):
     """What is missing on either side of a job, and what a resync would do. May take long: both sides are listed."""
-    return _ask_json(get_status_socket_path(), f"PREVIEW {job_key}".encode(), timeout)
+    return _ask_json(get_status_socket_path(), f"PREVIEW{'-RESYNC' if resync else ''} {job_key}".encode(), timeout)
 
 
 def request_pause(until=None, timeout=10):
@@ -160,10 +160,10 @@ def request_resume(timeout=10):
     return _ask_json(get_status_socket_path(), b"RESUME", timeout)
 
 
-def request_run(job_key, force_bisync=False, resync=False, approved=None, looked=None, timeout=10):
+def request_run(job_key, force_bisync=False, resync=False, approved=None, looked=None, mode=None, timeout=10):
     """Ask for a run. Returns {status: success|error, message: what happens now, in words}."""
     return _ask_json(get_add_sync_socket_path(), json.dumps({
-        "job_key": job_key, "force_bisync": force_bisync, "resync": resync, "approved": approved, "looked": looked,
+        "job_key": job_key, "force_bisync": force_bisync, "resync": resync, "approved": approved, "looked": looked, "mode": mode,
         "explain": True,
     }).encode(), timeout)
 

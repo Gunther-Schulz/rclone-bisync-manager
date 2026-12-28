@@ -57,20 +57,23 @@ def both_sides(remote, local, options, run):
     return list_files(local, options, run), list_files(remote, options, run)
 
 
-def run_quietly(args):
+def run_quietly(args, minutes=10):
     # Not execute_rclone_command: that one keeps track of the sync's own rclone, for the shutdown.
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=600)
+        return subprocess.run(args, capture_output=True, text=True, timeout=minutes * 60)
     except subprocess.TimeoutExpired:
-        raise SyncError("rclone did not answer within 10 minutes")
+        raise SyncError(f"rclone did not answer within {minutes} minutes")
 
 
-def look(key, config):
-    """(which sides are empty, Missing or the reason why there is none) for a job of the loaded config."""
+def look(key, config, plan=None):
+    """(which sides are empty, Missing or the reason why there is none) for a job of the loaded config. `plan` is
+    given both lists of names."""
     job = config.sync_jobs[key]
     remote, local = f"{job.rclone_remote}:{job.remote}", os.path.join(config.local_base_path, job.local)
     options = options_for('bisync', config, job)
     here, there = both_sides(remote, local, options, run_quietly)
+    if plan:
+        plan(here, there)
     empty = {side for side, files in (("local", here), ("remote", there)) if not files}
     try:
         return empty, Missing(key, remote, local, options, here, there)

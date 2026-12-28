@@ -144,6 +144,8 @@ def handle_client(conn, handlers=None, state=None, config=None, connections_lock
             command, _, until = data.partition(" ")
             good, said = handlers[command](*([until] if until else []))
             response = json.dumps({sp.STATUS: "success" if good else "error", sp.MESSAGE: said})
+        elif data.startswith("PREVIEW-RESYNC ") and "PREVIEW" in handlers:
+            response = json.dumps({sp.STATUS: "success", **handlers["PREVIEW"](data[len("PREVIEW-RESYNC "):], True)})
         elif data.startswith("PREVIEW ") and "PREVIEW" in handlers:
             response = json.dumps({sp.STATUS: "success", **handlers["PREVIEW"](data[len("PREVIEW "):])})
         else:
@@ -248,6 +250,8 @@ def generate_status_report(state=None, config=None):
                         sp.BACKUPS: LATER.get(("backups", key), lambda k=key, b=str(c_config.local_base_path): _backups(k, b)),
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),
                         sp.RESYNC_STATUS: standardize_status(job_state["resync_status"]),
+                        sp.RESYNC_REASON: owed_reason(job_state),
+                        sp.KEPT_TWICE: LATER.get(("twice", key), lambda k=key, p=local: runs.kept_twice(k, p)) or [],
                         sp.HASH_WARNINGS: hash_warnings.get(key, False)
                     }
             status[sp.SYNC_ERRORS] = errors
@@ -277,6 +281,15 @@ def json_serializer(obj: Any) -> Any:
     elif isinstance(obj, list):
         return [json_serializer(v) for v in obj]
     return str(obj)  # Convert any other types to strings
+
+
+def owed_reason(job_state):
+    if job_state["resync_status"] not in ("NONE", "IN_PROGRESS", "FAILED") or job_state["resync_reason"] == "first":
+        return None
+    if job_state["resync_status"] == "NONE" and job_state["sync_status"] == "NONE":
+        return None     # never synced
+    # Written since 0.4.0b6; before that, NONE after a good run came from changed filters only.
+    return job_state["resync_reason"] or ("filters" if job_state["resync_status"] == "NONE" else "broken")
 
 
 def _job_error(error, local):

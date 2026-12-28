@@ -163,6 +163,14 @@ class World:
             time.sleep(1)
         print("  daemon idle |", self.state())
 
+    def until_idle_and_synced(self):
+        """Asks again where rclone's lock of the run that was stopped is still in the way."""
+        for i in range(4):
+            self.ask()
+            if self.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}:
+                return
+            time.sleep(1 if i < 1 else 60)
+
     def stop(self, env=None):
         print("$ rclone-bisync-manager daemon stop")
         subprocess.run(["rclone-bisync-manager", "daemon", "stop"], env=env or self.env, capture_output=True)
@@ -921,6 +929,122 @@ def paused_over_a_restart(w):
     w.expect(w.status()["paused"]["until"], "until a time")
     time.sleep(13)
     w.expect(w.status()["paused"] is None, "ends by itself")
+    w.stop()
+
+
+def told_and_done(w, mode):
+    """Both sides changed in every way; what the question names, for this choice, is what the resync does."""
+    w.put(w.local, "f01", "f01 newer here", 300); w.put(w.remote, "f01", "f01 older there!", 200)
+    w.put(w.local, "f02", "f02 older here", 200); w.put(w.remote, "f02", "f02 newer there!", 300)
+    w.put(w.local, "new here", "new here", 300); w.put(w.remote, "new there", "new there", 300)
+    os.remove(f"{w.local}/f03"); os.remove(f"{w.remote}/f04"); os.rename(f"{w.local}/f05", f"{w.local}/f05 renamed")
+    for side, where in ((w.local, "locally"), (w.remote, "on the remote")):
+        for n in ("f01", "f02"):
+            w.want(f"{n} {where}", open(f"{side}/{n}", "rb").read())
+    before = {side: {n: open(f"{side}/{n}").read() for n in w.names(side)} for side in (w.local, w.remote)}
+    time.sleep(2)       # until the WebDAV server has seen it too
+    w.daemon()
+    p = tray(w, "request_preview('job', resync=True)")
+    plan = p.get("plan")
+    w.expect(plan, f"there is a plan ({p.get('plan_problem')})")
+    w.expect({side: {n: open(f"{side}/{n}").read() for n in w.names(side)} for side in (w.local, w.remote)} == before, "looking changes nothing")
+    more = f", mode='{mode}'" if mode else ""
+    tray(w, f"request_run('job', resync=True, looked='{p['look']}'{more})")
+    w.idle()
+    loses = {d["name"]: {"path1": "local", "path2": "remote"}.get(mode, d["loses"]) for d in plan["differ"]}
+    w.expect(set(loses) == {"f01", "f02"}, f"names those that differ: {loses}")
+    for n, side in loses.items():
+        stays = before[w.remote if side == "local" else w.local][n]
+        w.expect(open(f"{w.local}/{n}").read() == open(f"{w.remote}/{n}").read() == stays, f"{n}: the version that was named stays")
+    for side, names in ((w.local, plan["to_local"]), (w.remote, plan["to_remote"])):
+        w.expect(set(names) == set(w.names(side)) - set(before[side]), f"names what is copied: {names}")
+    w.expect(w.status()["sync_jobs"]["job"]["resync_reason"] is None and w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "done")
+    w.stop()
+    return plan
+
+
+@case
+def resync_told_newer(w):
+    w.seed(); told_and_done(w, None)
+
+
+@case
+def resync_told_here(w):
+    w.seed(); told_and_done(w, "path2")
+
+
+@case
+def resync_told_there(w):
+    w.seed(); told_and_done(w, "path1")
+
+
+@case
+def resync_told_without_dates(w):
+    """WebDAV without file times: rclone takes the other side whatever is asked for, and the question says so."""
+    w.cfg["rclone_options"].update(compare="size,checksum", download_hash=None)
+    w.serve("webdav", "--dir-cache-time", "1s"); w.seed()
+    plan = told_and_done(w, None)
+    w.expect(plan["mode"] == "path1" and plan["no_date"], "says that there are no dates")
+
+
+@case
+def resync_told_without_dates_here(w):
+    w.cfg["rclone_options"].update(compare="size,checksum", download_hash=None)
+    w.serve("webdav", "--dir-cache-time", "1s"); w.seed(); told_and_done(w, "path2")
+
+
+@case
+def resync_same_size_here(w):
+    """Told apart by their content only (download_hash): the remote's version that loses is kept too."""
+    w.cfg["rclone_options"].update(compare="size,checksum", download_hash=None)
+    w.serve("webdav", "--dir-cache-time", "1s"); w.seed()
+    w.want("f01 here", w.put(w.local, "f01", "f01 this one", 300)); w.want("f01 there", w.put(w.remote, "f01", "f01 that one", 200))
+    time.sleep(2); w.daemon()
+    p = tray(w, "request_preview('job', resync=True)")
+    w.expect([d["name"] for d in p["plan"]["differ"]] == ["f01"], "named")
+    tray(w, "request_run('job', resync=True, mode='path2')"); w.idle()
+    w.expect(open(f"{w.remote}/f01").read() == "f01 this one\n", "the chosen side stays")
+    kept = [n for _, _, names in os.walk(f"{w.base}/.rclone-bisync-backups/job") for n in names]
+    w.expect(kept == ["f01"], f"and only what was replaced is kept: {kept}")
+    w.stop()
+
+
+@case
+def resync_same_size_ignore_times(w):
+    w.cfg["resync_options"] = {**w.cfg.get("resync_options", {}), "ignore_times": None}
+    w.seed()
+    a, b = w.put(w.local, "f01", "f01 this one", 300), w.put(w.remote, "f01", "f01 that one", 300)
+    w.want("f01 here", a); w.want("f01 there", b)
+    w.daemon(); tray(w, "request_run('job', resync=True, mode='path2')"); w.idle(); w.stop()
+    print("remote now:", open(f"{w.remote}/f01").read())
+
+
+@case
+def resync_choice_filters_change(w):
+    """The filters change while a resync with a chosen side runs: the choice is not for the resync owed by that."""
+    w.seed(); w.put(w.local, "big.dat", "big", 50, 9_000_000)
+    w.slow(); w.daemon(); tray(w, "request_run('job', resync=True, mode='path1')"); w.wait_transfer()
+    w.cfg["rclone_options"]["exclude"] = ["*.other"]; w.config(); subprocess.run(["rclone-bisync-manager", "daemon", "reload"], env=w.env, capture_output=True)
+    w.slow(False); w.idle()
+    w.want("f01 newer here", w.put(w.local, "f01", "f01 newer here!!", 400))
+    w.ask(); w.idle()
+    w.expect(open(f"{w.remote}/f01").read() == "f01 newer here!!\n", "the newer one stays, not the side chosen before")
+    w.stop()
+
+
+@case
+def resync_choice_cut_off(w):
+    """The side the user chose wins also when the resync is stopped and the next run does it again."""
+    w.seed()
+    w.want("f01 here", w.put(w.local, "f01", "f01 older here", 200)); w.want("f01 there", w.put(w.remote, "f01", "f01 newer there!", 300))
+    w.put(w.local, "big.dat", "big", 50, 9_000_000)
+    w.slow(); w.daemon()
+    tray(w, "request_run('job', resync=True, mode='path2')")
+    w.wait_transfer(); w.stop(); w.slow(False); w.daemon()
+    why = w.status()["sync_jobs"]["job"]["resync_reason"]
+    w.expect(why == "asked", f"the window knows why one is owed: {why}")
+    w.until_idle_and_synced()
+    w.expect(open(f"{w.remote}/f01").read() == open(f"{w.local}/f01").read() == "f01 older here\n", "the chosen side stays")
     w.stop()
 
 

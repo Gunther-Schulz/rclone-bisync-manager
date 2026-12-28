@@ -121,7 +121,7 @@ def test_only_a_few_looks_at_a_time(state, monkeypatch):
     state.looking.add("photos")
     with pytest.raises(ValueError, match="being compared already"):
         df.preview_job("photos")
-    monkeypatch.setattr(df, "look", lambda key, config: ({"local"}, "no record"))
+    monkeypatch.setattr(df, "look", lambda key, config, plan: ({"local"}, "no record"))
     found = df.preview_job("music")
     assert found["problem"] == "no record" and state.looks["music"] == (found["look"], {"local"})
     assert state.looking == {"photos"}

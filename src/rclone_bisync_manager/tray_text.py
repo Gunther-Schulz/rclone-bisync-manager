@@ -81,7 +81,15 @@ def job_view(key, job, status, now=None):
     view = Job(key, "ok", "In sync", good or "in sync", "", ", ".join(x for x in (f"last run {good}" if good else "", plan) if x),
                [("run", "Sync now")], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "",
                job.get(sp.REMOTE) or "")
-    if error or failed:
+    why, twice = job.get(sp.RESYNC_REASON), job.get(sp.KEPT_TWICE) or []
+    if why and (not error or (error.get("kind", "other") == "other" and error.get("type") != "Resync")):
+        view.state, view.title, view.short = "wait", "Needs a resync", "needs a resync"
+        view.text = (f"{WHY[why]} The next run{f' ({following})' if following else ''} does the resync by itself, "
+                     f"without asking: deleted files come back, and where a file differs one version replaces the other (it is kept in "
+                     f"a backup). Look at it before, and choose:")
+        view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
+        view.actions = [("resync", "Show what it does…")]
+    elif error or failed:
         kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
         view.text = message or "The log says more."
         view.when = ", ".join(x for x in (f"failed {when((error or {}).get('timestamp'), now) or tried}",
@@ -105,6 +113,8 @@ def job_view(key, job, status, now=None):
                 view.actions.append(("fill", f"Fill it from {source if len(source) < 30 else source.split(':')[0]}…"))
         else:
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
+            if why and kind == "other":
+                view.actions.append(("resync", "Show what the resync does…"))
             if kind == "deletions":
                 number = gone(message)
                 local_side = number and number[2] == "local"
@@ -125,6 +135,13 @@ def job_view(key, job, status, now=None):
         if job.get(sp.RESYNC_STATUS) == "IN_PROGRESS":
             view.title = view.short = "Its first sync or a resync was cut off"
             view.text = "The next run does it again."
+    if twice and view.state == "ok":
+        n = len({re.sub(r"\d+$", "", x) for x in twice})
+        view.title = f"In sync. {files(n)} {'is' if n == 1 else 'are'} there in two versions"
+        view.text = (f"Both sides had changed {'it' if n == 1 else 'them'}, so both versions were kept: {', '.join(twice[:4])}"
+                     f"{' …' if len(twice) > 4 else ''}. Give the one you want its old name back and "
+                     f"delete the other. The Log page says which one is from where.")
+        view.actions.append(("folder", "Open folder"))
     if status.get(sp.CURRENTLY_SYNCING) == key:
         view.state, view.title, view.short = "run", "Syncing" + _since(status.get(sp.SYNC_STARTED), now), "syncing"
         from rclone_bisync_manager.tray_runs import progress
@@ -247,15 +264,28 @@ def menu(head, jobs, is_paused=False):
 def name_lines(names):
     return [line for heading, some, count in names if count for line in
             [f"{heading}: {files(count)}", *(f"    {n}" for n in some),
-             *([f"    … and {count - len(some)} more"] if count > len(some) else [])]]
+             *([f"    … and {count - _shown(some)} more"] if count > _shown(some) else [])]]
+
+
+def _shown(lines):
+    """Lines set in further belong to the name above them."""
+    return sum(not n.startswith("    ") for n in lines)
 
 
 def files(n):
     return "1 file" if n == 1 else f"{n:,} files"
 
 
-_WINNER = {"newer": "the newer one wins", "older": "the older one wins", "larger": "the larger one wins",
-           "smaller": "the smaller one wins", "path1": "the one on {remote} wins", "path2": "the one in {local} wins"}
+WHY = {      # why a resync is owed: sync.resync_reason, utils._mark_changed_filters
+    "record": "rclone's record of the last sync is gone: its cache was emptied, or a folder of this job was changed in the "
+              "config. Without it, nobody can tell what was changed, deleted or renamed since.",
+    "filters": "The filters of this job were changed. Without a resync, files that are left out from now on would be taken "
+               "for deleted ones.",
+    "empty": "This job was empty on both sides at its last sync, so rclone has no record to go by.",
+    "broken": "rclone broke off in the middle of an earlier run, so its record of the last sync cannot be trusted any more.",
+    "asked": "The resync you asked for did not come to its end.",
+}
+_BY = {"newer": "the newer version", "older": "the older version", "larger": "the larger version", "smaller": "the smaller version"}
 
 
 @dataclass
@@ -266,6 +296,9 @@ class Question:
     destructive: bool = False
     names: list = field(default_factory=list)       # (heading, names, number of all)
     request: dict = field(default_factory=dict)     # for daemon_client.request_run
+    choices: list = field(default_factory=list)     # (mode, label, names): which version wins; none chosen if `chosen` is None
+    chosen: str = None
+    ask: str = ""               # above the choices
 
 
 def _place(p):
@@ -275,6 +308,70 @@ def _place(p):
 def _names(p):
     return [(f"Missing in {p['local']}", p.get("here") or [], p.get("here_count") or 0),
             (f"Missing on {p['remote']}", p.get("there") or [], p.get("there_count") or 0)]
+
+
+def _size(n):
+    return f"{n} bytes" if n < 1000 else f"{n / 1000:,.0f} kB" if n < 1e6 else f"{n / 1e6:,.1f} MB"
+
+
+def _version(v, with_date=True):
+    if not v:
+        return ""
+    return (f"changed {when(v[1])}, " if with_date else "") + _size(v[0])
+
+
+def _differing(p, plan, mode):
+    """Each file that differs, with both versions; the winner first once it is known."""
+    lines = []
+    for d in plan["differ"]:
+        loses = {"path1": "local", "path2": "remote"}.get(mode) or (d["loses_by"] if mode else None)
+        order = ("local", "remote") if loses != "local" else ("remote", "local")
+        lines.append(d["name"])
+        for side in order:
+            word = "" if not loses else "replaced:  " if side == loses else "stays:       "
+            # A side that keeps no dates gives the time of the upload.
+            about = _version(d.get(side), side == "local" or plan["no_date"] != "times")
+            lines.append(f"    {word}{'this computer' if side == 'local' else p['remote']}" + (f", {about}" if about else ""))
+    return lines
+
+
+def _plan_names(p, plan, mode):
+    record = not p.get("problem")
+    deleted = set(p.get("here") or ()), set(p.get("there") or ())
+    blocks = [("Differs on the two sides", _differing(p, plan, mode), plan["differ_count"])]
+    for side, place, gone in (("to_local", "this computer", deleted[0]), ("to_remote", p["remote"], deleted[1])):
+        names, count = plan[side], plan[side + "_count"]
+        if record:
+            back = [n for n in names if n in gone]
+            blocks += [(f"Comes back to {place}, deleted or renamed there since the last sync", back, len(back)),
+                       (f"New, copied to {place}", [n for n in names if n not in gone], count - len(back))]
+        else:
+            blocks.append((f"Copied to {place}, which does not have it", names, count))
+    return [b for b in blocks if b[2]]
+
+
+def _count_lines(p, plan):
+    lines = []
+    for side, place, other in (("to_local", "this computer", p["remote"]), ("to_remote", p["remote"], "this computer")):
+        n = plan[side + "_count"]
+        if n:
+            lines.append(f"•  {files(n)} {'is' if n == 1 else 'are'} only on {other} and will be copied to {place}.")
+    n = plan["differ_count"]
+    if n:
+        lines.append(f"•  {files(n)} {'differs' if n == 1 else 'differ'}. One version stays, and the one it replaces is kept in {p['backup']}.")
+    return lines or ["•  Both sides are the same. No file is changed."]
+
+
+def _no_plan(p):
+    """rclone could not be asked: only the rule can be told."""
+    mode = str(p.get("resync_mode"))
+    winner = _BY.get(mode) or {"path1": f"the version on {p['remote']}", "path2": "the version on this computer"}.get(
+        mode, f"what rclone's resync_mode {mode} chooses")
+    by_date = f" Where a side keeps no dates of files, the version on {p['remote']} stays instead." if mode in ("newer", "older") else ""
+    back = [f"{files(n)} to {place}" for n, place in ((p.get("here_count"), "this computer"), (p.get("there_count"), p["remote"])) if n]
+    return [f"What is only on one side is copied to the other{'. That brings back ' + ' and '.join(back) if back else ''}. "
+            f"Where a file differs, {winner} stays.{by_date}",
+            f"Which files that are could not be looked up: {p.get('plan_problem') or p.get('problem') or 'no reason given'}."]
 
 
 def resync_question(key, p, purpose="resync"):
@@ -289,26 +386,60 @@ def resync_question(key, p, purpose="resync"):
                         "folder for that lies inside a synced folder or cannot be written to. Set backup_dir1 (on the "
                         "other side) and backup_dir2 (on this computer) in the resync_options of the job, both outside "
                         "the synced folders.")
-    local, remote = p["local"], p["remote"]
+    local, remote, plan = p["local"], p["remote"], p.get("plan")
     lines = []
     if purpose == "fill":
         lines.append(f"{local} lies on {_place(p)}. If another drive or share belongs to one of the two places and is "
                      f"away, cancel: the files would be written to the wrong disk.")
-    back = [f"{files(n)} to {place}" for n, place in ((p.get("here_count"), local), (p.get("there_count"), remote)) if n]
-    lines.append(f"What is only on one side is copied to the other"
-                 + (f". That brings back {' and '.join(back)}." if back else "."))
-    empty_side = purpose == "fill" and p.get("total") and p["total"] in (p.get("here_count"), p.get("there_count"))
-    winner = _WINNER.get(str(p.get("resync_mode")), f"rclone's resync_mode {p.get('resync_mode')} decides")
-    if not empty_side:      # nothing can differ then
-        lines.append(f"Where the two sides have different versions of a file, {winner.format(local=local, remote=remote)}. "
-                     + f"The version it replaces is kept in {p['backup']}.")
-    lines.append("Nothing is deleted. Files deleted on purpose on one side only come back too.")
-    if p.get("problem"):
-        lines.append(f"How many files are missing could not be looked up: {p['problem']}.")
+    elif purpose == "resync":
+        lines.append(f"Why: {WHY[p['reason']]}" if p.get("reason") else
+                     {"new": "This job has not been synced yet. Its first run does the same as this resync.",
+                      "well": "Not needed: this job is well. An ordinary sync (Sync now) carries over what was changed, deleted or "
+                              "renamed. A resync does not know what was deleted, and brings it back.",
+                      }.get(p.get("state"), "The last run of this job did not end well, but rclone has not asked for a resync. It helps "
+                                            "where a job keeps failing. It does not know what was deleted, and brings it back."))
     title, yes = {"fill": (f"Fill the empty side of {key}?", "Fill it"),
                   "restore": (f"Bring the missing files of {key} back?", "Bring them back"),
                   }.get(purpose, (f"Resync {key}?", "Resync"))
-    return Question(title, "\n\n".join(lines), yes, names=_names(p), request={"resync": True, "looked": p.get("look")})
+    request = {"resync": True, "looked": p.get("look")}
+    if not plan:
+        lines += [*_no_plan(p), f"Nothing is deleted. A version that is replaced is kept in {p['backup']}."]
+        return Question(title, "\n\n".join(lines), yes, names=_names(p), request=request)
+    lines.append("What it does: it compares both sides as they are now. Nothing is deleted.\n" + "\n".join(_count_lines(p, plan)))
+    if plan["to_local_count"] or plan["to_remote_count"]:
+        if p.get("problem"):
+            lines.append("What you had deleted comes back, and a renamed file is there twice, under both names. Which of the names "
+                         "below are such files, and which are new, cannot be told apart now. Delete afterwards what you do not want.")
+        elif p.get("here_count") or p.get("there_count"):
+            lines.append("What you deleted since the last sync comes back, and a renamed file is there twice, under both names."
+                         if purpose == "resync" else "A file you had renamed is there twice then, under both names.")
+    q = Question(title, "", yes, names=_plan_names(p, plan, plan["mode"]), request=request)
+    if plan["differ_count"]:
+        sides = [("path2", "the version on this computer"), ("path1", f"the version on {remote}")]
+        by = [(plan["by"], _BY[plan["by"]] + (" (by the date of the file)" if plan["by"] in ("newer", "older") else ""))] \
+            if plan["by"] in _BY else []
+        q.choices = [(m, text, _plan_names(p, plan, m)) for m, text in by + sides]
+        q.ask = "Where a file differs, keep:"
+        q.chosen = plan["mode"]
+        undecided = plan["no_date"] and plan["mode"] == "path1" and str(p.get("resync_mode")) != "path1"
+        earlier = p.get("chosen") if p.get("chosen") in dict((m, t) for m, t in by + sides) else None
+        if plan["no_date"]:
+            lines.append(("One of the two sides keeps no dates of files" if plan["no_date"] == "times" else
+                          "The settings of this job leave the dates of files out")
+                         + ", so nobody can tell which version is newer" + (": you have to choose." if undecided else "."))
+            if undecided:
+                q.chosen, q.names = None, _plan_names(p, plan, None)
+        elif plan["by"] == "newer":
+            lines.append("The newer one is told by the date of the file, so a wrong clock lets the wrong one win. If a date below "
+                         "looks odd, choose a side.")
+        if earlier:
+            q.chosen, q.names = earlier, _plan_names(p, plan, earlier)
+            lines.append(f"You chose {dict(by + sides)[earlier]} before, and that resync did not come to its end. The next run goes on "
+                         f"with that choice unless you make another here.")
+        else:
+            lines.append(f"A resync that runs by itself keeps {dict(by + sides).get(plan['mode'], 'the version the config chooses')}.")
+    q.text = "\n\n".join(lines)
+    return q
 
 
 def deletion_question(key, p):

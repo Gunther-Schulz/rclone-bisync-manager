@@ -211,6 +211,25 @@ def keep(run):
             os.unlink(f)
 
 
+_TWICE = {}      # folder of a job: (its kept runs, the names of conflict copies in them)
+
+
+def kept_twice(key, local):
+    """Files that lie in two versions in the job's folder, by the kept runs: both sides had changed them. A pair is
+    settled once one of the two is gone."""
+    place = folder(key)
+    now = files(place)
+    if _TWICE.get(place, (None,))[0] != now:
+        pairs = {}
+        for path in now:
+            for what, _, name in (read(path) or {}).get("changes") or ():
+                if what == "conflict":
+                    pairs.setdefault(re.sub(r"\d+$", "", name), set()).add(name)
+        _TWICE[place] = (now, pairs)
+    here = {base: sorted(n for n in names if os.path.lexists(os.path.join(local, n))) for base, names in _TWICE[place][1].items()}
+    return sorted(n for base, names in here.items() for n in names if len(names) == len(_TWICE[place][1][base]))
+
+
 # -- while a job runs
 CURRENT = None      # the recorder of the run that is going on in this process
 
@@ -235,6 +254,7 @@ class Recorder:
         self.key, self.words, self.text = key, Words(), []
         self.lock, self.reading = threading.Lock(), threading.Lock()
         self.kind = "sync"
+        self.resync = None      # {why, mode, kept}: what the sync says about its resync
         self.log_path = context.rclone_log_file_path if context.redirect_rclone_log_output else None
         self.log_at, self.live, self.broken, self.length = None, None, False, 0
         self.started = datetime.now()
@@ -333,7 +353,7 @@ class Recorder:
             keep({"job": self.key, "kind": self.kind, "started": self.started.isoformat(),
                   "ended": datetime.now().isoformat(), "result": result, "error": error, "changes": self.words.changes,
                   "count": self.words.count, "counts": self.words.counts, "words": _shortened(text), "named": self.shown is not False,
-                  "rclone": subprocess_executor.rclone_seen, **self.about})
+                  "rclone": subprocess_executor.rclone_seen, "resync": self.resync, **self.about})
         self._safely(act)
         self._clean_up()
 

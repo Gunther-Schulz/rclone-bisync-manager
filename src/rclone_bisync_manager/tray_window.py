@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer, qVersion
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPalette, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+    QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager import runs, tray_runs, tray_text
@@ -552,17 +552,33 @@ class Window(QMainWindow):
         d = self.question = QDialog(self)
         d.setWindowTitle("rclone bisync manager")
         d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        box = QVBoxLayout(d)
+        outer = QVBoxLayout(d)
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
+        area = QScrollArea()        # a long question on a small screen: the buttons stay in sight
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(page)
+        outer.addWidget(area, 1)
         box.addWidget(label(tray_text.breakable(question.title), bold=True, bigger=1.2))
         box.addWidget(label(tray_text.breakable(question.text)))
         names = tray_text.name_lines(question.names)
+        radios = {}
+        if question.choices:
+            box.addWidget(label(question.ask, bold=True))
+            for mode, text, _ in question.choices:
+                radios[mode] = QRadioButton(tray_text.breakable(text).replace("&", "&&"))
+                radios[mode].setChecked(mode == question.chosen)
+                box.addWidget(radios[mode])
         em = QFontMetrics(self.font()).height()
         if names:
             view = QPlainTextEdit("\n".join(names))
             view.setReadOnly(True)
             view.setTabChangesFocus(True)
-            view.setMinimumHeight(min(12, len(names) + 1) * em * 5 // 4)
+            view.setMinimumHeight(min(10, len(names) + 1) * em * 5 // 4)
             box.addWidget(view, 1)
         else:
             box.addStretch()
@@ -577,7 +593,17 @@ class Window(QMainWindow):
                 yes.setStyleSheet("QPushButton { background: #c01c28; color: white; padding: 4px 12px; border-radius: 4px }"
                                   "QPushButton:focus { border: 2px solid palette(highlight) }")
             row.addWidget(yes)
-        box.addLayout(row)
+            if question.choices:
+                question.request["mode"] = question.chosen
+                yes.setEnabled(question.chosen is not None)
+
+                def choose(mode, those):
+                    question.request["mode"] = mode
+                    yes.setEnabled(True)
+                    view.setPlainText("\n".join(tray_text.name_lines(those)))
+                for mode, _, those in question.choices:
+                    radios[mode].toggled.connect(lambda on, m=mode, t=those: on and choose(m, t))
+        outer.addLayout(row)
         no.setAutoDefault(True)
         no.setDefault(True)
         no.setFocus()
@@ -588,7 +614,12 @@ class Window(QMainWindow):
             if result == QDialog.DialogCode.Accepted:
                 on_yes()
         d.finished.connect(done)
-        d.resize(em * 36, max(box.totalHeightForWidth(em * 36), 1))
+        room = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry().height()
+        edge = outer.contentsMargins()
+        wide = em * 38
+        need = box.totalHeightForWidth(wide - edge.left() - edge.right()) + row.sizeHint().height() + outer.spacing() \
+            + edge.top() + edge.bottom()
+        d.resize(wide, min(need, room - em * 6))
         d.open()
 
     def closeEvent(self, event):
