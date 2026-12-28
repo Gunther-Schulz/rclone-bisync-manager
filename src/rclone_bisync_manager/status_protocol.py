@@ -14,6 +14,7 @@ CONFIG_ERROR_MESSAGE = "config_error_message"
 CURRENTLY_SYNCING = "currently_syncing"
 QUEUED_PATHS = "queued_paths"
 PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed}
+PAUSED = "paused"          # {since, until (None: until somebody resumes)}, or None
 CONFIG_CHANGED_ON_DISK = "config_changed_on_disk"
 CONFIG_FILE_LOCATION = "config_file_location"
 LOG_FILE_LOCATION = "log_file_location"
@@ -52,6 +53,7 @@ class StatusResponse(TypedDict, total=False):
     config_error_message: str | None
     currently_syncing: str | None
     queued_paths: list
+    paused: Optional[dict]
     progress: Optional[dict]
     config_changed_on_disk: bool
     config_file_location: str
@@ -74,6 +76,7 @@ class DaemonState(enum.Enum):
     SYNCING = "syncing"
     SHUTTING_DOWN = "shutting_down"
     SYNC_ISSUES = "sync_issues"
+    PAUSED = "paused"
     CONFIG_INVALID = "config_invalid"
     CONFIG_CHANGED = "config_changed"
     LIMBO = "limbo"
@@ -121,6 +124,8 @@ def status_to_display_state(status: StatusResponse | None, daemon_start_error: s
         return DaemonState.CONFIG_INVALID
     if _has_sync_issues(status):
         return DaemonState.SYNC_ISSUES
+    if status.get(PAUSED):
+        return DaemonState.PAUSED
     if status.get(CONFIG_CHANGED_ON_DISK):
         return DaemonState.CONFIG_CHANGED
     if status.get(RUNNING, False):

@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.reasons import gone
@@ -72,6 +72,9 @@ def _since(iso, now):
 def job_view(key, job, status, now=None):
     now = now or datetime.now()
     good, tried, following = (when(job.get(k), now) for k in (sp.LAST_GOOD, sp.LAST_SYNC, sp.NEXT_RUN))
+    pause = status.get(sp.PAUSED)
+    if pause and following and (not pause.get("until") or job.get(sp.NEXT_RUN) <= pause["until"]):
+        following = "after the pause" if pause.get("until") else "when you resume"
     plan = f"next {following}" if following else "no schedule"
     error = job.get(sp.JOB_ERROR)
     failed = "FAILED" in (job.get(sp.SYNC_STATUS), job.get(sp.RESYNC_STATUS))
@@ -158,6 +161,28 @@ def details(status, start_error, version, config_file, system):
     return "\n".join(f"{k}: {v}" for k, v in lines if v)
 
 
+def paused(status):
+    pause = (status or {}).get(sp.PAUSED)
+    return "" if not pause else f"Paused until {when(pause['until'])}" if pause.get("until") else "Paused until you resume"
+
+
+def pause_text(status):
+    until = when(status[sp.PAUSED].get("until"))
+    return (f"No job starts by itself until {until or 'you resume'}. " + ("Then each job" if until else "After that each job")
+            + " that was due meanwhile runs once. \"Sync now\" works all the time.")
+
+
+PAUSES = (("hour", "For 1 hour"), ("tomorrow", "Until tomorrow 06:00"), ("open", "Until I resume"))
+
+
+def pause_end(choice, now=None):
+    """For daemon_client.request_pause."""
+    now = now or datetime.now()
+    end = {"hour": now + timedelta(hours=1), "open": None,
+           "tomorrow": (now + timedelta(days=1)).replace(hour=6, minute=0, second=0, microsecond=0)}[choice]
+    return end.isoformat(timespec="seconds") if end else None
+
+
 def headline(status, jobs, starting=False):
     if not status and starting:
         return "The daemon is starting"
@@ -168,10 +193,13 @@ def headline(status, jobs, starting=False):
     if status.get(sp.CONFIG_INVALID) or status.get(sp.IN_LIMBO):
         return "The config file has an error" if status.get(sp.CONFIG_ERROR_MESSAGE) else "The daemon is starting"
     count = sum(j.state in NEEDS_USER for j in jobs)
+    pause = paused(status)
     running = next((j.key for j in jobs if j.state == "run"), None)
     parts = []
     if count:
         parts.append("1 job needs you" if count == 1 else f"{count} jobs need you")
+    if pause:
+        parts.append(pause if not count else pause[0].lower() + pause[1:])
     if running:
         parts.append(f"{running} is syncing")
     waiting = len(status.get(sp.QUEUED_PATHS) or ())
@@ -196,20 +224,24 @@ def notice(status, start_error=None, starting=False):
     if status.get(sp.CONFIG_ERROR_MESSAGE) and (status.get(sp.CONFIG_INVALID) or status.get(sp.IN_LIMBO)):
         return f"{status[sp.CONFIG_ERROR_MESSAGE]}\n\nNothing is synced until this is repaired.", ("config", "reload")
     if status.get(sp.CONFIG_CHANGED_ON_DISK):
-        return "The config file was changed. The daemon still works with what it read before.", ("reload",)
-    return "", ()
+        said, offered = "The config file was changed. The daemon still works with what it read before.", ("reload",)
+        return (f"{said}\n\n{pause_text(status)}", (*offered, "resume")) if status.get(sp.PAUSED) else (said, offered)
+    return (pause_text(status), ("resume",)) if status.get(sp.PAUSED) else ("", ())
 
 
 MENU_JOBS = 12
 
 
-def menu(head, jobs):
-    """The icon's menu: (text, action or None, job), None for a line. Nothing is only here, all is in the window."""
+def menu(head, jobs, is_paused=False):
+    """The icon's menu: (text, action or None, job), None for a line; a list in place of the action is a menu below it. Nothing is only here, all is in the window."""
     entries = [(f"{SYMBOLS[j.state]}  {shorten(j.key)}: {j.short}", "window", j.key) for j in jobs[:MENU_JOBS]]
     if len(jobs) > MENU_JOBS:       # a menu longer than the screen hides its end
         entries.append((f"… {len(jobs) - MENU_JOBS} more in the window", "window", None))
     return [(head, None, None), None, *entries, *([None] if entries else []), ("Open window", "window", None),
-            *([("Sync all now", "all", None)] if jobs else []), None, ("Quit window and icon (syncing goes on)", "quit", None)]
+            *([("Sync all now", "all", None)] if jobs else []),
+            *([("Resume now", "resume", None)] if is_paused else
+              [("Pause all", [(text, "pause", choice) for choice, text in PAUSES], None)] if jobs else []),
+            None, ("Quit window and icon (syncing goes on)", "quit", None)]
 
 
 def name_lines(names):
@@ -219,7 +251,7 @@ def name_lines(names):
 
 
 def files(n):
-    return "1 file" if n == 1 else f"{n} files"
+    return "1 file" if n == 1 else f"{n:,} files"
 
 
 _WINNER = {"newer": "the newer one wins", "older": "the older one wins", "larger": "the larger one wins",

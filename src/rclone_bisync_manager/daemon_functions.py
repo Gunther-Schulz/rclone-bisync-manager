@@ -20,6 +20,7 @@ from rclone_bisync_manager.sync import (
 )
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.config import options_for, signal_handler
+from rclone_bisync_manager import pause as pauses
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.daemon_state import DaemonRuntimeState
 import rclone_bisync_manager.daemon_state as state_module
@@ -31,7 +32,7 @@ from rclone_bisync_manager.runtime_paths import (
 )
 from rclone_bisync_manager.daemon_client import request_stop, request_status
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 import fcntl
 from croniter import croniter
 
@@ -71,6 +72,8 @@ def _run_main_loop(state, status_thread):
         if current_time - last_config_check >= config_check_interval:
             _daemon_config.check_config_changed()
             last_config_check = current_time
+        if pauses.is_over(state.pause):
+            log_message(resume()[1])
 
         if not state.in_limbo and not state.config_invalid:
             # Scheduling only; the worker thread runs the syncs.
@@ -153,6 +156,7 @@ def daemon_main():
     state = DaemonRuntimeState()
     state.args = _daemon_config.args
     state.lock_fd = lock_fd
+    state.pause = pauses.load()
     state_module.daemon_state = state
 
     try:
@@ -169,7 +173,7 @@ def daemon_main():
         status_thread = threading.Thread(
             target=start_status_server,
             kwargs={
-                "handlers": {"RELOAD": reload_config, "PREVIEW": preview_job},
+                "handlers": {"RELOAD": reload_config, "PREVIEW": preview_job, "PAUSE": pause, "RESUME": resume},
                 "state": state,
                 "config": _daemon_config,
                 "max_connections": 10
@@ -195,12 +199,14 @@ def daemon_main():
             state.config_error_message = None
             clear_crash_log()
             print("Scheduling tasks")
+            _keep_what_the_pause_holds(state)
             _daemon_scheduler.schedule_tasks(_daemon_config._config.sync_jobs, _daemon_config._config.run_missed_jobs)
             if _daemon_config._config.run_initial_sync_on_startup:
                 for key, job in _daemon_config._config.sync_jobs.items():
                     if getattr(job, "active", True):
                         log_message(f"run_initial_sync_on_startup: queueing {key}.")
-                        add_to_sync_queue(key)
+                        if not add_to_sync_queue(key):
+                            _daemon_scheduler.schedule_task(key, datetime.now())
         except Exception as e:
             error_trace = traceback.format_exc()
             error_message = f"Configuration error: {str(e)}\n{error_trace}"
@@ -252,6 +258,7 @@ def process_sync_queue():
                 key, force_bisync, force_resync = state.sync_queue.get_nowait()
                 state.currently_syncing = key
                 state.queued_paths.discard(key)
+                state.automatic.discard(key)
                 approved = state.approved.pop(key, None)
                 may_be_empty = state.may_be_empty.pop(key, None)
                 state.current_sync_start_time = datetime.now()
@@ -290,7 +297,7 @@ def check_scheduled_tasks():
         return
     if not getattr(_daemon_config, "_config", None):
         return
-    while True:
+    while not state.pause and state.sync_queue.qsize() < MAX_QUEUE_SIZE:     # what is due stays due
         next_task = _daemon_scheduler.get_next_task()
         if next_task and not state.shutting_down:
             now = datetime.now()
@@ -301,7 +308,9 @@ def check_scheduled_tasks():
                 if task.path_key not in _daemon_config._config.sync_jobs:
                     log_message(f"Skipping scheduled task: job '{task.path_key}' no longer in config.")
                     continue
-                add_to_sync_queue(task.path_key)
+                if not add_to_sync_queue(task.path_key):       # paused in this moment
+                    _daemon_scheduler.schedule_task(task.path_key, task.scheduled_time)
+                    return
                 job_config = _daemon_config._config.sync_jobs[task.path_key]
                 schedule = getattr(job_config, "schedule", None)
                 if schedule and str(schedule).strip():
@@ -320,23 +329,27 @@ MAX_LOOKS = 3
 
 def add_to_sync_queue(key, force_bisync=False, resync=False):
     """Queue a run nobody asked for in person (schedule, start of the daemon). One that is already due or
-    running is enough then."""
+    running is enough then. False only when everything is paused: then it is to be planned for later."""
     state = state_module.daemon_state
     if state is None:
-        return
+        return True
     if not getattr(_daemon_config, "_config", None) or key not in _daemon_config._config.sync_jobs:
         log_message(f"Skipping add_to_sync_queue: job '{key}' not in config.")
-        return
+        return True
     # Under the lock: the main loop queues while the worker thread consumes, so an unguarded
     # check-then-put could queue the same job twice.
     with state.sync_lock:
+        if state.pause:
+            return False
         if state.shutting_down or key in state.queued_paths or key == state.currently_syncing:
-            return
+            return True
         if state.sync_queue.qsize() >= MAX_QUEUE_SIZE:
             log_message(f"Sync queue at maximum size ({MAX_QUEUE_SIZE}), skipping job '{key}'")
-            return
+            return True
         state.sync_queue.put_nowait((key, force_bisync, resync))
         state.queued_paths.add(key)
+        state.automatic.add(key)
+        return True
 
 
 def request_sync(key, force_bisync=False, resync=False, approved=None, looked=None):
@@ -368,6 +381,7 @@ def request_sync(key, force_bisync=False, resync=False, approved=None, looked=No
             state.may_be_empty.pop(key, None)
         kind = "resync" if resync else "run"
         if key in state.queued_paths:
+            state.automatic.discard(key)        # wanted by a person now, so a pause leaves it
             queue = state.sync_queue.queue
             place = next((i for i, item in enumerate(queue) if item[0] == key), None)
             if place is not None:
@@ -400,6 +414,71 @@ def request_sync(key, force_bisync=False, resync=False, approved=None, looked=No
         if state.currently_syncing:
             return True, f"The {kind} of {key} starts when {state.currently_syncing} is done."
         return True, f"The {kind} of {key} starts now."
+
+
+def pause(until=None):
+    """No job starts by itself until then. The run that is going on finishes, and what a person asks for runs; what
+    the schedule has queued goes back to it. Returns (accepted, what happens, in words)."""
+    state, now = state_module.daemon_state, datetime.now()
+    if state is None or state.shutting_down:
+        return False, "The daemon is shutting down."
+    try:
+        end = datetime.fromisoformat(until) if until else None
+        if end and end <= now:
+            return False, "That time has passed already."
+    except (TypeError, ValueError):
+        return False, f"{until} is not a time."
+    trouble = ""
+    with state.sync_lock:
+        state.pause = {"since": state.pause["since"] if state.pause else now, "until": end}
+        try:
+            pauses.save(state.pause)
+        except OSError as e:
+            trouble = f" It could not be written down ({e}), so it ends when the daemon ends."
+        back = [item for item in state.sync_queue.queue if item[0] in state.automatic]
+        for item in back:
+            state.sync_queue.queue.remove(item)
+            state.queued_paths.discard(item[0])
+        state.automatic.clear()
+    for item in back:
+        try:
+            _daemon_scheduler.schedule_task(item[0], now)
+        except OSError as e:
+            log_error(f"Could not save the schedule: {e}")
+    said = (f"Paused until {end:%d %b %H:%M}." if end else "Paused until you resume.") + (
+        f" {state.currently_syncing} still finishes." if state.currently_syncing else "") + trouble
+    log_message(said)
+    return True, said
+
+
+def resume():
+    """The schedule goes on; each job that was due meanwhile runs once."""
+    state = state_module.daemon_state
+    if state is None or state.shutting_down:
+        return False, "The daemon is shutting down."
+    trouble = ""
+    with state.sync_lock:
+        if not state.pause:
+            return True, "Nothing was paused."
+        state.pause = None
+        try:
+            pauses.save(None)
+        except OSError as e:
+            trouble = f" The file of the pause cannot be removed ({e}), so it comes back when the daemon starts again."
+    due = len(_daemon_scheduler.due())
+    said = "The pause is over." + (f" {due} job{'s' if due > 1 else ''} that {'were' if due > 1 else 'was'} due meanwhile "
+                                   f"{'run' if due > 1 else 'runs'} now." if due else "") + trouble
+    log_message(said)
+    return True, said
+
+
+def _keep_what_the_pause_holds(state):
+    """Before the plan is made anew (start, reload). A pause can also have ended while the daemon was not running."""
+    if state.pause:
+        now = datetime.now()
+        # A job that came due in the second before the pause may not have been queued any more.
+        _daemon_scheduler.keep_due(_daemon_config._config.sync_jobs, state.pause["since"] - timedelta(minutes=1),
+                                   min(now, state.pause["until"] or now))
 
 
 def preview_job(key):
@@ -549,6 +628,7 @@ def reload_config():
         # A reload is the usual moment a changed filter file first gets noticed.
         handle_filter_changes()
         _daemon_scheduler.clear_tasks()
+        _keep_what_the_pause_holds(state)
         # run_missed_jobs=False: a reload is not a restart. Re-running the missed-job scan here
         # makes editing the config start transfers -- tightening a schedule replays every
         # occurrence since the last sync. Missed jobs are caught on daemon start.

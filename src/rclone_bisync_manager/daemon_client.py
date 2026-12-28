@@ -151,6 +151,15 @@ def request_preview(job_key, timeout=660):
     return _ask_json(get_status_socket_path(), f"PREVIEW {job_key}".encode(), timeout)
 
 
+def request_pause(until=None, timeout=10):
+    """No job starts by itself any more: until that time (ISO, local), or until request_resume."""
+    return _ask_json(get_status_socket_path(), f"PAUSE {until or ''}".strip().encode(), timeout)
+
+
+def request_resume(timeout=10):
+    return _ask_json(get_status_socket_path(), b"RESUME", timeout)
+
+
 def request_run(job_key, force_bisync=False, resync=False, approved=None, looked=None, timeout=10):
     """Ask for a run. Returns {status: success|error, message: what happens now, in words}."""
     return _ask_json(get_add_sync_socket_path(), json.dumps({

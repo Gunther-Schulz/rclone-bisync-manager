@@ -16,6 +16,9 @@ class DaemonRuntimeState:
         self.shutdown_complete = False
         self.sync_queue = Queue()
         self.queued_paths = set()
+        # Those of them that the schedule has queued, not a person: a pause takes them back.
+        self.automatic = set()
+        self.pause = None       # see pause.py
         # job_key -> what the user was shown would be deleted (preview.Missing): the last look, and the
         # one that a waiting run was approved with. Both under sync_lock.
         self.previews = {}

@@ -17,7 +17,7 @@ from typing import Any
 from datetime import datetime, date
 
 from rclone_bisync_manager.logging_utils import log_error, log_message
-from rclone_bisync_manager import runs
+from rclone_bisync_manager import pause, runs
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.status_protocol import StatusResponse
 
@@ -140,6 +140,10 @@ def handle_client(conn, handlers=None, state=None, config=None, connections_lock
             })
         elif data == "STATUS":
             response = generate_status_report(s, c)
+        elif data.partition(" ")[0] in ("PAUSE", "RESUME") and "PAUSE" in handlers:
+            command, _, until = data.partition(" ")
+            good, said = handlers[command](*([until] if until else []))
+            response = json.dumps({sp.STATUS: "success" if good else "error", sp.MESSAGE: said})
         elif data.startswith("PREVIEW ") and "PREVIEW" in handlers:
             response = json.dumps({sp.STATUS: "success", **handlers["PREVIEW"](data[len("PREVIEW "):])})
         else:
@@ -206,6 +210,7 @@ def generate_status_report(state=None, config=None):
             sp.CONFIG_ERROR_MESSAGE: getattr(s, "config_error_message", None),
             sp.CURRENTLY_SYNCING: getattr(s, "currently_syncing", None),
             sp.QUEUED_PATHS: _in_turn(s),
+            sp.PAUSED: pause.as_text(getattr(s, "pause", None)),
             sp.CONFIG_CHANGED_ON_DISK: getattr(c, "config_changed_on_disk", False),
             sp.CONFIG_FILE_LOCATION: str(getattr(c, "config_file", "") or ""),
             sp.LOG_FILE_LOCATION: str(c_config.log_file_path) if c_config else None,

@@ -53,8 +53,24 @@ def test_headline():
     assert t.headline({"running": True}, [bad, ok]) == "1 job needs you" and t.headline({"running": True}, [ok]) == "All in sync"
     assert t.headline({"running": True, "queued_paths": ["a", "b"]}, [ok]) == "2 waiting"
     many = [e for e in t.menu("x", [ok] * 30) if e]
-    assert len(many) == 17 and many[13][0] == "… 18 more in the window"
+    assert len(many) == 18 and many[13][0] == "… 18 more in the window"
     assert t.headline(None, []) == "The daemon is not running"
+
+
+def test_the_pause_in_words():
+    s = {"running": True, "paused": {"since": "2026-12-27T22:00:00", "until": "2026-12-27T23:30:00"}}
+    v = t.job_view("p", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "next_run": "2026-12-27T23:00:00"}, s, NOW)
+    assert v.when == "next after the pause"
+    v = t.job_view("p", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "next_run": "2026-12-28T06:00:00"}, s, NOW)
+    assert v.when == "next tomorrow 06:00"
+    s["paused"]["until"] = None
+    v = t.job_view("p", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "next_run": "2026-12-28T06:00:00"}, s, NOW)
+    assert v.when == "next when you resume"
+    assert t.headline(s, [v]) == "Paused until you resume" and t.notice(s)[1] == ("resume",)
+    assert t.notice({**s, "config_changed_on_disk": True})[1] == ("reload", "resume")
+    assert ("Resume now", "resume", None) in t.menu("x", [v], True)
+    assert t.pause_end("hour", NOW) == "2026-12-27T23:30:00" and t.pause_end("tomorrow", NOW) == "2026-12-28T06:00:00"
+    assert t.pause_end("open", NOW) is None
 
 
 def test_missing_drive_is_read_from_fstab(tmp_path, monkeypatch):

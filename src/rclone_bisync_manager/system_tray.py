@@ -13,7 +13,8 @@ import time
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager import tray_link, tray_text
 from rclone_bisync_manager.config import get_default_config_file
-from rclone_bisync_manager.daemon_client import request_preview, request_reload, request_run, request_stop
+from rclone_bisync_manager.daemon_client import (
+    request_pause, request_preview, request_reload, request_resume, request_run, request_stop)
 from rclone_bisync_manager.logging_utils import log_message, set_config, setup_loggers
 from rclone_bisync_manager.tray_watch import DaemonWatch, open_path
 
@@ -213,7 +214,7 @@ def run(args):
             headline = tray_text.headline(status, jobs, self.watch.starting)
             self.tray.setIcon(self.icon())
             self.tray.setToolTip(headline)
-            spec = tray_text.menu(headline, jobs)
+            spec = tray_text.menu(headline, jobs, bool((status or {}).get(sp.PAUSED)))
             if spec != self.menu_spec:
                 self.menu_spec = spec
                 self._fill(self.menu, spec)
@@ -239,6 +240,9 @@ def run(args):
                     menu.addSeparator()
                     continue
                 text, action, job = entry
+                if isinstance(action, list):
+                    self._fill(menu.addMenu(text), action)
+                    continue
                 # Panels take one _ for the mark of a shortcut: by the rules all of them, GNOME's extension only the
                 # first. And Qt turns the first & into one, doubled or not.
                 gnome = "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
@@ -248,7 +252,7 @@ def run(args):
                     a.triggered.connect(lambda _=False, x=action, k=job: self.chosen(x, k))
 
         def chosen(self, action, job):
-            {"window": lambda: self.show_window(job), "all": self.sync_all, "start": self.start_daemon,
+            {"window": lambda: self.show_window(job), "pause": lambda: self.pause(job), "resume": self.resume, "all": self.sync_all, "start": self.start_daemon,
              "quit": self.quit}[action]()
 
         def _clicked(self, reason):
@@ -356,6 +360,19 @@ def run(args):
                 refused = [f"{k}: {a.get(sp.MESSAGE)}" for k, a in answers.items() if a.get(sp.STATUS) != "success"]
                 self.say(f"{len(keys) - len(refused)} of {len(keys)} jobs run now, one after another", " ".join(refused))
             self.background(work)
+
+        def pause(self, choice):
+            self.background(self._pause, lambda: request_pause(tray_text.pause_end(choice)), "Not paused")
+
+        def resume(self):
+            self.background(self._pause, request_resume, "Not resumed")
+
+        def _pause(self, request, failed):
+            answer = request()
+            good = answer.get(sp.STATUS) == "success"
+            self.say(answer.get(sp.MESSAGE) if good else failed, "" if good else answer.get(sp.MESSAGE))
+            self.watch.look()
+            self.later.emit(self.refresh)
 
         def start_daemon(self):
             if self.watch.starting or self.watch.status:

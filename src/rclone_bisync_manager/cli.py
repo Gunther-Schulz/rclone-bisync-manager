@@ -20,8 +20,10 @@ def parse_args():
     # Daemon command
     daemon_parser = subparsers.add_parser(
         'daemon', parents=[global_parser], help='Run in daemon mode')
-    daemon_parser.add_argument('action', choices=['start', 'stop', 'status', 'reload'],
-                               help='Action to perform on the daemon')
+    daemon_parser.add_argument('action', choices=['start', 'stop', 'status', 'reload', 'pause', 'resume'],
+                               help='Action to perform on the daemon. pause: no job starts by itself until resume')
+    daemon_parser.add_argument('--hours', type=float,
+                               help='With pause: go on by itself after so many hours')
 
     # Sync command
     sync_parser = subparsers.add_parser(

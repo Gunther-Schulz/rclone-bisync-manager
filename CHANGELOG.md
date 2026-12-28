@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"Bring the files back" and "Fill it from ..."** instead of a bare "Resync", which ran without a question. All of them compare first, name the files and ask; so does stopping the daemon.
 - **Notifications have a button** that opens the window at the job, while the window or the icon is running.
 - **The Log page shows the last runs of each job**: why one failed, which files were copied, updated or deleted and where, what a running sync is doing, and a search for a file by its name. "Copy this run" is for a question to somebody else. The last 20 runs per job in which something happened are kept in `~/.local/state/rclone-bisync-manager/runs/`, at most 5,000 names each. rclone is run with `-v` for that where the config does not say how much it logs; with `redirect_rclone_log_output` its log file grows faster.
+- **Pause all**, in the window, in the icon's menu and as `daemon pause [--hours N]` and `daemon resume`. A running sync finishes, what you ask for still runs, and each job that was due meanwhile runs once afterwards. It outlives a restart of the daemon.
 - **The icon has a badge**, so that no state is told by colour alone.
 
 ### Changed
@@ -57,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`daemon stop` during a transfer is not told or recorded as a failed sync** any more.
 - **A drive that was not mounted could cost files on the other side.** Its empty folder was refilled by an automatic resync; when the drive came back, its old files overwrote newer ones and new files were deleted. A job that had files is no longer resynced, and its local folder no longer made anew, while one side is empty or missing: it waits, you are told once, and it goes on by itself when the files are back. To fill an empty side on purpose, ask for the resync yourself (`sync JOB --resync JOB`, or "Fill it from ..." in the window).
 - **A resync or sync asked for while the job was running was answered OK and dropped.** It comes right after now; a resync also replaces a waiting run.
+- **More than 50 jobs due at the same time**: those beyond the 50th were dropped until their next time. They wait now.
 - **A program that connected to the daemon and said nothing blocked all requests.**
 - **A drive that went away between the question about a resync and its run** was not noticed: the files were written below the mount point. The resync looks again when it starts, and stops.
 - **After a crash of the daemon the tray stayed on "not running"**, also when it ran again, and did not offer to start it.

@@ -117,7 +117,7 @@ def window(qt, tmp_path):
     note = lambda name: lambda *a: done.append((name, *a))      # noqa: E731
     app = SimpleNamespace(window=None, watch=tray_watch.DaemonWatch(), last_status=None, config_file=lambda: "/c.yaml",
                           **{n: note(n) for n in ("act", "open", "sync_all", "start_daemon", "stop_daemon", "open_config",
-                                                  "reload", "quit", "window_closed")})
+                                                  "reload", "quit", "window_closed", "pause", "resume")})
     app.window = Window(app)
     app.window.done = done
 
@@ -198,5 +198,5 @@ def test_no_daemon_and_no_icon(window):
 
 def test_every_state_has_its_picture(qt):
     from rclone_bisync_manager.tray_icon import LOOKS, draw
-    assert set(LOOKS) == set(S) and len(set(LOOKS.values())) == 9
+    assert set(LOOKS) == set(S) and len(set(LOOKS.values())) == 10
     assert all(not draw(s, style).isNull() for s in S for style in (1, 2))

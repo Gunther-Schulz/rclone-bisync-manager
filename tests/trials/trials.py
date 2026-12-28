@@ -878,6 +878,53 @@ def runs_are_recorded(w):
 
 
 @case
+def paused_over_a_restart(w):
+    """Two jobs due every minute; paused, the daemon restarted meanwhile, resumed: each runs once, nothing before."""
+    w.job["schedule"] = "* * * * *"
+    w.cfg["sync_jobs"]["other"] = {**w.job, "local": "other", "remote": "other"}
+    for side in (f"{w.base}/other", f"{w.remote_root}/other"):
+        w.put(side, "o1", "o1", 1)
+    w.seed()
+    w.cli("sync", "other")
+
+    def ran():
+        log = f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log"
+        return {k: w.read(log).count(f"Performing sync operation for {k}.") for k in ("job", "other")}
+
+    def second(n):
+        time.sleep((n - time.time()) % 60)
+    second(20)
+    w.daemon()
+    w.cli("daemon", "pause")
+    before = ran()
+    w.want("new", w.put(w.local, "new", "made during the pause", 300))
+    second(5)
+    w.expect(ran() == before and "new" not in w.names(w.remote), "due, and nothing starts")
+    w.stop()
+    w.daemon()
+    second(15)
+    w.expect(w.status()["paused"]["until"] is None, "the pause outlives the daemon")
+    second(5)
+    w.expect(ran() == before, "due again after the restart, and nothing starts")
+    w.ask()
+    w.expect(ran()["job"] == before["job"] + 1 and "new" in w.names(w.remote), "what is asked for runs")
+    before = ran()
+    second(20)
+    w.cli("daemon", "resume")
+    w.idle()
+    time.sleep(5)
+    w.expect(ran() == {k: n + 1 for k, n in before.items()}, f"each job runs once afterwards: {before} {ran()}")
+    second(5)
+    w.idle()
+    w.expect(all(ran()[k] == before[k] + 2 for k in before), "and then by its schedule")
+    w.cli("daemon", "pause", "--hours", "0.003")
+    w.expect(w.status()["paused"]["until"], "until a time")
+    time.sleep(13)
+    w.expect(w.status()["paused"] is None, "ends by itself")
+    w.stop()
+
+
+@case
 def dry_run_option(w):
     w.cfg["rclone_options"]["dry_run"] = True
     w.put(w.remote, "f01", "f01", 1)

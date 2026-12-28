@@ -178,6 +178,14 @@ class Window(QMainWindow):
         top.addWidget(self.head, 1)
         self.sync_all = button("Sync all now", self.app.sync_all)
         top.addWidget(self.sync_all)
+        self.pause_all = QPushButton("Pause all")
+        self.pause_all.setAutoDefault(False)
+        self.pause_all.setToolTip("No job starts by itself for a while")
+        choices = QMenu(self.pause_all)
+        for choice, text in tray_text.PAUSES:
+            choices.addAction(text, lambda c=choice: self.app.pause(c))
+        self.pause_all.setMenu(choices)
+        top.addWidget(self.pause_all)
         self.jobs_box.addLayout(top)
         self.notice = QFrame()
         self.notice.setFrameShape(QFrame.Shape.StyledPanel)
@@ -186,6 +194,7 @@ class Window(QMainWindow):
         box.addWidget(self.notice_text)
         row = QHBoxLayout()
         self.notice_buttons = {
+            "resume": button("Resume now", self.app.resume),
             "start": button("Start the daemon", self.app.start_daemon),
             "config": button("Open config file", self.app.open_config),
             "reload": button("Reload config", self.app.reload)}
@@ -215,6 +224,7 @@ class Window(QMainWindow):
         for name, b in self.notice_buttons.items():
             b.setVisible(name in offered)
         self.sync_all.setVisible(bool(jobs) and not (status or {}).get(sp.SHUTTING_DOWN))
+        self.pause_all.setVisible(bool(jobs) and not any((status or {}).get(k) for k in (sp.SHUTTING_DOWN, sp.PAUSED)))
         self.no_icon.setVisible(not icon_shown)
         if list(self.cards) != [j.key for j in jobs] or afresh:
             for slot, _ in self.cards.values():     # another order: all anew, for the Tab key and screen readers

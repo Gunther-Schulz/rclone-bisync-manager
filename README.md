@@ -404,6 +404,8 @@ rclone-bisync-manager daemon start    # Start daemon (never returns on success)
 rclone-bisync-manager daemon stop     # Stop daemon via socket
 rclone-bisync-manager daemon status   # Print status from status server
 rclone-bisync-manager daemon reload   # Reload config without restart
+rclone-bisync-manager daemon pause    # No job starts by itself until "resume"; --hours 2: for two hours
+rclone-bisync-manager daemon resume   # Each job that was due meanwhile runs once
 ```
 
 ### Sync (one-off)
@@ -455,6 +457,8 @@ rclone-bisync-manager-tray [options]
 
 **What is kept of the runs:** the last 20 per job in which something happened, in `~/.local/state/rclone-bisync-manager/runs/` (runs without a change are only counted). Of one run at most 5,000 names are kept, so after a first sync of many files the search does not find each of them; the numbers are always right. A first sync of 100,000 files took 23 kB. rclone is run with `-v` for this where your config does not say how much it logs; with `quiet`, `use_json_log` or a `log_level` above `INFO` the files cannot be named.
 
+***Pause all*** (Jobs page and icon menu), for an hour, until 6 in the morning, or until you resume: no job starts by itself. A sync that is running finishes, and what you ask for (*Sync now*, `add-sync`) runs. Afterwards each job that was due meanwhile runs once. A restart of the daemon or the computer does not end the pause.
+
 *Delete them on the other side too* never uses `--force`: it allows the deletions you were shown and no others. If more files are missing when the run starts, nothing is deleted.
 
 When a job needs you, the notification has a button that opens the window at that job (libnotify 0.8 or newer).
@@ -479,6 +483,7 @@ When a job needs you, the notification has a button that opens the window at tha
 | purple | ! | the config file has an error, nothing is synced |
 | amber | ? | the config file was changed and not read again yet |
 | yellow, purple | … | starting, stopping |
+| gray | ‖ | paused, no job starts by itself |
 | gray, red | × | the daemon is not running |
 
 ---

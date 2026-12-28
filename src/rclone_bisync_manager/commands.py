@@ -5,11 +5,12 @@ import os
 import signal
 import sys
 import traceback
+from datetime import datetime, timedelta
 
 import daemon
 
 from rclone_bisync_manager.config import signal_handler
-from rclone_bisync_manager.daemon_client import request_add_sync, request_reload
+from rclone_bisync_manager.daemon_client import request_add_sync, request_pause, request_reload, request_resume
 import rclone_bisync_manager.daemon_functions as daemon_functions
 from rclone_bisync_manager.daemon_functions import daemon_main, print_daemon_status, stop_daemon
 from rclone_bisync_manager.scheduler import SyncScheduler
@@ -50,6 +51,8 @@ def run_command(args, config_obj):
             return run_daemon_status()
         if args.action == "reload":
             return run_daemon_reload(args)
+        if args.action in ("pause", "resume"):
+            return run_daemon_pause(args)
     if args.command == "sync":
         return run_sync(args, config_obj)
     if args.command == "add-sync":
@@ -140,6 +143,22 @@ def run_daemon_status():
     """Print daemon status. Returns 0."""
     print_daemon_status()
     return 0
+
+
+def run_daemon_pause(args):
+    """Pause or resume the schedule. Returns 0 on success, 1 otherwise."""
+    if args.action == "resume":
+        answer = request_resume()
+    else:
+        hours = getattr(args, "hours", None)
+        try:
+            until = (datetime.now() + timedelta(hours=hours)).isoformat(timespec="seconds") if hours is not None else None
+        except (OverflowError, ValueError):
+            print("--hours: that is no useful number.")
+            return 1
+        answer = request_pause(until)
+    print(answer.get(sp.MESSAGE))
+    return 0 if answer.get(sp.STATUS) == "success" else 1
 
 
 def run_daemon_reload(args):

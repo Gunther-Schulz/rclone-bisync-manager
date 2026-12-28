@@ -78,6 +78,21 @@ class SyncScheduler:
             except (ValueError, TypeError):
                 continue  # Invalid schedule: leave it to schedule_tasks to skip
 
+    def keep_due(self, sync_jobs: Dict[str, Any], since: datetime, until: datetime):
+        """Before the plan is made anew during a pause: jobs that were due in it stay due. A new job has no planned
+        time yet, so it does not start by being added."""
+        planned = get_sync_state_store().sync_state.next_run_times
+        for key, job in sync_jobs.items():
+            at = planned.get(key)
+            if (getattr(job, "active", True) and str(getattr(job, "schedule", None) or "").strip()
+                    and isinstance(at, datetime) and since <= at <= until):
+                self.schedule_task(key, at)
+
+    def due(self) -> List[str]:
+        with self._lock:
+            now = datetime.now()
+            return [t.path_key for t in self.tasks if t.scheduled_time <= now]
+
     def schedule_task(self, path_key: str, scheduled_time: datetime):
         with self._lock:
             if path_key in self.task_map:
