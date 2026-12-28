@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A resync says what it will do before you say yes**: why it is needed, which files differ (with the dates and sizes of both versions) and which version stays, which files come back, and a choice of the side that wins. The names come from a dry run of rclone. A job that needs a resync says so and why, instead of "Failed" or "Not synced yet"; afterwards the notification and the Log page tell why there was one and what came back. A choice holds until the resync has come through, also when it is cut off.
 - **Where the remote keeps no file times** (WebDAV with `vendor = other`), a resync that nobody asked for waits for your choice if files differ. It used to take the remote's version, newer or not.
 - **Files that are there in two versions** (both sides had changed them) are named at their job until one of the two is gone.
-- **The icon has a badge**, so that no state is told by colour alone.
+- **The icon is drawn for the size of a top bar**: larger, bolder arrows, and a sign in the middle where something is held or needs you.
 
 ### Changed
 

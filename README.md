@@ -507,16 +507,20 @@ When a job needs you, the notification has a button that opens the window at tha
 
 ### The icon
 
-| Colour | Badge | Meaning |
+A sign stands in the middle only where something is held or needs you.
+
+| Colour | Sign | Meaning |
 |---|---|---|
 | green | none | running, nothing to do for you |
-| blue | ▶ | a sync is running |
+| blue | none | a sync is running |
+| yellow, purple | none | starting, stopping |
 | red | ! | a job needs you |
 | purple | ! | the config file has an error, nothing is synced |
 | amber | ? | the config file was changed and not read again yet |
-| yellow, purple | … | starting, stopping |
 | gray | ‖ | paused, no job starts by itself |
 | gray, red | × | the daemon is not running |
+
+The tooltip and the menu say the state in words.
 
 ---
 

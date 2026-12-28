@@ -1,55 +1,95 @@
-"""The icon: the program's arrows in the colour of the state, and a badge, so that no state is told by colour alone."""
+"""The icon: arrows in the colour of the state. A mark is added only where the person should look or something is held.
+A top bar draws it 16 to 22 pixels high, so every size is drawn for itself and nothing is finer than about 2 pixels there."""
 
-from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtSvg import QSvgRenderer
+import math
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 from rclone_bisync_manager.status_protocol import DaemonState as S
 
-SIZE = 64
-LOOKS = {       # state: (colour, badge)
-    S.INITIAL: ("#ffeb3b", "…"), S.STARTING: ("#ffeb3b", "…"), S.RUNNING: ("#4caf50", ""),
-    S.SYNCING: ("#2196f3", "▶"), S.SHUTTING_DOWN: ("#9c27b0", "…"), S.SYNC_ISSUES: ("#f44336", "!"),
-    S.CONFIG_INVALID: ("#f44336", "!"), S.CONFIG_CHANGED: ("#ffc107", "?"), S.LIMBO: ("#9c27b0", "!"),
+SIZES = (16, 20, 22, 24, 32, 44, 48, 64)
+LOOKS = {       # state: (colour, mark)
+    S.INITIAL: ("#ffeb3b", ""), S.STARTING: ("#ffeb3b", ""), S.RUNNING: ("#4caf50", ""),
+    S.SYNCING: ("#2196f3", ""), S.SHUTTING_DOWN: ("#b84fce", ""), S.SYNC_ISSUES: ("#f44336", "!"),
+    S.CONFIG_INVALID: ("#f44336", "!"), S.CONFIG_CHANGED: ("#ffc107", "?"), S.LIMBO: ("#b84fce", "!"),
     S.PAUSED: ("#9e9e9e", "‖"), S.OFFLINE: ("#9e9e9e", "×"), S.FAILED: ("#f44336", "×"),
 }
-SVG = {1: """<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-<path d="M505.6 57.6a20.906667 20.906667 0 0 1 6.4 15.36V170.666667a341.333333 341.333333 0 0 1 295.253333 512 22.186667 22.186667 0 0 1-15.786666 10.24 21.333333 21.333333 0 0 1-17.92-5.973334l-31.146667-31.146666a21.333333 21.333333 0 0 1-3.84-25.173334A253.44 253.44 0 0 0 768 512a256 256 0 0 0-256-256v100.693333a20.906667 20.906667 0 0 1-6.4 15.36l-8.533333 8.533334a21.333333 21.333333 0 0 1-30.293334 0L315.733333 229.973333a21.76 21.76 0 0 1 0-30.293333l151.04-150.613333a21.333333 21.333333 0 0 1 30.293334 0z m51.626667 585.813333a21.333333 21.333333 0 0 0-30.293334 0l-8.533333 8.533334a20.906667 20.906667 0 0 0-6.4 15.36V768a256 256 0 0 1-256-256 248.746667 248.746667 0 0 1 29.866667-119.04 21.76 21.76 0 0 0-3.84-25.173333l-31.573334-31.573334a21.333333 21.333333 0 0 0-17.92-5.973333 22.186667 22.186667 0 0 0-15.786666 11.093333A341.333333 341.333333 0 0 0 512 853.333333v97.706667a20.906667 20.906667 0 0 0 6.4 15.36l8.533333 8.533333a21.333333 21.333333 0 0 0 30.293334 0l151.04-150.613333a21.76 21.76 0 0 0 0-30.293333z"
-fill="{color}" stroke="{color}" stroke-width="{thickness}" stroke-linejoin="round" stroke-linecap="round"/>
-</svg>""",
-       2: """<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-<path d="M917.333 394.667H106.667a32 32 0 0 1 0-64h810.666a32 32 0 0 1 0 64z m0 298.666H106.667a32 32 0 0 1 0-64h810.666a32 32 0 0 1 0 64z" fill="none" stroke="{color}" stroke-width="{thickness}" stroke-linecap="round"/>
-<path d="M106.667 394.667a32 32 0 0 1-22.614-54.614l241.28-241.28A32 32 0 0 1 370.56 144L129.28 385.28a32 32 0 0 1-22.613 9.387z m569.386 539.946A32 32 0 0 1 653.44 880l241.28-241.28a32 32 0 1 1 45.227 45.227l-241.28 241.28a32 32 0 0 1-22.614 9.386z" fill="none" stroke="{color}" stroke-width="{thickness}" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>"""}
+
+
+def _ring(p, colour, width, head):
+    """Two arrows in a circle that fills the picture; the heads point into the corners, where there is room."""
+    r = 7.9 - width / 2
+    p.setPen(QPen(colour, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for turn in (0, 180):
+        # Degrees run against the clock, from the right; the arrow runs with the clock into its head.
+        p.drawArc(QRectF(8 - r, 8 - r, 2 * r, 2 * r), (52 + turn) * 16, 124 * 16)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(colour)
+    for turn in (0, 180):
+        a = math.radians(54 + turn)
+        out, along = QPointF(math.cos(a), -math.sin(a)), QPointF(math.sin(a), math.cos(a))
+        c = QPointF(8, 8) + out * r
+        p.drawPolygon(QPolygonF([c + out * head, c - out * head, c + along * 4.8 - out * .5]))
+
+
+def _lines(p, colour, width, head):
+    """The other style: an arrow to the left above one to the right."""
+    p.setBrush(colour)
+    for y, tip, way in ((4.4, .2, 1), (11.6, 15.8, -1)):
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(tip, y), QPointF(tip + way * 5, y - head - .9), QPointF(tip + way * 5, y + head + .9)]))
+        p.drawRect(QRectF(QPointF(tip + way * 4.5, y - width / 2), QPointF(16 - tip, y + width / 2)).normalized())
+
+
+def _mark(p, mark, colour):
+    """In the middle, about 6 of 16 wide."""
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(colour)
+    if mark == "!":
+        p.drawRect(QRectF(7, 4, 2, 5))
+        p.drawRect(QRectF(7, 10, 2, 2))
+    elif mark == "‖":
+        p.drawRect(QRectF(5, 5, 2, 6))
+        p.drawRect(QRectF(9, 5, 2, 6))
+    elif mark == "×":
+        p.setPen(QPen(colour, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+        p.drawLine(QPointF(5.4, 5.4), QPointF(10.6, 10.6))
+        p.drawLine(QPointF(5.4, 10.6), QPointF(10.6, 5.4))
+    elif mark == "?":
+        path = QPainterPath(QPointF(5.8, 6.2))
+        path.cubicTo(5.8, 4.2, 10.2, 4.2, 10.2, 6.3)
+        path.cubicTo(10.2, 7.8, 8, 7.6, 8, 9.3)
+        p.setPen(QPen(colour, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        p.fillRect(QRectF(7, 10.2, 2, 1.8), colour)
+
+
+def picture(state, size, style=1, thickness=40):
+    colour, mark = LOOKS.get(state, LOOKS[S.OFFLINE])
+    colour = QColor(colour)
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pixmap)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(size / 16, size / 16)
+    width = min(max((1.3 if mark else 1.9) + thickness / 40, 1), 3.5)       # room for the mark in the middle
+    (_ring if style == 1 else _lines)(p, colour, width, 2.6 if mark else 3.3)
+    if mark and style != 1:         # no hole in the middle: one is made
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(Qt.GlobalColor.black)
+        p.drawEllipse(QRectF(2.8, 2.8, 10.4, 10.4))
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    _mark(p, mark, colour)
+    p.end()
+    return pixmap
 
 
 def draw(state, style=1, thickness=40):
-    colour, badge = LOOKS.get(state, LOOKS[S.OFFLINE])
-    picture = QPixmap(SIZE, SIZE)
-    picture.fill(Qt.GlobalColor.transparent)
-    p = QPainter(picture)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    QSvgRenderer(QByteArray(SVG[style].format(color=colour, thickness=thickness).encode())).render(p, QRectF(0, 0, SIZE, SIZE))
-    if badge:
-        spot = QRectF(SIZE * .44, SIZE * .44, SIZE * .54, SIZE * .54)
-        p.setPen(QPen(QColor("#202020"), 3))
-        p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(spot)
-        if badge == "▶":
-            c = spot.center()
-            p.setBrush(QColor("#202020"))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawPolygon([QPointF(c.x() - 6, c.y() - 9), QPointF(c.x() - 6, c.y() + 9), QPointF(c.x() + 10, c.y())])
-        elif badge == "‖":
-            c = spot.center()
-            p.setPen(Qt.PenStyle.NoPen)
-            for x in (-8, 2):
-                p.fillRect(QRectF(c.x() + x, c.y() - 9, 6, 18), QColor("#202020"))
-        else:
-            font = QFont()
-            font.setPixelSize(int(SIZE * .5))
-            font.setBold(True)
-            p.setFont(font)
-            p.drawText(spot, Qt.AlignmentFlag.AlignCenter, badge)
-    p.end()
-    return QIcon(picture)
+    icon = QIcon()
+    for size in SIZES:
+        icon.addPixmap(picture(state, size, style, thickness))
+    return icon
