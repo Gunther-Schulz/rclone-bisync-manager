@@ -206,6 +206,16 @@ class Window(QMainWindow):
         row.addStretch()
         box.addLayout(row)
         self.jobs_box.addWidget(self.notice)
+        self.at_login_hint = QFrame()
+        self.at_login_hint.setFrameShape(QFrame.Shape.StyledPanel)
+        box = QVBoxLayout(self.at_login_hint)
+        box.addWidget(label("After a restart of the computer nothing is synced until you open this program: it does not start at login."))
+        row = QHBoxLayout()
+        row.addWidget(button("Start at login", lambda: self.at_login.setChecked(True)))
+        row.addWidget(button("Leave it so", self._leave_it_so))
+        row.addStretch()
+        box.addLayout(row)
+        self.jobs_box.addWidget(self.at_login_hint)
         self.jobs_box.addStretch()
         self.no_icon = label("This desktop shows no tray icon, so closing the window ends this program. The daemon goes on "
                              "syncing. On GNOME the extension \"AppIndicator and KStatusNotifierItem Support\" "
@@ -229,13 +239,14 @@ class Window(QMainWindow):
         self.sync_all.setVisible(bool(jobs) and not (status or {}).get(sp.SHUTTING_DOWN))
         self.pause_all.setVisible(bool(jobs) and not any((status or {}).get(k) for k in (sp.SHUTTING_DOWN, sp.PAUSED)))
         self.no_icon.setVisible(not icon_shown)
+        self.at_login_hint.setVisible(bool(jobs) and autostart.to_ask())
         if list(self.cards) != [j.key for j in jobs] or afresh:
             for slot, _ in self.cards.values():     # another order: all anew, for the Tab key and screen readers
                 self.jobs_box.removeWidget(slot)
                 slot.hide()
                 slot.deleteLater()
             self.cards = {}
-            for place, job in enumerate(jobs, 2):       # after the head and the notice
+            for place, job in enumerate(jobs, 3):       # after the head, the notice and the hint
                 slot = QWidget()
                 QVBoxLayout(slot).setContentsMargins(0, 0, 0, 0)
                 self.jobs_box.insertWidget(place, slot)
@@ -261,6 +272,14 @@ class Window(QMainWindow):
         self._show_program(watch, icon_shown)
         self.read_log()
         QTimer.singleShot(0, self._smallest)
+
+    def _leave_it_so(self):
+        try:
+            autostart.decline()
+        except OSError as e:
+            return self.app.say("That could not be saved", str(e))
+        self.at_login_hint.hide()
+        self.statusBar().showMessage("It can be switched on on the Program page.", 10000)
 
     def _smallest(self):
         """No narrower than the cards: their buttons are not to be cut off."""
@@ -588,6 +607,8 @@ class Window(QMainWindow):
             view.setTabChangesFocus(True)
             view.setMinimumHeight(min(10, len(names) + 1) * em * 5 // 4)
             box.addWidget(view, 1)
+            if question.compare:
+                self._offer_both_versions(question.compare, view, box)
         else:
             box.addStretch()
         row = QHBoxLayout()
@@ -629,6 +650,24 @@ class Window(QMainWindow):
             + edge.top() + edge.bottom()
         d.resize(wide, min(need, room - em * 6))
         d.open()
+
+    def _offer_both_versions(self, files, view, box):
+        """Of the file at the cursor, else of the first one."""
+        def at_cursor():
+            block = view.textCursor().block()
+            while block.isValid():
+                if block.text().strip() in files["names"]:
+                    return block.text().strip()
+                block = block.previous()
+            return files["names"][0]
+        both = button("", lambda: self.app.open_versions(files, at_cursor()), "The one of the other side is fetched as a copy, for looking at only")
+        show = lambda: both.setText(f"Open both versions of {tray_text.shorten(at_cursor())}".replace("&", "&&"))       # noqa: E731
+        view.cursorPositionChanged.connect(show)
+        show()
+        row = QHBoxLayout()
+        row.addWidget(both)
+        row.addWidget(label("Click on another file in the list to choose it.", dim=True), 1)
+        box.addLayout(row)
 
     def closeEvent(self, event):
         event.ignore()

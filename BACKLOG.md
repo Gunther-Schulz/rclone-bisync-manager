@@ -2,7 +2,11 @@
 
 ## Development
 
-- [ ] **Idea: `--backup-dir2` on ordinary runs too**, so that no file a bisync deletes or overwrites is gone. Against it: every normal change and deletion would pile up a copy that nobody removes (a rule for removing them would be needed, which is a new way to lose files), it covers the local side only, and rclone does not back up a file that a size filter hides from it, which is the case it was thought for.
+- [ ] **A form in the window to add, change and remove a folder.** The one place where a fresh user was stuck without a text editor.
+- [ ] **Keep what an ordinary sync deletes or overwrites** (`--backup-dir1/2`), decided, as a version of its own. Here in `.rclone-bisync-backups/<job>/<time>/`, on the other side beside the job's folder in `.rclone-bisync-kept/<job>/<time>/`, never inside a folder that a job syncs; where there is no such place the sync runs as today and the window says so. On, with one switch to turn it off. Only the person empties it; the window shows number and size, and brings files back. Tried with rclone 1.76.1: works for a local folder and SFTP; refused where the job is the whole remote. A folder inside the job broke the job. Open: WebDAV, S3, crypt; trials with deletions, conflicts, kills and a full disk.
+- [ ] **"Keep this one"** for a file that is there in two versions.
+- [ ] **Pause one folder**, not only all.
+- [ ] **Sync soon after a save**, not only at the planned time.
 
 - [ ] **Postponed:** Implement separate filter files per job.
 - [x] **False ERROR on every shutdown** (fixed in 0.4.0b5): `Error handling client request: [Errno 9] Bad file descriptor` after every "Daemon shutdown complete" — the server's cleanup closed connections a `handle_client` thread was still answering (reproduced by `test_shutdown_during_a_request_logs_no_error`). Shutdown now drains in-flight requests up to 2 s, then shuts connections down instead of closing them; an OSError during shutdown is INFO.

@@ -16,7 +16,7 @@ def deletions(w, *before):
     for i in range(1, 6): os.remove(f"{w.local}/f{i:02}")
     w.cli("sync"); told = w.read(NOTE)[len(n):]
     print("  remote now:", w.names(w.remote)); print("  told:", told)
-    w.expect("many files deleted" in told or "deleted" in told, "5 of 11 files deleted on the remote: told")
+    w.expect("files deleted" in told or "deleted" in told, "5 of 11 files deleted on the remote: told")
 
 @case
 def ctl(w): w.seed(); deletions(w)

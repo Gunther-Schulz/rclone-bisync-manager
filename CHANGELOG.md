@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **"In sync" says as of when**, and beside it stands what a run of the last day deleted, a planned run that was missed while the program was off, and files in two versions. The icon has a sign of its own (three dots) while a job waits for its next try or was never synced, instead of the plain arrows.
+- **A job that waits for its next try** keeps that over a restart of the program.
+- **A cloud name that rclone does not know** is called that, with the names there are, instead of "the next run tries again".
+- **Filling an empty folder** names the files that will come, where the question showed an error of rclone's.
+- **A resync after every file was changed** says why it is offered, shows the seconds where both dates are close, and opens both versions of a file.
+- **Plain words:** rclone's own lines are in the log and no longer in the window and the notifications where ours say the same. A stop because of many deletions is not called a failure, and a finished resync says that both sides are the same again.
+- The notification about deleted files no longer sounds as if *Pause all* brought them back.
+- **Nothing starts the program at login:** the window says so once and offers it.
+- *Open config file* says that it opens the file and what to do next, and when no program does.
 - **"Log in again…"** where the login to a cloud has run out: rclone opens the browser, and only the new token is written into `rclone.conf`, with a copy of the file kept beside it.
 - **The other side was not to be reached:** the job is tried again after 5, 15 and 60 minutes instead of at its next planned time, and a notification comes only when the last try fails too.
 - **"Stop this run…"** where nothing has moved for minutes; the other jobs then go on.

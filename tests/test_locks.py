@@ -123,7 +123,7 @@ def card(state, **more):
 def test_the_window_says_what_is_true_now():
     status, job = card("running")
     assert job.state == "queue" and "still working" in job.title and not job.actions
-    assert sp.status_to_display_state(status) == sp.DaemonState.RUNNING
+    assert sp.status_to_display_state(status) == sp.DaemonState.WAITING
     assert tray_text.unlock_question("j", status).yes == ""
     assert "by itself in a moment" in card("gone")[1].text and "when you resume" in card("dead", paused={"until": None})[1].text
     status, job = card("unknown")

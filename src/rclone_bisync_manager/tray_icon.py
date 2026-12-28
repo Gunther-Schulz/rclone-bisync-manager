@@ -12,7 +12,7 @@ SIZES = (16, 20, 22, 24, 32, 44, 48, 64)
 LOOKS = {       # state: (colour, mark)
     S.INITIAL: ("#ffeb3b", ""), S.STARTING: ("#ffeb3b", ""), S.RUNNING: ("#4caf50", ""),
     S.SYNCING: ("#2196f3", ""), S.SHUTTING_DOWN: ("#b84fce", ""), S.SYNC_ISSUES: ("#f44336", "!"),
-    S.CONFIG_INVALID: ("#f44336", "!"), S.CONFIG_CHANGED: ("#ffc107", "?"), S.LIMBO: ("#b84fce", "!"),
+    S.CONFIG_INVALID: ("#f44336", "!"), S.CONFIG_CHANGED: ("#ffc107", "?"), S.WAITING: ("#ffc107", "…"), S.LIMBO: ("#b84fce", "!"),
     S.PAUSED: ("#9e9e9e", "‖"), S.OFFLINE: ("#9e9e9e", "×"), S.FAILED: ("#f44336", "×"),
 }
 
@@ -50,6 +50,9 @@ def _mark(p, mark, colour):
     if mark == "!":
         p.drawRect(QRectF(7, 4, 2, 5))
         p.drawRect(QRectF(7, 10, 2, 2))
+    elif mark == "…":
+        for x in (4, 7, 10):
+            p.drawRect(QRectF(x, 7, 2, 2))
     elif mark == "‖":
         p.drawRect(QRectF(5, 5, 2, 6))
         p.drawRect(QRectF(9, 5, 2, 6))

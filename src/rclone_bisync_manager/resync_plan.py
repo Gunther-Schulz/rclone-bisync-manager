@@ -8,6 +8,7 @@ import tempfile
 from datetime import datetime
 
 from rclone_bisync_manager.exceptions import SyncError
+from rclone_bisync_manager.reasons import cause, first_error, plain
 from rclone_bisync_manager.resync_backup import list_entries, option_args, printable, without_filters, _for_copy, _same_name
 
 NAMES = 1000        # so many names at most go to the window; the numbers are always the whole
@@ -23,6 +24,10 @@ _NOT_HERE = {"dry_run", "force", "workdir", "log_level", "quiet", "verbose", "us
 
 def make(remote, local, options, here, there, run, default_mode):
     """`here`, `there`: the names on this computer and on the other side. Raises SyncError."""
+    if not here or not there:       # nothing can differ; and rclone breaks off at a folder that is not there
+        local, remote = sorted(map(printable, there)), sorted(map(printable, here))
+        return {"mode": str(options.get("resync_mode") or default_mode), "by": None, "no_date": None, "differ": [], "differ_count": 0,
+                "to_local": local[:NAMES], "to_local_count": len(local), "to_remote": remote[:NAMES], "to_remote_count": len(remote)}
     wanted = str(options.get("resync_mode") or default_mode)
     asked = wanted if wanted not in ("path1", "path2", "none") else default_mode
     with tempfile.TemporaryDirectory(prefix="rclone-bisync-look-") as folder:
@@ -31,8 +36,7 @@ def make(remote, local, options, here, there, run, default_mode):
                       *option_args({k: v for k, v in options.items() if k not in _NOT_HERE})])
     said = _ANSI.sub("", (result.stderr or "") + (result.stdout or ""))
     if result.returncode not in (0, 9):
-        lines = [x.strip() for x in said.splitlines() if x.strip()]
-        raise SyncError(f"rclone could not say what it would do: {lines[-1] if lines else result.returncode}")
+        raise SyncError(f"rclone could not say what it would do. {plain(cause(said) or first_error(said))}")
     if "Resync is copying files to" not in said:
         raise SyncError("rclone did not say what it would do")
     copies = read(said)

@@ -7,7 +7,8 @@ import re
 CHOICE = "waits for your choice"
 KINDS = (
     ("choice", CHOICE),
-    ("deletions", "than max_delete allows"),
+    ("deletions", "more than one run may delete"),
+    ("deletions", "than max_delete allows"),        # recorded by an older version
     ("lock", "rclone's lock says that a"),
     ("empty", "but this job had files there"),
     ("base", "(local_base_path) is not there"),
@@ -17,6 +18,7 @@ KINDS = (
     ("stopped", "You stopped this run"),
     ("all_changed", "Every file was changed"),
     ("record", "rclone's record of the last sync is damaged"),
+    ("no_remote", "There is no cloud or server called"),
     ("full", "There is no space left"),
     ("login", "refuses the login"),
     ("password", "rclone's own config file is encrypted"),
@@ -24,10 +26,14 @@ KINDS = (
     ("server", "did not answer as it should"),
 )
 # These say why a run failed, not what to do about the job: a resync that is owed stays owed beside them.
-PASSING = ("other", "stopped", "full", "login", "password", "network", "server")
+PASSING = ("other", "stopped", "no_remote", "full", "login", "password", "network", "server")
+
+# No later run mends these by itself.
+BY_HAND = ("no_remote", "login", "password")
 
 # What rclone and the servers say, in the order in which it counts.
 _SAID = (
+    ("no_remote", r"didn't find section in config file"),
     ("password", r"decrypt configuration|unable to decrypt|RCLONE_CONFIG_PASS|config(?:uration)? password"),
     ("remote_full", r"insufficient storage|quota ?exceeded|quotaExceeded|not enough (?:quota|space)|507 "),
     ("full", r"no space left on device|disk quota exceeded"),
@@ -62,6 +68,9 @@ def cause(output):
         if line is None:
             continue
         said = f'rclone says: "{first_error(line)}"'
+        if kind == "no_remote":
+            name = re.search(r'section in config file \("?([^")]*)', line)
+            return no_remote(name[1] if name else "") + f" {said}"
         if kind == "full":
             path = re.search(r"(/[^:]*): (?:no space left|disk quota)", line)
             return no_space(path[1] if path else None) + f" {said}"
@@ -70,9 +79,24 @@ def cause(output):
             "login": "The other side refuses the login: a password or a permission was changed, or the login has run out.",
             "password": "rclone's own config file is encrypted, and rclone was not given its password.",
             "network": "The other side cannot be reached. Is the network away?",
-            "server": "The other side did not answer as it should. The next run tries again.",
+            "server": "The other side did not answer as it should.",
         }[kind] + f" {said}"
     return None
+
+
+def no_remote(name):
+    from rclone_bisync_manager.config import get_config
+    from rclone_bisync_manager import relogin
+    options = getattr(getattr(get_config(), "_config", None), "rclone_options", None) or {}
+    known = relogin.remotes(relogin.conf_path(options.get("config")))
+    return (f"There is no cloud or server called \"{name}\" in rclone's settings. "
+            + ("" if known is None else f"There {'is' if len(known) == 1 else 'are'}: {', '.join(known)}. " if known else "None is set up there yet. ")
+            + "Correct rclone_remote in the config file" + (", or set it up in a terminal with: rclone config." if known is not None else "."))
+
+
+def plain(message):
+    """Without rclone's own words, where ours say the same: those are for the log."""
+    return message if kind_of(message) == "other" else re.sub(r' rclone says: ".*"\.?', "", message or "", flags=re.S)
 
 
 def no_space(path=None, places=()):
@@ -109,8 +133,8 @@ def describe(error, local):
 def gone(message):
     """For kind `deletions`: (number, of how many, "local" or "remote" or None), or None if the message has no numbers."""
     found = re.search(r"(\d+) of (\d+)\)", message or "")
-    side = "local" if "deleted on this computer" in (message or "") else "remote" if "deleted on the remote" in (
-        message or "") else None
+    side = next((side for side, words in (("local", "on this computer"), ("remote", "on the remote"))
+                 if re.search(f"(?:gone|deleted) {words}", message or "")), None)
     return (int(found[1]), int(found[2]), side) if found else None
 
 

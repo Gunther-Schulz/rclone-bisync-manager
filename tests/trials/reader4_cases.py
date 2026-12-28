@@ -85,7 +85,7 @@ def dot_new(w):
     w.cfg["sync_jobs"]["foto"] = {**w.job, "local": "b", "remote": "b"}; w.put(f"{w.remote_root}/b", "p1", "p1", 1)
     w.cli("sync", "foto"); print("  folders", glob.glob(f"{C(w)}/rclone/bisync/rclone-bisync-manager/*/*"))
     os.remove(f"{w.local}/f03"); w.both_changed(); w.cli("sync", "foto.new"); w.cli("sync", "foto.new")
-    w.expect("f03" not in w.names(w.remote), "the deletion is carried over"); w.expect("Resync of foto.new" not in w.read(NOTE).split("foto:")[-1], "no resync")
+    w.expect("f03" not in w.names(w.remote), "the deletion is carried over"); w.expect("foto.new: both sides are the same again" not in w.read(NOTE).split("foto:")[-1], "no resync")
 @case
 def down_up(w):
     """new version, back to 0.4.0b5, new version again; a file deleted and restored with its time in between"""

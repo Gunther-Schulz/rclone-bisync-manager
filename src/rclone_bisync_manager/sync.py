@@ -15,7 +15,7 @@ from rclone_bisync_manager.subprocess_executor import (
 from rclone_bisync_manager.config import crossing_filters, options_for
 from rclone_bisync_manager import locks, runs, tray_link
 from rclone_bisync_manager.exceptions import SyncError
-from rclone_bisync_manager.reasons import cause, describe, first_error, kind_of, no_space
+from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain
 from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
@@ -148,6 +148,14 @@ HOLD = set()
 STOP_ASKED = set()
 
 
+SHORT = {       # the title of a notification
+    "deletions": "many files are gone", "lock": "an earlier run may still be at work", "empty": "a side is empty or away",
+    "base": "the base folder is away", "choice": "choose which version stays", "all_changed": "every file was changed",
+    "record": "needs a resync", "full": "a disk is full", "no_remote": "its cloud is not set up", "login": "the login is refused",
+    "password": "rclone's config is encrypted", "network": "the other side cannot be reached", "server": "the other side has a problem",
+}
+
+
 def tell_once(key, title, body):
     SAID.add(key)
     body = body.split(" The lock file is ")[0]      # the window needs the path, the user does not
@@ -157,6 +165,12 @@ def tell_once(key, title, body):
     if key in HOLD and kind_of(body) in ("network", "server"):
         log_message(f"{title} -- {body} (not shown yet: it is tried again soon)", logging.WARNING)
         return
+    kind = kind_of(body)
+    if title.endswith((": failed", ": waiting")) and kind in SHORT:
+        title = f"{key}: {SHORT[kind]}"
+    if plain(body) != body:
+        log_message(f"{title} -- {body}", logging.WARNING)
+        body = plain(body)
     # Numbers aside: rclone's words hold times, ports and process ids that differ at every run.
     same = re.sub(r"\d+", "#", f"{title} {body}")
     if TOLD.get(key) == same:
@@ -199,8 +213,8 @@ def explain(output):
         found = re.search(r"too many deletes \(([^)]*)\)", text)
         side = re.search(r"too many deletes .*? on Path([12])", text)
         where = {"1": "on the remote", "2": "on this computer"}[side[1]] if side else "on one side"
-        return (f"More files were deleted {where} than max_delete allows{f' ({found[1]})' if found else ''}, "
-                f"so nothing was deleted on the other side and the job stands still. The window shows the files "
+        return (f"Many files are gone {where}{f' ({found[1]})' if found else ''}, more than one run may delete. "
+                f"So nothing was deleted on the other side, and the job waits for you. The window shows the files "
                 f"and asks what to do.")
     if "all files were changed" in text:
         return ("Every file was changed on one side since the last sync, or got another date. rclone stops then, in case a wrong folder is "
@@ -589,7 +603,7 @@ def check_approved(key, remote_path, local_path, context):
     more = now.beyond(context.approved)
     if more:
         msg = (f"Nothing was deleted: {len(more)} more file(s) are missing now than when you were asked "
-               f"({_some(more)}). More files were deleted on one side than max_delete allows. Look at it again.")
+               f"({_some(more)}). That is more than one run may delete. Look at it again.")
         tell_once(key, f"Sync of {key}: waiting", msg)
         raise SyncError(msg)
     context.approved_percent = now.percent()
@@ -650,10 +664,11 @@ def report_deletions(key, watch, approved=False):
                         logging.WARNING)
             parts.append(f"{len(names)} file(s) were gone {gone} and are now deleted on {side} too: {_some(names)}.")
     if approved:
-        notify_user(f"Sync of {key}: deleted as you said", " ".join(parts))
+        notify_user(f"{key}: deleted as you said", " ".join(parts))
         return
-    notify_user(f"Sync of {key}: many files deleted", " ".join(parts) + " The Log page names them all. If this was "
-                "not you (a drive that is only partly there?), press Pause all before the next run.", key)
+    notify_user(f"{key}: {len(found[0]) + len(found[1])} files deleted", " ".join(parts) + " The Log page names them all. This program keeps no "
+                "copy; many clouds have a trash of their own. If this was not you, a drive may be only partly there: Pause all keeps further "
+                "runs from deleting more.", key)
 
 
 def run_output(result, context, start):
@@ -793,7 +808,7 @@ def resync(key, remote_path, local_path, context):
 
 
 def cannot_look(key, error):
-    msg = f"Not started, nothing was changed: {error}. The next run tries again."
+    msg = f"Not started, nothing was changed: {str(error).rstrip('.')}." + ("" if kind_of(str(error)) in BY_HAND else " The next run tries again.")
     tell_once(key, f"Resync of {key}: waiting", msg)
     raise SyncError(msg)
 
@@ -894,10 +909,11 @@ def _brought_back(context):
     except Exception:
         return plain
     here, there = counts.get("new local", 0), counts.get("new remote", 0)
+    said = " and ".join(f"{n} file{'' if n == 1 else 's'} to {place}" for n, place in ((here, "this computer"), (there, "the other side")) if n)
     if not here and not there:
         return "No file was missing on either of them."
-    return (f"Files that were on one side only were copied to the other: {here} to this computer, {there} to the remote. "
-            f"One that had been deleted or renamed since the last sync is back under its old name; the Log page names them.")
+    return (f"What was on one side only was copied: {said}. "
+            f"A file that had been deleted or renamed since the last sync is back under its old name; the Log page names them.")
 
 
 def put_away_earlier(root):
@@ -944,13 +960,13 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
     for folder in earlier:
         parts.append(f"An earlier resync was cut off; versions of the remote that it had saved are in {folder}: "
                      + _some(files_in(folder)))
-    title, body = f"Resync of {key}: {sync_result}", " ".join(parts)
+    title, body = f"{key}: both sides are the same again" if sync_result == "COMPLETED" else f"Resync of {key}: failed", " ".join(parts)
     recorder = getattr(context, "recorder", None)
     if recorder is not None and getattr(recorder, "resync", None):
         remote_kept = os.path.join(root_of_copies, f"{stamp}-remote") if (root_of_copies := os.path.dirname(copies or "")) else None
         recorder.resync["kept"] = [p for p in (backup if replaced else None, remote_kept, *earlier) if p and os.path.isdir(p)]
     if sync_result == "COMPLETED":
-        body = " ".join([f"Both sides are the same now. {_brought_back(context)}",
+        body = " ".join([f"The resync is done. {_brought_back(context)}",
                          body or "No file was replaced."])
         if parts or context.force_resync or not first:
             notify_user(title, body)

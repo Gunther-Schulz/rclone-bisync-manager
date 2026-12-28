@@ -136,14 +136,14 @@ def force_options(w):
     w.sync(); w.expect(len(w.names(w.remote)) == before, "sync: the deletion guard holds"); w.expect("`force_operation` in the config does nothing" in w.printed, "said")
     w.daemon(); w.ask(); w.expect(len(w.names(w.remote)) == before, "daemon: the deletion guard holds"); w.stop()
     del w.job["force_operation"]; w.job["force_resync"] = True
-    n = notes(w).count("Resync of job"); w.sync(); w.daemon(); w.ask(); w.stop()
-    w.expect(w.read("/t/notify.log").count("Resync of job") == n, "no resync"); w.expect("`force_resync` in the config does nothing" in w.printed, "said")
+    n = notes(w).count("job: both sides are the same again"); w.sync(); w.daemon(); w.ask(); w.stop()
+    w.expect(w.read("/t/notify.log").count("job: both sides are the same again") == n, "no resync"); w.expect("`force_resync` in the config does nothing" in w.printed, "said")
 
 @case
 def advice_resync(w):
     """the program's own advice: `sync JOB --resync`"""
-    w.seed(); n = w.read("/t/notify.log").count("Resync of"); p = w.sync("--resync")
-    w.expect(w.read("/t/notify.log").count("Resync of") > n or p.returncode, "`sync job --resync` resyncs or refuses")
+    w.seed(); n = w.read("/t/notify.log").count("both sides are the same again"); p = w.sync("--resync")
+    w.expect(w.read("/t/notify.log").count("both sides are the same again") > n or p.returncode, "`sync job --resync` resyncs or refuses")
 
 # ---------- stands still unnoticed
 @case
@@ -209,11 +209,11 @@ def state_disk_full(w):
 @case
 def add_sync_dropped(w):
     w.seed(); w.slow(); w.daemon(); w.put(w.local, "big.dat", "big", 50, 3_000_000)
-    w.ask(wait=False); w.wait_transfer(); n = w.read("/t/notify.log").count("Resync of")
+    w.ask(wait=False); w.wait_transfer(); n = w.read("/t/notify.log").count("both sides are the same again")
     code = "from rclone_bisync_manager.daemon_client import request_add_sync as r; print(r('job', resync=True))"
     out = subprocess.run(["/venv/bin/python3", "-c", code], env=w.env, capture_output=True, text=True); print("  ask for a resync while the job runs:", out.stdout.strip(), out.stderr[-300:])
     w.idle(); time.sleep(5); w.idle()
-    w.expect(w.read("/t/notify.log").count("Resync of") > n or out.stdout.strip() != "OK", "a resync that was answered OK is done"); w.stop()
+    w.expect(w.read("/t/notify.log").count("both sides are the same again") > n or out.stdout.strip() != "OK", "a resync that was answered OK is done"); w.stop()
 
 @case
 def offline_repeats(w):
@@ -256,7 +256,7 @@ def two_jobs_one_folder(w):
     for i in range(1, 5): os.remove(f"{w.local}/f{i:02}")
     w.cli("sync"); print("  remotes:", len(w.names(w.remote)), len(w.names("/t/remote/second")))
     w.expect(w.setting == "example" or len(w.names("/t/remote/second")) == 6, "a second job on the same folder starts by itself")
-    w.expect("many files deleted" in w.read("/t/notify.log")[len(n):], "4 of 10 deleted on both remotes, told")
+    w.expect("files deleted" in w.read("/t/notify.log")[len(n):], "4 of 10 deleted on both remotes, told")
 
 @case
 def killed_resync_local(w):
@@ -349,7 +349,7 @@ def cpulimit_debian_first(w):
     print("  log:", dlog(w).count("Extra data"), "x 'Extra data'"); notes(w); errs(w); w.stop()
     w.expect(len(w.names(w.local)) == 5, "a new job gets its first sync")
     # Since e92a7b8 a good first sync is in the log only, on purpose.
-    w.expect(w.read("/t/notify.log") or "Resync of job: COMPLETED" in dlog(w), "told, or a good first sync is in the log")
+    w.expect(w.read("/t/notify.log") or "job: both sides are the same again" in dlog(w), "told, or a good first sync is in the log")
 @case
 def cpulimit_debian_failure(w):
     """a failed bisync on Debian/Ubuntu with a CPU limit"""

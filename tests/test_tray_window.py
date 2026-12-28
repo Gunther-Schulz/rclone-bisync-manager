@@ -246,5 +246,5 @@ def test_no_daemon_and_no_icon(window):
 
 def test_every_state_has_its_picture(qt):
     from rclone_bisync_manager.tray_icon import LOOKS, draw
-    assert set(LOOKS) == set(S) and len(set(LOOKS.values())) == 10
+    assert set(LOOKS) == set(S) and len(set(LOOKS.values())) == 11
     assert all(not draw(s, style).isNull() for s in S for style in (1, 2))

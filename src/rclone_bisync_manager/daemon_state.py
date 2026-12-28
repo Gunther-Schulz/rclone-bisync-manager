@@ -1,5 +1,6 @@
 """Daemon runtime state (lifecycle, queue, lock). Separate from config (loaded YAML, persistence)."""
 
+from datetime import datetime
 from queue import Queue
 from threading import Lock
 
@@ -12,6 +13,7 @@ class DaemonRuntimeState:
 
     def __init__(self):
         self.running = True
+        self.started = datetime.now()
         self.shutting_down = False
         self.shutdown_complete = False
         self.sync_queue = Queue()

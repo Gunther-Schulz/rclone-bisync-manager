@@ -5,15 +5,16 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from rclone_bisync_manager import status_protocol as sp
-from rclone_bisync_manager.reasons import PASSING, gone
+from rclone_bisync_manager.reasons import BY_HAND, PASSING, gone, plain
 
 # A state is told by symbol, icon and word; colour only comes on top.
 SYMBOLS = {"bad": "✖", "wait": "⚠", "run": "⟳", "queue": "…", "new": "○", "ok": "✓"}
+AT_LEAST = 3        # files deleted by one run, from which on the headline says so
 STILL = 300         # seconds without a file moving after which the window says so
 NEEDS_USER = ("bad", "wait")
 
 _KINDS = {      # kind: (state, title in the window, short title in the menu)
-    "deletions": ("bad", "Stopped: too many deletions", "too many deletions"),
+    "deletions": ("bad", "Stopped: many files are gone", "many files are gone"),
     "lock": ("bad", "Stopped: an earlier run may still be at work", "locked"),
     "base": ("wait", "Waiting: the base folder is away", "base folder is away"),
     "marker": ("wait", "Waiting: the check file is missing", "check file is missing"),
@@ -23,6 +24,7 @@ _KINDS = {      # kind: (state, title in the window, short title in the menu)
     "stopped": ("wait", "Stopped by you", "stopped by you"),
     "all_changed": ("bad", "Stopped: every file was changed", "every file was changed"),
     "record": ("bad", "Stopped: rclone's record is damaged", "needs a resync"),
+    "no_remote": ("bad", "Stopped: its cloud is not set up", "its cloud is not set up"),
     "full": ("bad", "Failed: a disk is full", "a disk is full"),
     "login": ("bad", "Failed: the login is refused", "login refused"),
     "password": ("bad", "Failed: rclone's config is encrypted", "rclone's config is encrypted"),
@@ -44,6 +46,11 @@ class Job:
     local: str = ""
     backups: str = ""
     remote: str = ""
+    good: str = ""              # end of the last good run
+    held: bool = False          # not synced now, goes on by itself
+    twice: int = 0              # files there in two versions
+    deleted: int = 0            # by a run of the last day
+    missed: str = ""
 
 
 def shorten(name, most=40):
@@ -80,7 +87,12 @@ def _since(iso, now):
 
 
 def _said(error):
-    return re.sub(r"^(?:stopped\. |Sync failed for job '.*?': |Not started, nothing was changed: )+", "", (error or {}).get("message") or "")
+    """In our words. rclone's own are in the log, and stand here only where there are no others."""
+    message = (error or {}).get("message") or ""
+    text = re.sub(r"^(?:stopped\. |Sync failed for job '.*?': |Not started, nothing was changed: )+", "", plain(message))
+    if (error or {}).get("kind", "other") != "other":
+        text = re.sub(r"^\S+ could not be looked at\. | The next run tries again\.$", "", text)
+    return text
 
 
 def job_view(key, job, status, now=None):
@@ -92,9 +104,10 @@ def job_view(key, job, status, now=None):
     plan = f"next {following}" if following else "no schedule"
     error = job.get(sp.JOB_ERROR)
     failed = "FAILED" in (job.get(sp.SYNC_STATUS), job.get(sp.RESYNC_STATUS))
-    view = Job(key, "ok", "In sync", good or "in sync", "", ", ".join(x for x in (f"last run {good}" if good else "", plan) if x),
+    # It was so at the end of the last run. What was changed since, nobody has looked at.
+    view = Job(key, "ok", f"In sync as of {good}" if good else "In sync", good or "in sync", "", plan,
                [("run", "Sync now")], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "",
-               job.get(sp.REMOTE) or "")
+               job.get(sp.REMOTE) or "", job.get(sp.LAST_GOOD) or "")
     why, twice = job.get(sp.RESYNC_REASON), job.get(sp.KEPT_TWICE) or []
     if why and (not error or (error.get("kind", "other") in PASSING and error.get("type") != "Resync")):
         view.state, view.title, view.short = "wait", "Needs a resync", "needs a resync"
@@ -107,7 +120,8 @@ def job_view(key, job, status, now=None):
     elif error or failed:
         kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
         view.text = _said(error) or "The log says more."
-        view.when = ", ".join(x for x in (f"failed {when((error or {}).get('timestamp'), now) or tried}",
+        word = "failed" if kind != "empty" and _KINDS.get(kind, _KINDS["other"])[1].startswith("Failed") else "stopped"
+        view.when = ", ".join(x for x in (f"{word} {when((error or {}).get('timestamp'), now) or tried}",
                                           f"last good run {good}" if good else
                                           "no good run yet" if job.get(sp.RESYNC_STATUS, "NONE") == "NONE" else "", plan) if x)
         view.actions = [("run", "Try again")]
@@ -133,11 +147,11 @@ def job_view(key, job, status, now=None):
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
             if kind == "base" and error.get("back"):
                 return _is_back(view, plan)
-            if why and kind in PASSING:
+            if why and kind in PASSING and kind not in BY_HAND:
                 view.text = f"A resync is needed and was tried. {view.text}"
             again = when(job.get(sp.RETRY_AT), now)
             if again:
-                view.state, view.short = "queue", f"tried again at {again}"
+                view.state, view.short, view.held = "queue", f"tried again at {again}", True
                 view.text = f"It is tried again at {again}. {view.text}"
             if kind in ("all_changed", "record"):
                 view.actions.insert(0, ("resync", "Show what a resync would do…"))
@@ -145,8 +159,10 @@ def job_view(key, job, status, now=None):
                     view.text = (f"Every file on one side was changed since the last sync, or got another date. Was that you, or a tool or the "
                                  f"server? rclone stops then, in case a wrong folder is there. Nothing was changed. A resync takes the new "
                                  f"versions over: look at it first, and choose which version stays.")
-            elif why and kind in PASSING:
+            elif why and kind in PASSING and kind not in BY_HAND:
                 view.actions.append(("resync", "Show what the resync does…"))
+            if kind == "no_remote":
+                view.actions.insert(0, ("config", "Open config file"))
             if kind == "login" and error.get("account"):
                 view.actions.insert(0, ("login", "Log in again…"))
             if kind == "choice":
@@ -165,7 +181,7 @@ def job_view(key, job, status, now=None):
             if kind == "deletions":
                 number = gone(message)
                 local_side = number and number[2] == "local"
-                view.text = message if "Nothing was deleted: " in message else (
+                view.text = _said(error) if "Nothing was deleted: " in message else (
                     f"{number[0]} of {files(number[1])} are gone "
                     + (f"from {view.local}. They are still on {job.get(sp.REMOTE)}. " if local_side else
                        f"from {job.get(sp.REMOTE)}. They are still in {view.local}. " if number[2] else "from one side. ")
@@ -184,7 +200,8 @@ def job_view(key, job, status, now=None):
             view.text = "The next run does it again."
     if twice and view.state == "ok":
         n = len(twice)
-        view.title = f"In sync. {files(n)} {'is' if n == 1 else 'are'} there in two versions"
+        view.twice = n
+        view.title += f". {files(n)} {'is' if n == 1 else 'are'} there in two versions"
         both, one = [x for x in twice if len(x) > 1], [x[0] for x in twice if len(x) == 1]
         some = lambda names: ", ".join(names[:4]) + (" …" if len(names) > 4 else "")
         view.text = f"Both sides had changed {'it' if n == 1 else 'them'}, so both versions were kept. "
@@ -195,6 +212,8 @@ def job_view(key, job, status, now=None):
                           f"{'that' if len(one) == 1 else 'those'} once you have looked. ")
         view.text += "The Log page says which one is from where."
         view.actions.append(("folder", "Open folder"))
+    if view.state == "ok":
+        _what_else(view, job, now)
     if status.get(sp.CURRENTLY_SYNCING) == key:
         view.state, view.title, view.short = "run", "Syncing" + _since(status.get(sp.SYNC_STARTED), now), "syncing"
         from rclone_bisync_manager.tray_runs import progress
@@ -215,6 +234,23 @@ def job_view(key, job, status, now=None):
     return view
 
 
+def _what_else(view, job, now):
+    """True beside "In sync", and the user may want to know."""
+    gone_too, more = job.get(sp.DELETED), []
+    for side, place, other in (("remote", view.remote, "here"), ("local", view.local, f"on {view.remote}")):
+        n = (gone_too or {}).get(side) or 0
+        if n:
+            view.deleted += n
+            only = not gone_too.get("local" if side == "remote" else "remote")
+            names = ", ".join(gone_too["names"]) + (" …" if n > len(gone_too["names"]) else "") if only else ""
+            more.append(f"{files(n)} {'was' if n == 1 else 'were'} deleted {'on' if side == 'remote' else 'in'} {place} at {when(gone_too['at'], now)}, because "
+                        f"{'it was' if n == 1 else 'they were'} gone {other}{': ' if names else '.'}{names}")
+    if job.get(sp.MISSED):
+        view.missed = when(job[sp.MISSED], now)
+        more.append(f"The run planned for {view.missed} did not take place: this program or the computer was off.")
+    view.text = "\n".join(x for x in (*more, view.text) if x)
+
+
 def _is_back(view, plan):
     again = plan.removeprefix("next ")
     view.title, view.short = "The folder is back", "folder is back"
@@ -226,6 +262,7 @@ def _is_back(view, plan):
 def _lock_card(view, lock, pause, now):
     """What is true about rclone's lock now, not when the run was refused."""
     state = lock.get("state", "unknown")
+    view.held = state != "unknown"
     if state == "running":
         view.state, view.title, view.short = "queue", "An earlier run is still working", "an earlier run works"
         view.text = (f"Its rclone (process {lock.get('pid')}) was started before, for example by a daemon that has ended since. It is left "
@@ -284,7 +321,7 @@ def unlock_question(key, status):
 def jobs_of(status, now=None):
     """What needs the user on top, else in the order of the config file."""
     jobs = (status or {}).get(sp.SYNC_JOBS) or {}
-    return sorted((job_view(key, job, status, now) for key, job in jobs.items()), key=lambda j: j.state not in NEEDS_USER)
+    return sorted((job_view(key, job, status, now) for key, job in jobs.items()), key=lambda j: (j.state not in NEEDS_USER, not j.held))
 
 
 def details(status, start_error, version, config_file, system):
@@ -324,7 +361,7 @@ def pause_end(choice, now=None):
     return end.isoformat(timespec="seconds") if end else None
 
 
-def headline(status, jobs, starting=False, silent=None):
+def headline(status, jobs, starting=False, silent=None, now=None):
     if not status and starting:
         return "The daemon is starting"
     if not status and silent:
@@ -339,13 +376,15 @@ def headline(status, jobs, starting=False, silent=None):
     pause = paused(status)
     running = next((j.key for j in jobs if j.state == "run"), None)
     parts = []
+    if status.get(sp.CONFIG_REFUSED):
+        parts.append("The changed config has an error")
     if count:
         parts.append("1 job needs you" if count == 1 else f"{count} jobs need you")
     if pause:
         parts.append(pause if not count else pause[0].lower() + pause[1:])
     if running:
         parts.append(f"{running} is syncing")
-    held = [j for j in jobs if j.state == "queue" and j.key not in (status.get(sp.QUEUED_PATHS) or ())]
+    held = [j for j in jobs if j.state == "queue" and j.held]
     if held:
         parts.append(f"{shorten(held[0].key)}: {held[0].short}" if len(held) == 1 else f"{len(held)} jobs wait and go on by themselves")
     waiting = len(status.get(sp.QUEUED_PATHS) or ())
@@ -353,9 +392,16 @@ def headline(status, jobs, starting=False, silent=None):
         parts.append(f"{waiting} waiting")
     if not jobs:
         return "No active job in the config"
-    if not parts:
+    if not count and not running and not held and not waiting and not pause:
         fresh = sum(j.state == "new" for j in jobs)
-        return f"{fresh} of {len(jobs)} jobs not synced yet" if fresh else "All in sync"
+        since = when(min((j.good for j in jobs if j.good), default=""), now)       # of the job that ran the longest ago
+        text = f"{fresh} of {len(jobs)} jobs not synced yet" if fresh else f"All in sync as of {since}" if since else "All in sync"
+        parts.append(text if not parts else text[0].lower() + text[1:])
+    for some, one, more in () if count else (([j for j in jobs if j.missed], "a run was missed", "jobs missed a run"),
+                            ([j for j in jobs if j.deleted >= AT_LEAST], "files were deleted", "jobs deleted files"),
+                            ([j for j in jobs if j.twice], "a file in two versions", "jobs have files in two versions")):
+        if some:
+            parts.append(f"{shorten(some[0].key)}: {one}" if len(some) == 1 else f"{len(some)} {more}")
     return ", ".join(parts)
 
 
@@ -445,6 +491,7 @@ class Question:
     choices: list = field(default_factory=list)     # (mode, label, names): which version wins; none chosen if `chosen` is None
     chosen: str = None
     ask: str = ""               # above the choices
+    compare: dict = None        # {local, remote, conf, names}: files of which both versions can be opened
 
 
 def _place(p):
@@ -460,10 +507,10 @@ def _size(n):
     return f"{n} bytes" if n < 1000 else f"{n / 1000:,.0f} kB" if n < 1e6 else f"{n / 1e6:,.1f} MB"
 
 
-def _version(v, with_date=True):
+def _version(v, with_date=True, seconds=False):
     if not v:
         return ""
-    return (f"changed {when(v[1])}, " if with_date else "") + _size(v[0])
+    return (f"changed {when(v[1])}{str(v[1])[16:19] if seconds else ''}, " if with_date else "") + _size(v[0])
 
 
 def _differing(p, plan, mode):
@@ -473,10 +520,12 @@ def _differing(p, plan, mode):
         loses = {"path1": "local", "path2": "remote"}.get(mode) or (d["loses_by"] if mode else None)
         order = ("local", "remote") if loses != "local" else ("remote", "local")
         lines.append(d["name"])
+        a, b = d.get("local"), d.get("remote")
+        same_minute = bool(a and b) and when(a[1]) == when(b[1])
         for side in order:
             word = "" if not loses else "replaced:  " if side == loses else "stays:       "
             # A side that keeps no dates gives the time of the upload.
-            about = _version(d.get(side), side == "local" or plan["no_date"] != "times")
+            about = _version(d.get(side), side == "local" or plan["no_date"] != "times", same_minute)
             lines.append(f"    {word}{'this computer' if side == 'local' else p['remote']}" + (f", {about}" if about else ""))
     return lines
 
@@ -537,6 +586,9 @@ def resync_question(key, p, purpose="resync"):
     if purpose == "fill":
         lines.append(f"{local} lies on {_place(p)}. If another drive or share belongs to one of the two places and is "
                      f"away, cancel: the files would be written to the wrong disk.")
+    elif purpose == "resync" and p.get("kind") == "all_changed" and not p.get("reason"):
+        lines.append("Why: every file on one side was changed since the last sync, and an ordinary sync stops at that, in case a wrong folder is "
+                     "there. If the changes are right, this resync takes them over. It does not know what was deleted, and brings it back.")
     elif purpose == "resync":
         lines.append(f"Why: {WHY[p['reason']]}" if p.get("reason") else
                      {"new": "This job has not been synced yet. Its first run does the same as this resync.",
@@ -566,11 +618,12 @@ def resync_question(key, p, purpose="resync"):
         if p.get("problem"):
             lines.append("What you had deleted comes back, and a renamed file is there twice, under both names. Which of the names "
                          "below are such files, and which are new, cannot be told apart now. Delete afterwards what you do not want.")
-        elif p.get("here_count") or p.get("there_count"):
+        elif purpose != "fill" and (p.get("here_count") or p.get("there_count")):
             lines.append("What you deleted since the last sync comes back, and a renamed file is there twice, under both names."
                          if purpose == "resync" else "A file you had renamed is there twice then, under both names.")
-    q = Question(title, "", yes, names=_plan_names(p, plan, plan["mode"]), request=request)
+    q = Question(title, "", yes, names=_plan_names({**p, "problem": "x"} if purpose == "fill" else p, plan, plan["mode"]), request=request)
     if plan["differ_count"]:
+        q.compare = {"local": local, "remote": remote, "conf": p.get("conf"), "names": [d["name"] for d in plan["differ"]]}
         sides = [("path2", "the version on this computer"), ("path1", f"the version on {remote}")]
         by = [(plan["by"], _BY[plan["by"]] + (" (by the date of the file)" if plan["by"] in ("newer", "older") else ""))] \
             if plan["by"] in _BY else []

@@ -38,6 +38,12 @@ def _read(path):
     return conf
 
 
+def remotes(path):
+    """The names of what is set up in rclone.conf, or None if it cannot be read."""
+    conf = _read(path) if path else None
+    return None if conf is None else sorted(conf.sections())
+
+
 def account(path, remote):
     """The remote whose login a job needs, seen through crypt, alias and the like; None: not one with a login in the browser."""
     conf = _read(path) if path else None

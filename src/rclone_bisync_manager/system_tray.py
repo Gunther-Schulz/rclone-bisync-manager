@@ -17,7 +17,7 @@ from rclone_bisync_manager.config import get_default_config_file
 from rclone_bisync_manager.daemon_client import (
     request_pause, request_preview, request_reload, request_resume, request_run, request_stop, request_stop_run)
 from rclone_bisync_manager.logging_utils import log_message, set_config, setup_loggers
-from rclone_bisync_manager.tray_watch import DaemonWatch, living_daemon, open_path
+from rclone_bisync_manager.tray_watch import DaemonWatch, living_daemon, open_path, open_versions
 
 NAME = "rclone-bisync-manager"
 DESKTOP_FILE = f"{NAME}-tray"
@@ -366,6 +366,8 @@ def run(args):
         def act(self, key, action):
             if action == "folder":
                 return self.open(next((j.local for j in tray_text.jobs_of(self.watch.status) if j.key == key), None))
+            if action == "config":
+                return self.open_config()
             if action == "run":
                 self.background(self._ask_for, key)
                 return
@@ -536,8 +538,18 @@ def run(args):
 
             def work():
                 problem = open_path(path)
-                if problem and (not os.path.exists(path) or open_path(os.path.dirname(path))):
-                    self.say(problem)
+                if not problem:
+                    return self.say("The config file is being opened. Save it, then press Reload config", f"If nothing opens: {path}")
+                if os.path.exists(path) and not open_path(os.path.dirname(path)):
+                    return self.say("Your desktop has no program for this file, so its folder was opened", path)
+                self.say(problem, "Open it in a text editor.")
+            self.background(work)
+
+        def open_versions(self, files, name):
+            def work():
+                self.say(f"Fetching {name} from the other side")
+                problem = open_versions(files["local"], files["remote"], name, files.get("conf"))
+                self.say(problem or f"Both versions of {name} are opened", "" if problem else "The one named \"other side\" is a copy.")
             self.background(work)
 
         def open(self, path):

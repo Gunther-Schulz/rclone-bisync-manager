@@ -55,7 +55,7 @@ def test_questions_name_numbers_places_and_files():
 
 def test_headline():
     bad, ok = view({"kind": "deletions", "message": "than max_delete allows"}), view()
-    assert t.headline({"running": True}, [bad, ok]) == "1 job needs you" and t.headline({"running": True}, [ok]) == "All in sync"
+    assert t.headline({"running": True}, [bad, ok]) == "1 job needs you" and t.headline({"running": True}, [ok], now=NOW) == "All in sync as of yesterday 21:51"
     assert t.headline({"running": True, "queued_paths": ["a", "b"]}, [ok]) == "2 waiting"
     many = [e for e in t.menu("x", [ok] * 30) if e]
     assert len(many) == 18 and many[13][0] == "… 18 more in the window"

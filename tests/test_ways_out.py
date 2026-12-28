@@ -200,3 +200,91 @@ def test_the_card_of_a_job_that_is_tried_again():
     v = t.job_view("j", {sp.SYNC_STATUS: "FAILED", sp.RESYNC_STATUS: "COMPLETED", sp.RETRY_AT: datetime.now().isoformat(),
                          sp.JOB_ERROR: {"kind": "network", "message": "x"}}, {})
     assert v.state == "queue" and "tried again at" in v.text and "tried again" in t.headline({sp.RUNNING: True}, [v])
+
+
+def test_a_try_again_outlives_a_restart(daemon):
+    from rclone_bisync_manager import daemon_state
+    local = os.path.join(str(daemon.config._config.local_base_path), "a")
+    daemon.store.update_sync_error(local, "Bisync", 1, "The other side cannot be reached.")
+    df.plan_retry(daemon.state, "a")
+    again = SyncStateStore(daemon.store.cache_dir)
+    again.load()
+    daemon.store.sync_state.retries = again.sync_state.retries
+    fresh = daemon_state.DaemonRuntimeState()
+    df.read_retries(fresh)
+    assert fresh.retries == daemon.state.retries and fresh.retries["a"][0] == 1
+    fresh.shutting_down = True      # cut off by the end of the daemon: what was planned stays
+    daemon.store.update_sync_error(local, "Bisync", 1, "something else")
+    df.plan_retry(fresh, "a")
+    assert "a" in fresh.retries
+    daemon.store.sync_state.retries = {"a": "nonsense", "b": [1]}
+    df.read_retries(daemon_state.DaemonRuntimeState())
+
+
+def test_rclones_words_are_for_the_log():
+    from rclone_bisync_manager.reasons import cause, kind_of, plain
+    said = cause('CRITICAL: Failed to create file system for "o:l": NewFs: couldn\'t connect SSH: dial tcp 127.0.0.1:2022: connect: connection refused')
+    assert "dial tcp" in said and plain(said) == "The other side cannot be reached. Is the network away?"
+    v = t.job_view("j", {sp.SYNC_STATUS: "FAILED", sp.RESYNC_STATUS: "COMPLETED", sp.JOB_ERROR: {
+        "kind": "network", "message": f"Not started, nothing was changed: o:l could not be looked at. {said}. The next run tries again."}}, {})
+    assert v.text == "The other side cannot be reached. Is the network away?"
+    assert kind_of(plain("no idea")) == "other" and plain('x rclone says: "y"') == 'x rclone says: "y"'
+
+
+def test_a_cloud_that_is_not_set_up(monkeypatch):
+    from rclone_bisync_manager import relogin
+    from rclone_bisync_manager.reasons import cause, kind_of
+    monkeypatch.setattr(relogin, "conf_path", lambda option=None: "x")
+    monkeypatch.setattr(relogin, "remotes", lambda path: ["cloud", "office"])
+    said = cause('CRITICAL: Failed to create file system for "mycloud:e": didn\'t find section in config file ("mycloud")')
+    assert kind_of(said) == "no_remote" and 'called "mycloud"' in said and "There are: cloud, office." in said
+
+
+def test_in_sync_says_as_of_when_and_what_else_is_true():
+    now = datetime(2026, 12, 28, 17, 0)
+    job = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.LAST_GOOD: "2026-12-28T16:42:00", sp.LOCAL: "/b/p", sp.REMOTE: "c:p"}
+    plain, status = t.job_view("p", job, {}, now), {sp.RUNNING: True}
+    old = t.job_view("q", {**job, sp.LAST_GOOD: "2026-12-27T09:00:00", sp.MISSED: "2026-12-28T06:00:00"}, {}, now)
+    gone = t.job_view("r", {**job, sp.DELETED: {"at": "2026-12-28T16:41:00", "local": 0, "remote": 4, "names": ["a", "b", "c", "d"]}}, {}, now)
+    twice = t.job_view("s", {**job, sp.KEPT_TWICE: [["x.conflict1", "x.conflict2"]]}, {}, now)
+    assert plain.title == "In sync as of 16:42" and t.headline(status, [plain], now=now) == "All in sync as of 16:42"
+    assert t.headline(status, [plain, old], now=now) == "All in sync as of yesterday 09:00, q: a run was missed" and "06:00 did not take place" in old.text
+    assert "4 files were deleted on c:p at 16:41, because they were gone here: a, b, c, d" in gone.text and "r: files were deleted" in t.headline(status, [gone], now=now)
+    assert "s: a file in two versions" in t.headline(status, [twice], now=now)
+    refused = {**status, sp.CONFIG_REFUSED: {"error": "x"}}
+    assert t.headline(refused, [plain], now=now) == "The changed config has an error, all in sync as of 16:42"
+
+
+def test_a_job_that_waits_for_its_next_try_is_not_green_and_not_at_the_bottom():
+    good = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED"}
+    held = {sp.SYNC_STATUS: "FAILED", sp.RESYNC_STATUS: "COMPLETED", sp.RETRY_AT: datetime.now().isoformat(), sp.JOB_ERROR: {"kind": "network", "message": "x"}}
+    status = {sp.RUNNING: True, sp.SYNC_JOBS: {"a": good, "b": held}}
+    assert sp.status_to_display_state(status) == sp.DaemonState.WAITING and [j.key for j in t.jobs_of(status)] == ["b", "a"]
+
+
+def test_a_missed_run():
+    from rclone_bisync_manager.status_server import _missed
+    started = datetime(2026, 12, 28, 9, 0)
+    assert _missed("0 6 * * *", {"last_sync": datetime(2026, 12, 27, 6, 1)}, started) == datetime(2026, 12, 28, 6, 0)
+    assert _missed("0 6 * * *", {"last_sync": datetime(2026, 12, 28, 6, 1)}, started) is None
+    assert _missed("0 6 * * *", {"last_sync": datetime(2026, 12, 28, 9, 5)}, started) is None and _missed("", {"last_sync": None}, started) is None
+
+
+def test_the_question_about_start_at_login(tmp_path, monkeypatch):
+    from rclone_bisync_manager import autostart
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "c"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "s"))
+    assert autostart.to_ask()
+    wants = tmp_path / "c/systemd/user/default.target.wants"
+    wants.mkdir(parents=True)
+    (wants / "rclone-bisync-manager.service").symlink_to("/nowhere")
+    assert not autostart.to_ask()
+    (wants / "rclone-bisync-manager.service").unlink()
+    autostart.decline()
+    assert not autostart.to_ask()
+
+
+def test_a_folder_that_is_empty_needs_no_rclone_to_say_what_comes():
+    from rclone_bisync_manager import resync_plan
+    plan = resync_plan.make("c:p", "/b/p", {}, [], ["b", "a"], None, "newer")
+    assert plan["to_local"] == ["a", "b"] and plan["to_local_count"] == 2 and not plan["to_remote_count"] and not plan["differ_count"]

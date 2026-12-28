@@ -396,7 +396,7 @@ def half_drive(w):
         w.want(f"f{i:02} on the remote", open(f"{w.remote}/f{i:02}", "rb").read())
         os.remove(f"{w.local}/f{i:02}")
     w.sync(); w.sync()
-    w.expect(w.setting == "example" or "many files deleted" in w.read(f"{ROOT}/notify.log"), "the deletion is told")
+    w.expect(w.setting == "example" or "files deleted" in w.read(f"{ROOT}/notify.log"), "the deletion is told")
 
 
 @case
@@ -407,7 +407,7 @@ def ordinary_work(w):
         os.rename(f"{w.local}/f{i:02}", f"{w.local}/moved/f{i:02}")
     w.sync()
     w.expect("moved/f05" in w.names(w.remote) or w.setting == "example", "the moved files arrive")
-    w.expect("many files" not in w.read(f"{ROOT}/notify.log"), "no notice for one deletion and a moved folder")
+    w.expect("files deleted" not in w.read(f"{ROOT}/notify.log"), "no notice for one deletion and a moved folder")
 
 
 @case
@@ -685,7 +685,7 @@ def window_state_disk_full(w):
     w.want("n1", w.put(w.remote, "n1", "new", 60)); w.ask(); title, text, _ = card(w); print(title, "|", text)
     w.expect("disk is full" in title and "/small" in text, "the window names the full disk")
     w.expect("/small" in w.read(f"{ROOT}/notify.log"), "and the notification does")
-    os.remove("/small/filler"); w.ask(); w.expect(card(w)[0] == "In sync" and "n1" in w.names(w.local), "well again by itself"); w.stop()
+    os.remove("/small/filler"); w.ask(); w.expect(card(w)[0].startswith("In sync") and "n1" in w.names(w.local), "well again by itself"); w.stop()
 
 
 @case
@@ -695,11 +695,11 @@ def window_all_changed(w):
     for n in w.names(w.remote): w.want(n, w.put(w.remote, n, n + " all changed", 100))
     w.ask(); w.ask(); title, text, actions = card(w); print(title, "|", text)
     if w.setting == "example":
-        w.expect(title == "In sync" and w.names(w.local) == w.names(w.remote), "nothing to tell: it compares checksums"); w.stop(); return
+        w.expect(title.startswith("In sync") and w.names(w.local) == w.names(w.remote), "nothing to tell: it compares checksums"); w.stop(); return
     w.expect("every file was changed" in title and actions[0] == "resync", "told, with the way out")
     w.expect("force" not in w.read(f"{ROOT}/notify.log"), "no command in the notification")
     w.expect(tray(w, "request_run('job', resync=True, mode='newer')")["status"] == "success", "asked for"); w.idle()
-    w.expect(card(w)[0] == "In sync" and w.names(w.local) == w.names(w.remote), "well again"); w.stop()
+    w.expect(card(w)[0].startswith("In sync") and w.names(w.local) == w.names(w.remote), "well again"); w.stop()
 
 
 @case
@@ -708,7 +708,7 @@ def window_too_many_gone(w):
     w.seed(); w.daemon(); w.ask()
     for i in range(1, 9): os.remove(f"{w.local}/f{i:02}")
     w.ask(); said = w.read(f"{ROOT}/notify.log")
-    w.expect("max_delete" in said and "--force" not in said and "--resync" not in said, "told without a command")
+    w.expect("many files are gone" in said and "max_delete" not in said and "--force" not in said and "--resync" not in said, "told without a command")
     w.expect(card(w)[2] == ["restore", "delete", "run"], "the window asks"); w.stop()
 
 
@@ -717,11 +717,11 @@ def window_server_away(w):
     """The reason stands in the window: at an ordinary run, and at a resync that is needed and cannot run."""
     w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1, "contimeout": "3s", "timeout": "5s"})
     w.serve("sftp", "--dir-cache-time", "1s"); w.seed(); w.daemon(); w.ask(); w.server_dies(); w.ask(); title, text, _ = card(w); print(title, "|", text)
-    w.expect("cannot be reached" in title and "connection refused" in text, "the reason is there")
+    w.expect("cannot be reached" in title and "connection refused" not in text and "connection refused" in w.read(f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log"), "the reason is there, rclone's words are in the log")
     for n in w.names(f"{w.env['XDG_CACHE_HOME']}/rclone/bisync"): os.remove(f"{w.env['XDG_CACHE_HOME']}/rclone/bisync/{n}")
     w.serve("sftp", "--dir-cache-time", "1s"); w.ask(); w.server_dies(); w.ask(); title, text, actions = card(w); print(title, "|", text)
     w.expect("cannot be reached" in title and "was tried" in text and "run" in actions, "the resync that failed is told")
-    w.serve("sftp", "--dir-cache-time", "1s"); w.ask(); w.expect(card(w)[0] == "In sync", "well again by itself"); w.stop()
+    w.serve("sftp", "--dir-cache-time", "1s"); w.ask(); w.expect(card(w)[0].startswith("In sync"), "well again by itself"); w.stop()
 
 
 @case
@@ -730,8 +730,8 @@ def window_login_refused(w):
     w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1})
     w.serve("webdav"); w.seed(); w.daemon(); w.ask(); good = w.rclone_conf
     w.rclone_conf = good.replace("user = u", "user = nobody"); w.config(); w.ask(); title, text, _ = card(w); print(title, "|", text)
-    w.expect("login is refused" in title and "401" in text, "told")
-    w.rclone_conf = good; w.config(); w.ask(); w.expect(card(w)[0] == "In sync", "well again"); w.stop()
+    w.expect("login is refused" in title and "401" not in text and "401" in w.read(f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log"), "told in our words, rclone's are in the log")
+    w.rclone_conf = good; w.config(); w.ask(); w.expect(card(w)[0].startswith("In sync"), "well again"); w.stop()
 
 
 def program(name, *changes):
@@ -754,9 +754,45 @@ def tried_again(w):
     w.want("n1", w.put(w.local, "n1", "new", 60)); w.ask(); title, text, _ = card(w); print(title, "|", text)
     w.expect("tried again at" in text and not w.read(f"{ROOT}/notify.log").strip(), "said in the window, no notification yet")
     w.serve("sftp", "--dir-cache-time", "1s"); time.sleep(30); w.idle(); time.sleep(3)
-    w.expect("n1" in w.names(w.remote) and card(w)[0] == "In sync", "synced without being asked"); w.server_dies(); w.ask()
+    w.expect("n1" in w.names(w.remote) and card(w)[0].startswith("In sync"), "synced without being asked"); w.server_dies(); w.ask()
     for _ in range(4): time.sleep(20); w.idle()
-    w.expect(w.read(f"{ROOT}/notify.log").count("cannot be reached") == 1, "told once, after the last try"); w.stop()
+    w.expect(w.read(f"{ROOT}/notify.log").count("job: the other side cannot be reached") == 1, "told once, after the last try"); w.stop()
+
+
+@case
+def tried_again_after_restart(w):
+    """The program is restarted while a job waits for its next try: the try is not lost."""
+    program("daemon_functions.py", ("(5, 15, 60)", "(.6, .6, .6)"))
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1, "contimeout": "3s", "timeout": "5s"})
+    w.serve("sftp", "--dir-cache-time", "1s"); w.seed(); w.daemon(); w.ask(); w.server_dies()
+    w.want("n1", w.put(w.local, "n1", "new", 60)); w.ask(); w.stop(); w.serve("sftp", "--dir-cache-time", "1s"); w.daemon()
+    title, text, _ = card(w); print(title, "|", text); w.expect("tried again at" in text or title.startswith("In sync"), "still planned")
+    time.sleep(40); w.idle(); w.expect("n1" in w.names(w.remote) and card(w)[0].startswith("In sync"), "synced without being asked"); w.stop()
+
+
+@case
+def cloud_not_set_up(w):
+    """A name in the config that rclone does not know: said, with the names there are, and no promise that the next run helps."""
+    w.job["rclone_remote"] = "mycloud"; w.daemon(); w.ask(); title, text, actions = card(w); print(title, "|", text)
+    w.expect('called "mycloud"' in text and "There is: r" in text.replace("There are: ", "There is: ") and "next run tries" not in text, "named")
+    w.expect(actions[0] == "config", "leads to the config file"); w.stop()
+
+
+@case
+def says_as_of_when(w):
+    """In sync is said of the last run, and what that run deleted stands beside it."""
+    w.seed(); w.daemon(); w.ask(); [os.remove(f"{w.local}/f0{i}") for i in (1, 2)]; w.ask(); time.sleep(2); w.status(); time.sleep(1)
+    title, text, _ = card(w); print(title, "|", text)
+    w.expect("In sync as of" in title and "2 files were deleted on r:" in text and "f01" in text, "told"); w.stop()
+
+
+@case
+def fill_names_the_files(w):
+    """The folder here is gone: the question names what comes, without rclone's own words."""
+    w.seed(); w.daemon(); w.ask(); shutil.rmtree(w.local); w.ask()
+    q = tray(w, "(lambda p: (lambda q: [q.text, q.names])(__import__('rclone_bisync_manager.tray_text', fromlist=['x']).resync_question('job', p, 'fill')))(request_preview('job', resync=True))")
+    print(q); w.expect("Failed to" not in q[0] and "copied to this computer" in q[0] and q[1] and q[1][0][2] == 11, "named")
+    w.stop()
 
 
 @case
@@ -1065,18 +1101,18 @@ def approved_then_same_name_in_capitals(w):
 def record_lost(w):
     """rclone's cache is gone: what was deleted since comes back, and the user is told of the resync."""
     w.seed()
-    w.expect("Resync of job" not in w.read(f"{ROOT}/notify.log"), "a first sync is not told")
+    w.expect("job: both sides are the same again" not in w.read(f"{ROOT}/notify.log"), "a first sync is not told")
     os.remove(f"{w.local}/f01")
     shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
     w.sync()        # finds that out
     w.sync()
     w.expect("f01" in w.names(w.local), "it comes back")
-    w.expect(w.read(f"{ROOT}/notify.log").count("Resync of job") == 1, "the resync is told")
+    w.expect(w.read(f"{ROOT}/notify.log").count("job: both sides are the same again") == 1, "the resync is told")
     os.remove(f"{w.local}/f02")
     shutil.rmtree(w.env['XDG_CACHE_HOME'])
     w.sync()
     w.expect("f02" in w.names(w.local), "it comes back")
-    w.expect(w.read(f"{ROOT}/notify.log").count("Resync of job") == 2, "also with the program's own record lost")
+    w.expect(w.read(f"{ROOT}/notify.log").count("job: both sides are the same again") == 2, "also with the program's own record lost")
 
 
 def kept_runs(w):

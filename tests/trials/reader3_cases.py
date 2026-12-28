@@ -60,7 +60,7 @@ def update_two(w, moved=False, workdir=None):
     w.seed(); w.cli("sync"); rc.new(w); n = len(w.read(NOTE))
     w.both_changed("f02"); os.remove(f"{w.local}/f03"); w.cli("sync"); w.cli("sync"); told = w.read(NOTE)[n:]
     print("  NOTES:", told, "\n  LIST", *rc.listings(w), *glob.glob("/t/two/*"), sep="\n  ")
-    w.expect("f03" not in w.names(w.remote), "a deletion is carried over"); w.expect("Resync of job" not in told and "Resync of two" not in told, "no resync by the update")
+    w.expect("f03" not in w.names(w.remote), "a deletion is carried over"); w.expect("job: both sides are the same again" not in told and "two: both sides are the same again" not in told, "no resync by the update")
     os.remove(f"{w.base}/b/p1"); w.put(w.remote, "later", "later", 300); w.cli("sync")
     w.expect("p1" not in w.names(f"{w.remote_root}/b") and "later" in w.names(w.local), "goes on")
 @case
@@ -74,7 +74,7 @@ def update_empty_beside(w):
     for r in (w.base, w.remote_root): os.makedirs(f"{r}/e", exist_ok=True)
     w.seed(); w.cli("sync"); rc.new(w); w.put(f"{w.remote_root}/e", "first", "first", 5)
     for _ in range(3): w.cli("sync")
-    print("  NOTES:", w.read(NOTE)); w.expect("first" in w.names(f"{w.base}/e") or "leer: waiting" in w.read(NOTE), "the file arrives, or the user is told why not")
+    print("  NOTES:", w.read(NOTE)); w.expect("first" in w.names(f"{w.base}/e") or "leer: " in w.read(NOTE), "the file arrives, or the user is told why not")
     print("  arrived:", w.names(f"{w.base}/e"))
 def limit(w, b, r):
     w.cfg["bisync_options"][b] = "5M"; w.cfg["resync_options"][r] = "5M"
@@ -95,7 +95,7 @@ def limit_two_daemon(w):
 def opt(w, **o):
     w.cfg["rclone_options"].update(o, max_delete=60); w.seed()
     for i in range(1, 6): os.remove(f"{w.local}/f{i:02}")
-    w.sync(); w.expect("many files deleted" in w.read(NOTE), "deletions told")
+    w.sync(); w.expect("files deleted" in w.read(NOTE), "deletions told")
 @case
 def many_links(w): opt(w, copy_links=None)
 @case

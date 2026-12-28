@@ -8,6 +8,7 @@ from pathlib import Path
 
 from rclone_bisync_manager.runtime_paths import get_status_socket_path
 
+from croniter import croniter
 from pydantic import BaseModel
 from rclone_bisync_manager.preview import missing_drive
 from rclone_bisync_manager.reasons import describe
@@ -271,6 +272,8 @@ def generate_status_report(state=None, config=None):
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),
                         sp.RESYNC_STATUS: standardize_status(job_state["resync_status"]),
                         sp.RESYNC_REASON: owed_reason(job_state),
+                        sp.DELETED: LATER.get(("deleted", key), lambda k=key: runs.deleted_lately(k)),
+                        sp.MISSED: _iso_or_none(_missed(value.schedule, job_state, getattr(s, "started", None))),
                         sp.KEPT_TWICE: LATER.get(("twice", key), lambda k=key, p=local: runs.kept_twice(k, p)) or [],
                         sp.HASH_WARNINGS: hash_warnings.get(key, False)
                     }
@@ -310,6 +313,18 @@ def owed_reason(job_state):
         return None     # never synced
     # Written since 0.4.0b6; before that, NONE after a good run came from changed filters only.
     return job_state["resync_reason"] or ("filters" if job_state["resync_status"] == "NONE" else "broken")
+
+
+def _missed(schedule, job_state, started):
+    """The last planned time that passed after the job's last run and before the daemon was started."""
+    last = job_state["last_sync"]
+    if not str(schedule or "").strip() or not started or not isinstance(last, datetime) or last >= started:
+        return None
+    try:
+        planned = croniter(schedule, started).get_prev(datetime)
+        return planned if planned > last else None
+    except (ValueError, TypeError, KeyError):
+        return None
 
 
 def _account(config, job):

@@ -32,6 +32,8 @@ class SyncState:
         self.resync_reasons = {}
         # job_key -> [the --resync-mode the user chose for a resync that has not come through yet, remote, local folder].
         self.resync_choices = {}
+        # job_key -> [how many tries in a row could not reach the other side, when it is tried again (ISO) or None].
+        self.retries = {}
 
     def chosen(self, job_key, remote_path, local_path):
         """That mode, if it was chosen for these two folders."""
@@ -101,6 +103,7 @@ class SyncStateStore:
                     self.sync_state.filter_fingerprints = state.get("filter_fingerprints", {})
                     self.sync_state.had_files = state.get("had_files", {})
                     self.sync_state.resync_reasons = state.get("resync_reasons", {})
+                    self.sync_state.retries = state.get("retries", {})
                     self.sync_state.resync_choices = state["resync_choices"] if "resync_choices" in state else {
                         k: [mode] for k, mode in state.get("resync_modes", {}).items()}
             except (ValueError, AttributeError):
@@ -140,6 +143,7 @@ class SyncStateStore:
                     "had_files": self.sync_state.had_files,
                     "resync_reasons": self.sync_state.resync_reasons,
                     "resync_choices": self.sync_state.resync_choices,
+                    "retries": self.sync_state.retries,
                     "resync_modes": {k: c[0] for k, c in self.sync_state.resync_choices.items()},     # for a way back,
                 }, f)
             os.replace(tmp_file, state_file)
@@ -161,6 +165,7 @@ class SyncStateStore:
         self.sync_state.filter_fingerprints = {}
         self.sync_state.had_files = {}
         self.sync_state.resync_reasons = {}
+        self.sync_state.retries = {}
         self.sync_state.resync_choices = {}
 
     def _save_sync_errors(self):

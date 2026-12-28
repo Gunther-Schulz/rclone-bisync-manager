@@ -10,7 +10,7 @@ import os
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from rclone_bisync_manager import subprocess_executor
 from rclone_bisync_manager.config import get_state_dir, options_for
@@ -230,6 +230,30 @@ def kept_twice(key, local):
             found |= {tuple(sorted(names)) for names in pairs.values()}
         _TWICE[place] = (now, sorted(found))
     return [list(names) for names in _TWICE[place][1] if all(os.path.lexists(os.path.join(local, n)) for n in names)]
+
+
+_GONE = {}       # folder of a job: (its kept runs, what the newest one that deleted files did)
+
+
+def deleted_lately(key, now=None):
+    """{at, local, remote, names}: how many files the newest such run deleted on which side, if that was within a day."""
+    place = folder(key)
+    kept = files(place)
+    if _GONE.get(place, (None,))[0] != kept:
+        found = None
+        for path in reversed(kept):
+            run = read(path) or {}
+            here, there = ((run.get("counts") or {}).get(f"deleted {side}", 0) for side in ("local", "remote"))
+            if here or there:
+                found = {"at": run.get("ended"), "local": here, "remote": there,
+                         "names": sorted(name for what, _, name in run.get("changes") or () if what == "deleted")[:5]}
+                break
+        _GONE[place] = (kept, found)
+    found = _GONE[place][1]
+    try:
+        return found if found and (now or datetime.now()) - datetime.fromisoformat(found["at"]) < timedelta(days=1) else None
+    except (TypeError, ValueError):
+        return None
 
 
 # -- while a job runs

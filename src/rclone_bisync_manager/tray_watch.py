@@ -1,6 +1,7 @@
 """What the window knows about the daemon, and how it starts and stops it. No toolkit in here."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.daemon_client import request_status
 from rclone_bisync_manager.env_helpers import RUNNING_CODE, installed_code
 from rclone_bisync_manager.runtime_paths import get_lock_file_path, read_crash_log
+from rclone_bisync_manager.reasons import cause, first_error, plain
 from rclone_bisync_manager.status_protocol import DaemonState, status_to_display_state
 
 MISSES = 3              # so many looks without an answer, and the daemon counts as not running
@@ -148,6 +150,23 @@ def daemon_command():
     name = "rclone-bisync-manager"
     beside = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), name)
     return beside if os.access(beside, os.X_OK) else name
+
+
+def open_versions(local, remote, name, conf=None):
+    """Open a file as it is here, and a copy of it as it is on the other side. Returns what went wrong, or None."""
+    place = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "rclone-bisync-manager", "other-side")
+    shutil.rmtree(place, ignore_errors=True)
+    copy = os.path.join(place, "other side - " + os.path.basename(name))
+    try:
+        os.makedirs(place, mode=0o700)
+        said = subprocess.run(["rclone", "--ask-password=false", *(["--config", conf] if conf else []), "copyto", f"{remote.rstrip('/')}/{name}" if not remote.endswith(":") else
+                               remote + name, copy], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+        if said.returncode:
+            return f"The version on the other side could not be fetched. {plain(cause(said.stderr) or first_error(said.stderr))}"
+        os.chmod(copy, 0o400)       # what is written into it would be lost
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"The version on the other side could not be fetched: {e}"
+    return open_path(os.path.join(local, name)) or open_path(copy)
 
 
 def open_path(path):

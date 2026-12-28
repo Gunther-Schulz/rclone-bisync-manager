@@ -69,7 +69,7 @@ del w.cfg["rclone_options"]["bwlimit"]
 if "sftp" in opts: time.sleep(2)
 st=[]
 for _ in range(3):
-    r=w.sync(); st.append((r.returncode,"R" if "Resync of job" in r.said or "resync" in r.said.lower() and "Resync completed" in r.said else "")); 
+    r=w.sync(); st.append((r.returncode,"R" if "job: both sides are the same again" in r.said or "resync" in r.said.lower() and "Resync completed" in r.said else "")); 
     if r.returncode==0 and w.state()=={"sync":"COMPLETED","resync":"COMPLETED"}: break
 w.sync()
 have={}

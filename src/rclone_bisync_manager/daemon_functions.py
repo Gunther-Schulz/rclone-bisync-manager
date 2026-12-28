@@ -220,6 +220,7 @@ def daemon_main():
             state.config_error_message = None
             clear_crash_log()
             print("Scheduling tasks")
+            read_retries(state)
             _keep_what_the_pause_holds(state)
             _daemon_scheduler.schedule_tasks(_daemon_config._config.sync_jobs, _daemon_config._config.run_missed_jobs)
             if _daemon_config._config.run_initial_sync_on_startup:
@@ -327,8 +328,35 @@ def process_sync_queue():
                 STOP_ASKED.discard(key)
 
 
+def _keep_retries(state):
+    """They outlive a restart. A try that was begun and cut off by the end of the daemon is still kept as due."""
+    store = get_sync_state_store()
+    store.sync_state.retries = {k: [n, at.isoformat() if at else None] for k, (n, at) in state.retries.items()}
+    try:
+        store.save()
+    except OSError as e:
+        log_error(f"When jobs are tried again could not be written down: {e}")
+
+
+def read_retries(state):
+    for key, kept in (get_sync_state_store().sync_state.retries or {}).items():
+        try:
+            state.retries[key] = (int(kept[0]), datetime.fromisoformat(kept[1]) if kept[1] else None)
+        except (TypeError, ValueError, IndexError, KeyError):
+            log_error(f"When {key} is tried again could not be read; it waits for its next planned time.")
+
+
 def plan_retry(state, key):
     """After a run: where the other side was not to be reached, the job is tried again before its next planned time."""
+    if state.shutting_down:
+        return
+    before = dict(state.retries)
+    _plan_retry(state, key)
+    if state.retries != before:
+        _keep_retries(state)
+
+
+def _plan_retry(state, key):
     error = _recorded(key) or {}
     # A resync that this very run made necessary waits for its planned time, so that the user can look at it before.
     owed = get_sync_state_store().sync_state.resync_reasons.get(key) and error.get("sync_type") != "Resync"
@@ -649,6 +677,7 @@ def preview_job(key, resync=False):
             key, f"{ctx.job.rclone_remote}:{ctx.job.remote}", local),
         "state": "new" if job_state["last_good"] is None else "well" if job_state["sync_status"] == "COMPLETED"
                  and job_state["resync_status"] == "COMPLETED" else "trouble",
+        "kind": kind_of((_recorded(key) or {}).get("message")), "conf": options.get("config"),
         "backup": (options.get("backup_dir2") if options.get("backup_dir1") else None) or backup_folder(key, local, ctx),
     }
     empty, found = None, f"{key} is syncing at the moment"
