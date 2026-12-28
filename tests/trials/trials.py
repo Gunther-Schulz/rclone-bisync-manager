@@ -781,6 +781,24 @@ def told_as_it_was(w):
 
 
 @case
+def exclude_file_changed(w):
+    """More patterns in the file that exclude_from names, while the daemon runs and nothing is reloaded: no file is taken for a deleted one."""
+    ex = f"{w.base}/ex.txt"; open(ex, "w").write("*.bak\n"); w.cfg["rclone_options"]["exclude_from"] = ex
+    w.seed(); w.sync(); w.daemon(); w.ask(); open(ex, "a").write("f0[1-4]\n"); w.ask(); w.ask(); told = w.read(f"{ROOT}/notify.log")
+    w.expect("gone" not in told and "deleted on" not in told and card(w)[0].startswith("In sync"), "nothing is told as deleted")
+    w.expect(all("f01" in w.names(s) for s in (w.local, w.remote)), "both keep the files"); w.stop()
+
+
+@case
+def waiting_when_stopped(w):
+    """A run that was asked for and waits when the daemon is stopped is done after the next start; a resync is not."""
+    other = f"{w.remote_root}/two"; w.cfg["sync_jobs"]["two"] = {**w.job, "local": "two", "remote": "two"}; w.seed(); w.sync("two"); w.cli("sync", "two")
+    w.daemon(); w.slow(); w.config(); w.cli("daemon", "reload"); w.put(w.remote, "big", "big", 50, 9_000_000)
+    w.ask(wait=False); w.wait_transfer(); w.put(f"{w.base}/two", "asked", "x", 60); tray(w, "request_run('two')"); w.stop(); w.expect("asked" not in w.names(other), "TRIAL: it had not run")
+    w.slow(False); w.daemon(); time.sleep(3); w.idle(); w.expect("asked" in w.names(other), "it is done after the start"); w.stop()
+
+
+@case
 def dry_run_by_hand(w):
     """-d changes nothing: with sync, with a daemon started so, also after a reload; add-sync refuses it."""
     w.seed(); w.sync(); os.remove(f"{w.local}/f05"); w.put(w.local, "new", "n", 60); before = w.names(w.local), w.names(w.remote)

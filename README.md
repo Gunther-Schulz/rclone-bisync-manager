@@ -44,7 +44,7 @@ A daemon-based manager for automated, bidirectional file sync using [rclone bisy
 - **Global and per-job options** – Shared `rclone_options`, `bisync_options`, `resync_options`; override per job (most specific wins).
 - **Missed jobs** – Optional run of missed jobs on daemon start; optional initial sync on startup.
 - **CPU limit** – Optional cap on CPU usage for sync processes.
-- **Filter rules** – Optional filter file (rclone `--filters-file` format). Any change to your filtering — the file *or* the `exclude`/`include` options — forces a resync of the affected jobs first, so newly-excluded files are never mistaken for deletions.
+- **Filter rules** – Optional filter file (rclone `--filters-file` format). Any change to your filtering — the file, the `exclude`/`include` options, or a file that `exclude_from` and the like name — forces a resync of the affected jobs first, so newly-excluded files are never mistaken for deletions.
 - **Access check** – Opt-in: set `check_access` and sync only runs when the `RCLONE_TEST` marker exists on both sides.
 - **System tray** – Optional tray app: a window with the state of each job and what to do where one stands still, and an icon with the state at a glance.
 - **Status server** – Unix socket used by tray and `daemon status` for live daemon and job status.
@@ -212,7 +212,7 @@ That's all you need. Deletions are guarded out of the box by bisync's `--max-del
 ### Config file location
 
 - **Default:** `$XDG_CONFIG_HOME/rclone-bisync-manager/config.yaml` (if `XDG_CONFIG_HOME` is unset, `~/.config/...` is used).
-- **Override:** `--config PATH` for any CLI or tray command.
+- **Override:** `--config PATH` with `sync`, `daemon start` and the tray. A daemon that is already running keeps its own file: commands for it are refused where the two differ, and the window shows the daemon's.
 - Empty or unset `XDG_CONFIG_HOME` is treated as “use default”; see [Paths and environment](#paths-and-environment).
 
 ### Structure overview
@@ -279,12 +279,12 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 | Filter-change resync | always on | Changing what you filter (the filters file, or any `exclude`/`include`/`min-size`/`max-age` option) makes previously-synced files drop out of rclone's listings — which bisync would read as deletions and propagate. Affected jobs are forced to resync first. |
 | `--force-bisync` | off | **Turns `max_delete` OFF.** Deletions become unlimited. Only use it when you have decided that a large deletion is correct. |
 | The lock of a run that was cut off | always on | rclone leaves its lock file when it is killed. It is cleared by itself only if it belongs to an rclone that the manager started on this computer and that has ended for certain (process gone, or the computer started anew). An rclone that still works is waited for. In every other case the job stands still and the window offers "Clear the lock and run…". |
-| Resync only on rclone's word | always on | A bisync that aborts with exit 7 is resynced only if rclone says `Must run --resync to recover`. Missing prior listings count as needing one too (under `--resilient` rclone calls them retryable, but no bisync can recreate them — changing a job's `remote` or `local` causes this). If rclone says the error is `retryable without --resync` (e.g. a dropped listing call), the next run simply retries the bisync; three such aborts in a row raise a desktop notification. If it says neither, nothing is resynced and you get a desktop notification. |
+| Resync only on rclone's word | always on | A bisync that aborts with exit 7 is resynced only if rclone says `Must run --resync to recover`. Missing prior listings count as needing one too (under `--resilient` rclone calls them retryable, but no bisync can recreate them — changing a job's `remote` or `local` causes this). If rclone says the error is `retryable without --resync` (e.g. a dropped listing call), the next run simply retries the bisync; three such aborts in a row raise a desktop notification; where the other side was not to be reached, it comes after the tries that go by themselves (5, 15 and 60 minutes) have failed too. If it says neither, nothing is resynced and you get a desktop notification. |
 | Resync keeps the newer file | `resync_mode: newer` | A resync keeps one version of every file that differs. Plain `--resync` means `--resync-mode path1` — the **remote** — which replaces local edits not yet uploaded with older remote copies. Unless a job sets `resync_mode` itself, the newer file wins, **where rclone can compare dates**: if one side keeps no file times (WebDAV with `vendor = other`) or `compare` leaves `modtime` out, rclone ignores the mode and the remote's version stays. The window says which case it is and lets you choose the side. Where the remote keeps no file times, a resync that nobody asked for does not start while files differ: the job waits until you choose in the window, or set `resync_mode` to `path1` (the remote wins) or `path2` (this computer wins) in its `resync_options`. `sync JOB --resync` runs at once and takes the remote's version. So does every resync where the remote keeps file times but `compare` leaves `modtime` out. The replaced version is kept either way. |
 | `resilient` | on, unless the config sets it | rclone's option for runs in the background. A run that stops with a less serious error, because a folder is empty or the connection was lost, still stops and changes nothing, but the next run is an ordinary sync. Without it rclone asks for a resync, and that brings back files you had deleted since. `resilient: false` in the `bisync_options` switches it off. rclone says its behaviour may change in a future version. |
 | `recover` | on, unless the config sets it | rclone's option for a run that was cut off, by switching the computer off for example: the next run goes on from the record of the last good one. Without it such a job may need a resync, and that brings back files you had deleted since. The price: if a file was synced in the run that was cut off and is changed again before the next one, rclone may take it for changed on both sides, so two versions are kept somewhat more often. `recover: false` in the `bisync_options` switches it off. |
 | Empty or missing side | always on | A job that had files is not resynced by itself while one side is empty or missing (a drive that is not mounted). It waits and tells you; ask for a resync yourself if the side is meant to be refilled. That a job had files is also known from the list of its runs on the Log page, so it holds after `~/.cache` was emptied. |
-| Resync backup | `<local_base_path>/.rclone-bisync-backups/<job>/<timestamp>/` and `.../<timestamp>-remote/` | Every file a resync replaces is kept: local ones are moved to the first folder (`--backup-dir2`), the remote's versions are copied to the second **before** the resync. If that copy fails, the resync does not start. A desktop notification names the files. Where a job is `local_base_path` itself, `~/.local/state/rclone-bisync-manager/backups/<job>/` is used. Old backups are never deleted for you. Set `backup_dir2` / `backup_dir1` in a job's `resync_options` to let rclone keep them elsewhere. |
+| Resync backup | `<local_base_path>/.rclone-bisync-backups/<job>/<timestamp>/` and `.../<timestamp>-remote/` | Every file a resync replaces is kept: local ones are moved to the first folder (`--backup-dir2`), the remote's versions are copied to the second **before** the resync. If that copy fails, the resync does not start. A desktop notification names the files (with `backup_dir1`/`backup_dir2` of your own only the folders). Where a job is `local_base_path` itself, `~/.local/state/rclone-bisync-manager/backups/<job>/` is used. Old backups are never deleted for you. Set `backup_dir2` / `backup_dir1` in a job's `resync_options` to let rclone keep them elsewhere. |
 
 ### When you have emptied a folder on purpose
 
@@ -315,7 +315,7 @@ If a job needs repairing, a resync is almost always the thing you want (*More �
 - **Global** – Apply to all jobs unless overridden.
 - **Per job** – Merge with or override global options.
 - **Disallowed keys** (reserved by the manager): `resync`, `bisync`, `log-file`. Do not put these in option dicts.
-- Names can be written with `_` or `-` (`max_size`, `max-size`); it is the same option. Twice in one block is an error.
+- Names can be written with `_` or `-` (`max_size`, `max-size`); it is the same option. The same name twice in one block is an error, also for jobs.
 - Use `null` for flags that take no value (e.g. `recover: null`). See [rclone documentation](https://rclone.org/flags/).
 
 Example (see `examples/config.yaml.example` for a full file):
@@ -435,19 +435,19 @@ rclone-bisync-manager sync myjob --config /path/to/config.yaml
 
 ## Usage (CLI)
 
-All commands accept optional **`--config PATH`** to use a config file other than the default.
+**`--config PATH`** uses a config file other than the default, with `sync` and `daemon start`. The other commands talk to the running daemon, which keeps its own file; they refuse another one.
 
 ### Global options (CLI)
 
 - **`--version`** / **`-V`** – Print version and exit (no config loaded).
 - **`--config PATH`** – Config file path.
-- **`-d` / `--dry-run`** – Dry run (no changes). With `sync` and `daemon start`; the other commands refuse it, since they only talk to the running daemon.
+- **`-d` / `--dry-run`** – Dry run: no file is changed; a local folder that is missing is created. With `sync` and `daemon start`; the other commands refuse it, since they only talk to the running daemon.
 - **`--console-log`** – Also print log messages to the console (useful for daemon start debugging).
 
 ### Daemon
 
 ```bash
-rclone-bisync-manager daemon start    # Start daemon (never returns on success)
+rclone-bisync-manager daemon start    # Start daemon in the background
 rclone-bisync-manager daemon stop     # Stop daemon via socket
 rclone-bisync-manager daemon status   # Print status from status server
 rclone-bisync-manager daemon reload   # Reload config without restart
@@ -505,7 +505,7 @@ rclone-bisync-manager-tray [options]
 
 **What is kept of the runs:** the last 20 per job in which something happened, in `~/.local/state/rclone-bisync-manager/runs/` (runs without a change are only counted). Of one run at most 5,000 names are kept, so after a first sync of many files the search does not find each of them; the numbers are always right. A first sync of 100,000 files took 23 kB. rclone is run with `-v` for this where your config does not say how much it logs; with `quiet`, `use_json_log` or a `log_level` above `INFO` the files cannot be named.
 
-**The icon's menu** names each job. *Sync photos now* syncs that one; where a job is running, waits or needs you, its line says so and opens the window there. A line that has turned into *Sync … now* less than 2 seconds ago opens the window too: it may have been clicked for what it said before.
+**The icon's menu** names each job, with many of them the first 12. *Sync photos now* syncs that one; where a job is running, waits or needs you, its line says so and opens the window there. A line that has turned into *Sync … now* less than 2 seconds ago opens the window too: it may have been clicked for what it said before.
 
 ***Pause all until…*** (Jobs page and icon menu): 1 hour from now, tomorrow at 6, or until you resume: no job starts by itself. A sync that is running finishes, and what you ask for (*Sync now*, `add-sync`) runs. Afterwards each job that was due meanwhile runs once. A restart of the daemon or the computer does not end the pause.
 
@@ -537,8 +537,9 @@ A sign stands in the middle only where something is held or needs you.
 | blue | none | a sync is running |
 | yellow, purple | none | starting, stopping |
 | red | ! | a job needs you |
-| purple | ! | the config file has an error, nothing is synced |
-| amber | ? | the config file was changed and not read again yet |
+| amber | … | a job waits for its next try, or was not synced yet |
+| purple | ! | the config file has an error and the daemon has no earlier settings to go on with: nothing is synced |
+| amber | ? | the config file was changed and not read again yet, or has an error and the settings from before go on |
 | gray | ‖ | paused, no job starts by itself |
 | gray, red | × | the daemon is not running |
 
@@ -609,8 +610,9 @@ Restart=on-failure
 KillMode=mixed
 KillSignal=SIGTERM
 
-# A first resync of a large remote can run for hours; let it finish instead of being killed.
-TimeoutStopSec=2h
+# The daemon gives a running sync 20 seconds, then it stops rclone itself, which can take half a
+# minute more. The job goes on at the next start.
+TimeoutStopSec=2min
 
 [Install]
 WantedBy=default.target

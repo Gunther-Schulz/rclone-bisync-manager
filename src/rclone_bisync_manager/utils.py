@@ -27,11 +27,12 @@ def ensure_rclone_dir():
         os.chmod(rclone_dir, 0o777)
 
 
-def compute_filter_fingerprint(job, cfg):
+def compute_filter_fingerprint(job, cfg, files=True):
     """Hash everything that decides which files this job filters out.
 
     Covers the filters file AND the exclude/include/filter options, from both global and job
-    config. Hashing only the file (as this used to) left every --exclude in rclone_options
+    config. files=False: as earlier versions wrote it, without what stands in the files that exclude_from
+    and the like name. Hashing only the file (as this used to) left every --exclude in rclone_options
     unguarded: add one, and the newly-excluded files get deleted on the other side.
     """
     parts = []
@@ -54,7 +55,19 @@ def compute_filter_fingerprint(job, cfg):
         if is_filter(key) and value != merged.get(key) and not (key == 'filters_file' and cfg.exclusion_rules_file):
             parts.append(f"bisync:{key}={value!r}")
 
+    for name in sorted(_filter_files(job, cfg)) if files else ():
+        parts.append(f"from:{name}={calculate_md5(name)}")
     return hashlib.md5("\n".join(parts).encode('utf-8')).hexdigest()
+
+
+def _filter_files(job, cfg):
+    """The files with patterns that the options name. rclone itself watches only its filters_file."""
+    found = set()
+    for kind in ('bisync', 'resync'):
+        for key, value in options_for(kind, cfg, job).items():
+            if key in ('exclude_from', 'include_from', 'filter_from', 'files_from', 'files_from_raw'):
+                found.update(os.path.expanduser(str(v)) for v in (value if isinstance(value, list) else [value]) if v)
+    return found
 
 
 def rules_file_problem(path):
@@ -104,10 +117,32 @@ def handle_filter_changes():
         )
 
 
-def _mark_changed_filters(cfg, store, changed):
+def note_changed_filters(job_key):
+    """Before a run: a file that exclude_from names can have been changed without a reload."""
+    from rclone_bisync_manager.sync_state_store import STATE_LOCK, get_sync_state_store
+
+    cfg, changed = get_config(), []
+    if not cfg._config or job_key not in cfg._config.sync_jobs or not _filter_files(cfg._config.sync_jobs[job_key], cfg._config):
+        return
+    with STATE_LOCK:
+        _mark_changed_filters(cfg, get_sync_state_store(), changed, job_key)
+        if changed:
+            get_sync_state_store().save()
+            log_message(f"A file with filters of {job_key} was changed: it resyncs before its next sync.")
+
+
+def _mark_changed_filters(cfg, store, changed, only=None):
     for job_key, job in cfg._config.sync_jobs.items():
-        fingerprint = compute_filter_fingerprint(job, cfg._config)
+        if only not in (None, job_key):
+            continue
+        try:
+            fingerprint = compute_filter_fingerprint(job, cfg._config)
+            as_before = compute_filter_fingerprint(job, cfg._config, files=False)
+        except OSError:
+            continue            # such a file is away: rclone will say so, and one that comes back unchanged is no change
         previous = store.sync_state.filter_fingerprints.get(job_key)
+        if previous == as_before:       # written by an earlier version: nothing is known of those files yet
+            previous = fingerprint
         # No previous fingerprint means we have never recorded one (fresh install, or an upgrade
         # from a version without them). Record it, but don't force a resync off the back of it --
         # that would make upgrading kick off a full resync of every job.

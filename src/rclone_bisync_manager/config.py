@@ -78,20 +78,26 @@ _EXPECTED = {"string_type": "has to be one text; put it in quotes", "bool_parsin
 
 
 def _written_twice(text):
-    """YAML lets the last of two entries of the same name win without a word: the first job would simply not be synced any more."""
-    top = yaml.compose(text, Loader=yaml.SafeLoader)
-    if not isinstance(top, yaml.MappingNode):
-        return None
-    blocks = [v for k, v in top.value if k.value == "sync_jobs" and isinstance(v, yaml.MappingNode)]
-    for keys, what in (([k for k, _ in top.value if k.value == "sync_jobs"], "sync_jobs"), *(([k for k, _ in b.value], "the job") for b in blocks)):
+    """YAML lets the last of two entries of the same name win without a word: a job is not synced any more, a max_delete is another one."""
+    def look(node, path):
+        if isinstance(node, yaml.SequenceNode):
+            return next((found for n in node.value for found in [look(n, path)] if found), None)
+        if not isinstance(node, yaml.MappingNode):
+            return None
         lines = {}
-        for k in keys:
-            if k.value in lines and k.value != "<<":
-                name = what if what == "sync_jobs" else f"{what} {k.value}"
-                return (f"Line {k.start_mark.line + 1}: {name} stands there a second time, the first is in line {lines[k.value]}. Only the last one would "
-                        f"count. " + ("Put all jobs below one." if what == "sync_jobs" else "Give one of them another name."))
-            lines[k.value] = k.start_mark.line + 1
-    return None
+        for k, v in node.value:
+            name = str(k.value)
+            if name in lines and name != "<<":
+                job = path == ["sync_jobs"]
+                what = f"the job {name}" if job else name + (f" of {' / '.join(path)}" if path else "")
+                return (f"Line {k.start_mark.line + 1}: {what} stands there a second time, the first is in line {lines[name]}. Only the last one would "
+                        f"count. " + ("Give one of them another name." if job else "Put all jobs below one." if name == "sync_jobs" else "Keep one of them."))
+            lines[name] = k.start_mark.line + 1
+            found = look(v, [*path, name])
+            if found:
+                return found
+        return None
+    return look(yaml.compose(text, Loader=yaml.SafeLoader), [])
 
 
 def _and(words):
@@ -141,6 +147,21 @@ class SyncJobConfig(OptionsValidatorMixin):
     dry_run: bool = Field(default=False)
     force_resync: bool = Field(default=False)
     force_operation: bool = Field(default=False)
+
+    @field_validator('rclone_remote')
+    @classmethod
+    def validate_remote(cls, v):
+        if v.endswith(":"):       # `rclone listremotes` shows it so
+            raise ValueError(f"write the name without the colon at the end: {v.rstrip(':')}. With it the files would go to a folder whose name begins with a "
+                             f"colon. If this job was synced that way before, its files are in that folder in the cloud.")
+        return v
+
+    @model_validator(mode='after')
+    def validate_folder(self):
+        if self.remote.startswith(f"{self.rclone_remote}:"):
+            raise ValueError(f"remote is the folder alone, without the name of the cloud: {self.remote[len(self.rclone_remote) + 1:]!r}. As it stands the "
+                             f"files would go to a folder called {self.remote!r}.")
+        return self
 
     @field_validator('schedule')
     @classmethod

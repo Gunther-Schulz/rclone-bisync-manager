@@ -819,7 +819,8 @@ def deletion_question(key, p):
 
 
 def stop_question(running, waiting=(), refused=False):
-    dropped = f" What waits is not run any more: {', '.join(waiting)}." if waiting else ""
+    dropped = (f" What waits now runs after the next start: {', '.join(waiting)}. A resync or a deletion you said yes to has to be asked for again."
+               if waiting else "")
     if refused:
         dropped += " The changed config file has an error: the daemon cannot start again before that is repaired."
     if not running:

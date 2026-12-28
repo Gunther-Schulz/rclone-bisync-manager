@@ -152,7 +152,9 @@ def test_a_folder_that_hangs_does_not_hold_the_status():
 
 @pytest.mark.parametrize("line, refused", [
     ("add-sync a -d", "syncs for real"), ("add-sync -d a b", "sync a b -d"), ("daemon reload -d", "-d"), ("daemon pause -d", "-d"), ("daemon stop -d", "-d"),
-    ("add-sync a --config x", "--config"), ("daemon reload --config x", "--config"), ("daemon resume --hours 2", "--hours"),
+    ("daemon resume --hours 2", "--hours"), ("add-sync a --console-log", "--console-log"), ("daemon stop --console-log", "--console-log"),
+    ("sync --force-bisync", "names"), ("sync --resync a --force-bisync", "names"), ("sync --resync", "names"),
+    ("sync a --resync", None), ("sync --resync a", None), ("sync a --force-bisync", None), ("sync a --console-log", None), ("add-sync a --config x", None),
     ("sync a -d", None), ("sync -d", None), ("daemon start -d --config x", None), ("daemon pause --hours 2", None), ("add-sync a", None),
     ("daemon stop --config x", None)])
 def test_an_option_the_command_would_drop_is_refused(line, refused, monkeypatch, capsys):

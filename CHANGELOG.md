@@ -37,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--force-bisync` lifted the limit for deletions for jobs that were not named** (`sync --resync a --force-bisync`, or no name at all). It needs the names after `sync` now, and holds for those only.
+- **The same setting twice in one block** is an error that names both lines; the later one used to win without a word.
+- `rclone_remote: "cloud:"` with a colon at the end was taken, and the files went to a new folder in the cloud. It is an error now that says what to write.
+- A changed file that `exclude_from`, `include_from`, `filter_from` or `files_from` names resyncs the job first, as other changed filters do. Its files were reported as deleted.
+- A run that was waiting when the daemon stopped is done after the next start; it was forgotten, and the job shown as in sync.
+- Commands for the running daemon refuse a `--config` other than its own and options they would drop. A new `log_file_path` holds from the reload on.
 - **With `~/.cache` emptied and a drive away, the empty folder was filled from the other side**, and files changed there meanwhile were lost once the drive was back. The job now waits and asks: the list of runs on the Log page still knows that it had files. Two full sides, a new job and a changed filter go on as before.
 - **The example config** says what each line means, where the name of the remote comes from, how a job is switched on and what to press then, with schedules to copy.
 - *Pause all* is called *Pause all until…*: it asks for how long first, and looked as if a click paused at once.

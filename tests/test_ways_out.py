@@ -491,7 +491,7 @@ def test_a_filter_changed_back_before_any_run_owes_no_resync(tmp_path, monkeypat
     from rclone_bisync_manager import utils
     store = SyncStateStore(str(tmp_path))
     now, state = ["A"], store.sync_state
-    monkeypatch.setattr(utils, "compute_filter_fingerprint", lambda *a: now[0])
+    monkeypatch.setattr(utils, "compute_filter_fingerprint", lambda *a, **k: now[0])
     cfg = SimpleNamespace(_config=SimpleNamespace(sync_jobs={"a": None}))
     state.sync_status["a"] = state.resync_status["a"] = "COMPLETED"
 
@@ -519,3 +519,32 @@ def test_sync_all_leaves_out_what_would_bring_deleted_files_back():
     assert sorted(runs) == ["a", "c", "d"] and out == ["b"]
     q = t.left_out(3, 4, out)
     assert q.title.startswith("3 of 4 jobs run now") and q.text.startswith("b needs a resync first") and not q.yes
+
+
+# --- the promises of P1
+@pytest.mark.parametrize("text, said", [
+    ("rclone_options:\n  max_delete: 5\n  max_delete: 90\nsync_jobs:\n  a: {local: a, rclone_remote: c, remote: a}\n", "max_delete of rclone_options stands there a second time, the first is in line 3"),
+    ("sync_jobs:\n  a: {local: a, rclone_remote: c, remote: a, remote: b}\n", "remote of sync_jobs / a stands"),
+    ("sync_jobs:\n  a: {local: a, rclone_remote: 'c:', remote: a}\n", "write the name without the colon at the end: c."),
+    ("sync_jobs:\n  a: {local: a, rclone_remote: c, remote: 'c:a'}\n", "remote is the folder alone"),
+    ("sync_jobs:\n  a: {local: a, rclone_remote: ':sftp,host=x', remote: 'a:b'}\n", None)])
+def test_what_would_be_taken_otherwise_than_it_was_meant(tmp_path, text, said):
+    c = Config()
+    c.config_file = str(tmp_path / "c.yaml")
+    (tmp_path / "c.yaml").write_text(f"local_base_path: {tmp_path}\n{text}")
+    if said is None:
+        return c.load_and_validate_config(SimpleNamespace(command="x"))
+    with pytest.raises(ValueError) as e:
+        c.load_and_validate_config(SimpleNamespace(command="x"))
+    assert said in str(e.value)
+
+
+def test_another_config_for_a_running_daemon_is_refused(monkeypatch, tmp_path):
+    from rclone_bisync_manager import commands
+    a = SimpleNamespace(command="add-sync", config=str(tmp_path / "other"))
+    monkeypatch.setattr(commands, "request_status", lambda: {"config_file_location": str(tmp_path / "one")})
+    assert "uses" in commands._other_config(a)
+    a.config = str(tmp_path / "one")
+    assert commands._other_config(a) is None
+    a.command, a.config = "sync", str(tmp_path / "other")
+    assert commands._other_config(a) is None

@@ -9,7 +9,7 @@ import traceback
 import uuid
 from rclone_bisync_manager.status_server import owed_reason, start_status_server
 from rclone_bisync_manager.sync_state_store import get_sync_state_store
-from rclone_bisync_manager.logging_utils import log_message, log_error
+from rclone_bisync_manager.logging_utils import log_message, log_error, setup_loggers
 from rclone_bisync_manager.subprocess_executor import terminate_current_child
 
 # How long a sync in flight gets to finish on its own before shutdown stops rclone.
@@ -152,7 +152,16 @@ def _run_main_loop(state, status_thread):
         log_message(f"Cleaned up {queue_cleanup_count} excess jobs from sync queue during shutdown")
 
     if state.queued_paths:
-        log_message(f"Not run any more: {', '.join(item[0] for item in list(state.sync_queue.queue))}")
+        waiting = list(state.sync_queue.queue)
+        # A resync, a lifted limit and approved deletions were a yes to what was shown then: they are asked for again.
+        later = [k for k, force, resync in waiting if not force and not resync and k not in state.approved]
+        rest = [k for k, *_ in waiting if k not in later]
+        log_message("Not run any more: " + (", ".join(rest) or "none") + f". After the next start: {', '.join(later) or 'none'}")
+        try:
+            get_sync_state_store().sync_state.waiting = later
+            get_sync_state_store().save()
+        except OSError as e:
+            log_error(f"Could not write down which jobs were waiting: {e}")
     state.queued_paths.clear()
     state.shutdown_complete = True
     log_message('Daemon shutdown complete.')
@@ -395,6 +404,12 @@ def go_on_after_cut(state):
     if state.pause or not getattr(_daemon_config, "_config", None):
         return
     now = get_sync_state_store().sync_state
+    waiting, now.waiting = now.waiting, []
+    for key in waiting:
+        job = _daemon_config._config.sync_jobs.get(key)
+        if job is not None and key not in now.unfinished and now.resync_reasons.get(key) in (None, "first"):
+            log_message(f"{key} was waiting for its turn when the daemon was stopped. It runs now.")
+            add_to_sync_queue(key)
     for key in list(now.unfinished):
         job = _daemon_config._config.sync_jobs.get(key)
         if job is None or not job.active or key in state.queued_paths or key == state.currently_syncing:
@@ -854,6 +869,7 @@ def reload_config():
     args = state.args if state.args is not None else _daemon_config.args
     state.reload_again = False
     try:
+        log_before = getattr(_daemon_config, "log_file_path", None)
         try:
             _daemon_config.load_and_validate_config(args)
         except Exception as e:
@@ -861,6 +877,9 @@ def reload_config():
                 raise
             return _keep_old_settings(state, str(e))
         _daemon_config.reset_config_changed_flag()  # Only clear after successful load so status never briefly reports False before apply
+        if log_before and getattr(_daemon_config, "log_file_path", None) != log_before:
+            log_message(f"The log goes on in {_daemon_config.log_file_path}.")
+            setup_loggers(getattr(args, "console_log", False))
         log_message("Config reloaded successfully.")
         # A reload is the usual moment a changed filter file first gets noticed.
         handle_filter_changes()

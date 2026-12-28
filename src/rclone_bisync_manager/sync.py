@@ -16,7 +16,7 @@ from rclone_bisync_manager.config import crossing_filters, options_for
 from rclone_bisync_manager import locks, runs, tray_link
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain
-from rclone_bisync_manager.utils import rules_file_problem
+from rclone_bisync_manager.utils import note_changed_filters, rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
 from rclone_bisync_manager.resync_backup import (
@@ -530,6 +530,8 @@ def _perform(key, context):
 
     log_message(f"Performing sync operation for {key}. Force bisync: {context.force_bisync}, Force resync: {context.force_resync}, Dry run: {context.dry_run}")
 
+    if context.state_store is None or context.state_store is get_sync_state_store():
+        note_changed_filters(key)
     try:
         fingerprints = (context.state_store or get_sync_state_store()).sync_state.filter_fingerprints
         filters_at_start = fingerprints.get(key)

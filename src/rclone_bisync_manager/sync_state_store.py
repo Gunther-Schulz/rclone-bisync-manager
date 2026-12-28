@@ -40,6 +40,8 @@ class SyncState:
         self.folders = {}
         # job_key -> the filters' fingerprint of the last good run, while a resync is owed only because they were changed since.
         self.filters_before = {}
+        # Jobs whose run was still waiting when the daemon was stopped.
+        self.waiting = []
 
     def chosen(self, job_key, remote_path, local_path):
         """That mode, if it was chosen for these two folders."""
@@ -113,6 +115,7 @@ class SyncStateStore:
                     self.sync_state.unfinished = state.get("unfinished") or {}
                     self.sync_state.folders = state.get("folders") or {}
                     self.sync_state.filters_before = state.get("filters_before") or {}
+                    self.sync_state.waiting = list(state.get("waiting") or [])
                     self.sync_state.resync_choices = state["resync_choices"] if "resync_choices" in state else {
                         k: [mode] for k, mode in state.get("resync_modes", {}).items()}
             except (ValueError, AttributeError):
@@ -156,6 +159,7 @@ class SyncStateStore:
                     "unfinished": self.sync_state.unfinished,
                     "folders": self.sync_state.folders,
                     "filters_before": self.sync_state.filters_before,
+                    "waiting": self.sync_state.waiting,
                     "resync_modes": {k: c[0] for k, c in self.sync_state.resync_choices.items()},     # for a way back,
                 }, f)
             os.replace(tmp_file, state_file)
@@ -181,6 +185,7 @@ class SyncStateStore:
         self.sync_state.unfinished = {}
         self.sync_state.folders = {}
         self.sync_state.filters_before = {}
+        self.sync_state.waiting = []
         self.sync_state.resync_choices = {}
 
     def _save_sync_errors(self):

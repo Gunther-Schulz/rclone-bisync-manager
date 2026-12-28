@@ -1,0 +1,20 @@
+#!/usr/bin/python3
+"""The real window with its boxes made anew all the time, for somebody who reads it meanwhile (cases/read-while-changing.sh)"""
+import sys
+from unittest.mock import MagicMock
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from rclone_bisync_manager import status_protocol as sp, tray_text, tray_window
+a = QApplication(sys.argv); a.setApplicationName('rclone-bisync-manager')
+app = MagicMock(window=None, last_status=None); app.config_file = lambda: '/tmp/t/none'
+app.watch = MagicMock(status=None, starting=False, silent=None, start_error=None, outdated=None)
+w = tray_window.Window(app); app.window = w; n = [0]
+def job(i): return {sp.SYNC_STATUS: 'COMPLETED', sp.RESYNC_STATUS: 'COMPLETED', sp.LAST_GOOD: f'2026-12-28T{n[0] % 24:02}:{i:02}:00', sp.LOCAL: '/l', sp.REMOTE: 'r:x'}
+def step():
+    n[0] += 1
+    s = app.watch.status = {'running': True, sp.SYNC_JOBS: {f'job{i}': job(i) for i in range(9)}} if n[0] % 3 else {'running': False}
+    w.show_status(app.watch, tray_text.jobs_of(s), True)
+    if n[0] % 5 == 0: w.ask(tray_text.stop_question(None), None)
+    if n[0] % 5 == 3 and w.question is not None: w.question.close()
+    print(n[0], flush=True)
+t = QTimer(); t.timeout.connect(step); t.start(120); w.show(); a.exec()

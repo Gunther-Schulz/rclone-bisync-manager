@@ -75,7 +75,7 @@ def test_fingerprint_is_stable_for_unchanged_config(tmp_path):
 def test_the_fingerprint_is_the_one_earlier_versions_wrote():
     """Else every job resyncs at the update. Value computed with 0.4.0b6."""
     options = {"min_size": "1M", "exclude_from": "/x", "exclude": ["*.tmp"], "filters_file": "/f"}
-    assert compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options=options)) == "3b28638f19873351cb1d2e8094ee09f8"
+    assert compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options=options), files=False) == "3b28638f19873351cb1d2e8094ee09f8"
 
 
 def test_a_missing_rules_file_stops_the_job_and_is_no_filter_change(tmp_path, monkeypatch):
@@ -107,3 +107,24 @@ def test_a_filter_of_the_bisync_is_seen_beside_another_value_for_the_resync():
             bisync_options={"max_size": bisync}, resync_options={"max_size": resync}))
     assert of("5M", "5M") != of("1M", "5M")
     assert of("5M", "5M") == compute_filter_fingerprint(FakeJob(), FakeConfig(rclone_options={"max_size": "5M"}))
+
+
+def test_what_stands_in_the_file_of_exclude_from_counts_too(tmp_path, monkeypatch):
+    from rclone_bisync_manager import utils
+    from rclone_bisync_manager.sync_state_store import SyncStateStore
+    rules, store = tmp_path / "ex", SyncStateStore(str(tmp_path))
+    rules.write_text("*.bak\n")
+    job, schema = FakeJob(rclone_options={"exclude_from": str(rules)}), FakeConfig()
+    schema.sync_jobs = {"a": job}
+    cfg, state = type("C", (), {"_config": schema})(), store.sync_state
+
+    def look():
+        changed = []
+        utils._mark_changed_filters(cfg, store, changed, "a")
+        return changed
+    state.filter_fingerprints["a"] = compute_filter_fingerprint(job, schema, files=False)      # of an earlier version
+    assert look() == [] and look() == []
+    rules.write_text("*.bak\n*.tmp\n")
+    assert look() == ["a"] and state.resync_reasons["a"] == "filters" and look() == []
+    rules.unlink()
+    assert look() == []         # away is no change

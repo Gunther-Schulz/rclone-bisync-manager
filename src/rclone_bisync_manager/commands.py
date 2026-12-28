@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import daemon
 
 from rclone_bisync_manager.config import signal_handler
-from rclone_bisync_manager.daemon_client import request_add_sync, request_pause, request_reload, request_resume
+from rclone_bisync_manager.daemon_client import request_add_sync, request_pause, request_reload, request_resume, request_status
 import rclone_bisync_manager.daemon_functions as daemon_functions
 from rclone_bisync_manager.daemon_functions import daemon_main, print_daemon_status, stop_daemon
 from rclone_bisync_manager.scheduler import SyncScheduler
@@ -40,8 +40,22 @@ from rclone_bisync_manager.utils import (
 from rclone_bisync_manager.subprocess_executor import verify_required_tools
 
 
+def _other_config(args):
+    """--config with a command for the running daemon, which reads another file: it would be dropped without a word."""
+    if not getattr(args, "config", None) or args.command == "sync" or getattr(args, "action", None) == "start":
+        return None
+    theirs = (request_status() or {}).get("config_file_location")
+    if not theirs or os.path.realpath(theirs) == os.path.realpath(os.path.expanduser(args.config)):
+        return None
+    return f"Error: the running daemon uses {theirs}, not {args.config}, and it keeps the file it was started with. Nothing was done."
+
+
 def run_command(args, config_obj):
     """Dispatch by (command, action). Returns exit code 0 or 1, or never returns (daemon start)."""
+    problem = _other_config(args)
+    if problem:
+        print(problem)
+        return 1
     if args.command == "daemon":
         if args.action == "start":
             return run_daemon_start(args, config_obj)

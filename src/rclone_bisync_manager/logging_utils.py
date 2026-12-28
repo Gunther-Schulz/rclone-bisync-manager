@@ -96,7 +96,11 @@ def setup_loggers(console_log=False):
         cfg.console_log = console_log
     # Use stdlib logger for all output; add/remove handlers based on config
     _stdlib_logger.setLevel(logging.DEBUG)
+    old = list(_stdlib_logger.handlers)
     _stdlib_logger.handlers.clear()
+    for handler in old:
+        if isinstance(handler, logging.FileHandler):
+            handler.close()
     if cfg and getattr(cfg, "log_file_path", None):
         ensure_log_file_path()
         max_bytes, backup_count = _get_rotation_params()
