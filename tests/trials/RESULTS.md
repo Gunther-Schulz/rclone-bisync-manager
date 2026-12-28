@@ -1,3 +1,22 @@
+# A run is killed and its lock goes at once, 2026-12-28
+
+`kill_points.py`: a run with changed, new, deleted and conflicting files on both sides is killed (rclone and manager) at moments spread over the
+whole run, among them each step in which rclone writes its listings; somebody edits and deletes files after that; then the job runs again. rclone
+1.66.0 and 1.76.1, over alias and SFTP, plain, `resilient`, `recover`, both, and the settings of the example.
+
+| How the lock goes | Runs with a lock left | Version lost | Deleted files back |
+|---|---|---|---|
+| deleted at once | 588 | 0 | 0 |
+| cleared by the manager | 203 | 0 | 0 |
+| rclone takes it for run out (`max_lock`), with `recover` | 20 | 0 | 0 |
+| the same without `recover` | 20 | 0 (some only in the backup) | 20, by the resync rclone then demands |
+
+- So clearing the lock is gentler than letting it run out: then rclone throws its listings away.
+- **Killed in the moment a listing is still empty:** 1.76.1 demands a resync and the job goes on. 1.66.0 calls the error "retryable" at every run; 5 of
+  101 jobs stood still until a resync by hand. Nothing was lost.
+- 1.66.0 can leave a file `….partial` beside a conflict; it is synced like any other.
+- rclone whose daemon was killed: with a log file of its own it finishes its run; without one it ends at its next line and leaves the lock.
+
 # With the window, pause, the new resync, S3 and crypt, 2026-12-28 (branch `tray`)
 
 All cases of `trials.py`, both settings: 240 results. No silent loss. Not KEPT are only the known filter-hides-in-bisync (lost, warned in

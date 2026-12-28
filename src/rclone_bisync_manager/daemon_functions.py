@@ -15,7 +15,8 @@ from rclone_bisync_manager.subprocess_executor import terminate_current_child
 # How long a sync in flight gets to finish on its own before shutdown stops rclone.
 SHUTDOWN_SYNC_GRACE_SECONDS = 20
 from rclone_bisync_manager.utils import check_and_create_lock_file, handle_filter_changes, release_start_guard
-from rclone_bisync_manager import resync_plan
+from rclone_bisync_manager import locks, resync_plan
+from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.preview import NAMES, look, missing_drive, mounted_at, run_quietly
 from rclone_bisync_manager.sync import (
     RESYNC_DEFAULT_MODE, SAID, backup_folder, perform_sync_operations, tell_failure, tell_once,
@@ -65,6 +66,7 @@ def _run_main_loop(state, status_thread):
     """Run the main daemon loop and graceful shutdown. Uses state_module.daemon_state, _daemon_config, _daemon_scheduler."""
     last_config_check = time.time()
     config_check_interval = 1
+    last_lock_look = 0
 
     worker = threading.Thread(target=_sync_worker, args=(state,), name="sync-worker", daemon=True)
     worker.start()
@@ -74,6 +76,13 @@ def _run_main_loop(state, status_thread):
         if current_time - last_config_check >= config_check_interval:
             _daemon_config.check_config_changed()
             last_config_check = current_time
+        if current_time - last_lock_look >= LOCK_LOOK:
+            last_lock_look = current_time
+            try:
+                if not state.in_limbo and not state.config_invalid:
+                    go_on_after_locks(state)
+            except Exception as e:
+                log_error(f"The locks of earlier runs could not be looked at: {e}")
         if pauses.is_over(state.pause):
             log_message(resume()[1])
 
@@ -331,6 +340,7 @@ def check_scheduled_tasks():
 
 
 MAX_QUEUE_SIZE = 50
+LOCK_LOOK = 5           # seconds between two looks at the locks of earlier runs
 MAX_LOOKS = 3
 
 
@@ -433,6 +443,50 @@ def request_sync(key, force_bisync=False, resync=False, approved=None, looked=No
         if state.currently_syncing:
             return True, f"The {kind} of {key} starts when {state.currently_syncing} is done."
         return True, f"The {kind} of {key} starts now."
+
+
+def _lock_of(key):
+    """(path of the lock file, what is true about it now) for a job whose last run was refused because of it, else None."""
+    config = getattr(_daemon_config, "_config", None)
+    if not config or key not in config.sync_jobs:
+        return None
+    error = get_sync_state_store().sync_errors.get(os.path.join(str(config.local_base_path), config.sync_jobs[key].local))
+    if not isinstance(error, dict) or kind_of(error.get("message")) != "lock":
+        return None
+    path = locks.named_in(error["message"])
+    return (path, locks.look(path, _folders(key))) if path else None
+
+
+def clear_lock(key, seen):
+    """The user says that the lock may go: the one they were shown, and only while no rclone of it runs here.
+    Returns why not, or None."""
+    path, lock = _lock_of(key) or (None, None)
+    if lock is None or lock.state == locks.GONE:
+        return None
+    if lock.state == locks.RUNNING:
+        return f"An earlier run is still working (process {lock.pid}). Nothing was cleared; the job runs when it has ended."
+    if lock.id != seen or not locks.clear(path, seen):
+        return "The lock has changed meanwhile, or could not be cleared. Look at it again."
+    log_message(f"The lock of {key} was cleared as asked ({path}).")
+    return None
+
+
+def go_on_after_locks(state):
+    """Queue the jobs whose earlier rclone has ended meanwhile. Each lock is tried once."""
+    if state.pause or not _daemon_config._config:
+        return
+    for key, job in _daemon_config._config.sync_jobs.items():
+        if not job.active or key in state.queued_paths or key == state.currently_syncing:
+            continue
+        path, lock = _lock_of(key) or (None, None)
+        if lock is None:
+            continue
+        error = get_sync_state_store().sync_errors.get(os.path.join(str(_daemon_config._config.local_base_path), job.local)) or {}
+        this = (lock.state, lock.id or error.get("timestamp"))
+        if lock.state in locks.ENDED and state.locks_tried.get(key) != this:
+            state.locks_tried[key] = this
+            log_message(f"The earlier run of {key} has ended. The job runs now.")
+            add_to_sync_queue(key)
 
 
 def pause(until=None):
@@ -599,7 +653,8 @@ def _answer_add_sync(conn):
         if not isinstance(job, str):
             accepted, message = False, "missing job_key"
         else:
-            accepted, message = request_sync(job, force, resync, asked.get('approved'), asked.get('looked'), asked.get('mode'))
+            refused = clear_lock(job, asked["unlock"]) if asked.get("unlock") else None
+            accepted, message = (False, refused) if refused else request_sync(job, force, resync, asked.get('approved'), asked.get('looked'), asked.get('mode'))
             log_message(f"Asked for {job} (force: {force}, resync: {resync}, approved deletions: "
                         f"{bool(asked.get('approved'))}): {message}")
         if plain:

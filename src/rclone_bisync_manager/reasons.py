@@ -7,7 +7,7 @@ CHOICE = "waits for your choice"
 KINDS = (
     ("choice", CHOICE),
     ("deletions", "than max_delete allows"),
-    ("lock", "rclone's lock says that another run"),
+    ("lock", "rclone's lock says that a"),
     ("empty", "but this job had files there"),
     ("base", "(local_base_path) is not there"),
     ("marker", "Access check failed"),

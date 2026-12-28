@@ -12,7 +12,7 @@ from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
 )
 from rclone_bisync_manager.config import crossing_filters, options_for
-from rclone_bisync_manager import runs, tray_link
+from rclone_bisync_manager import locks, runs, tray_link
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import describe
 from rclone_bisync_manager.utils import rules_file_problem
@@ -176,10 +176,16 @@ def explain(output):
                 f"say so in the window of the tray program, or run `sync JOB --force-bisync` once. If not, put the "
                 f"files back, or do a resync: it copies them back from the other side.")
     if "lock file found" in text or "another bisync run" in text:
-        found = re.search(r'rclone deletefile "([^"]+)"', text)
-        return (f"rclone's lock says that another run of this job is active or was cut off (power cut, crash). "
-                f"If no rclone is running any more, delete the lock file"
-                f"{' ' + found[1] if found else ''}. With `max_lock` in rclone_options it runs out by itself.")
+        path = locks.named_in(text)
+        lock = locks.look(path) if path else locks.Lock(locks.UNKNOWN)
+        where = f" The lock file is {path}." if path else ""
+        if lock.state == locks.RUNNING:
+            return (f"rclone's lock says that an earlier run of this job is still working (process {lock.pid}). It is left "
+                    f"alone. The daemon runs this job when it has ended.{where}")
+        until = f" The lock runs out by itself at {lock.until[:16].replace('T', ' ')}." if lock.until else ""
+        return (f"rclone's lock says that an earlier run of this job was cut off or still works, and it cannot be told which. "
+                f"Nothing was changed.{until} Make sure that no rclone works on these folders any more, also not on another "
+                f"computer; then clear the lock in the window of the tray program, or delete the file.{where}")
     if "mpty current Path" in text:
         side = "remote" if "mpty current Path1" in text else "local"
         return (f"The {side} folder is empty, but this job had files there. Is a drive not mounted? "
@@ -472,7 +478,9 @@ def _perform(key, context):
                 RETRYABLE_STREAK.pop(key, None)
 
             reason = explain(bisync_output)
-            if bisync_result != "COMPLETED" and (reason or bisync_code not in RESYNC_REQUIRED_EXIT_CODES):
+            if reason and "is still working" in reason:
+                log_message(f"Sync of {key} waits: {reason}")
+            elif bisync_result != "COMPLETED" and (reason or bisync_code not in RESYNC_REQUIRED_EXIT_CODES):
                 tell_once(key, f"Sync of {key}: failed", reason or (
                     f"rclone stopped with exit {bisync_code}: {last_words(bisync_output)}"))
 
@@ -953,7 +961,17 @@ def get_rclone_args(operation_type, context):
 
 
 def run_rclone_command(rclone_args, context):
-    """Execute rclone command using subprocess executor module."""
+    """Run rclone. A bisync that refuses because of the lock of a run that has ended for certain is started once more."""
+    real = rclone_args[1:2] == ["bisync"] and "--dry-run" not in rclone_args
+    start = get_log_file_position(context) if real else 0
+    result = _run_rclone(rclone_args, context)
+    if real and result.returncode not in (0, 9) and locks.clear_if_ended(context.job_key, run_output(result, context, start),
+                                                                                rclone_args[2:4]):
+        result = _run_rclone(rclone_args, context)
+    return result
+
+
+def _run_rclone(rclone_args, context):
     if _shutting_down():
         # A run is several rclone calls. Only the one under way is stopped at shutdown; do not start the next.
         SAID.add(context.job_key)
@@ -963,6 +981,8 @@ def run_rclone_command(rclone_args, context):
     if recorder is not None:
         rclone_args = rclone_args + recorder.before(rclone_args)
         listening = {"listen": recorder.hear}
+    if rclone_args[1:2] == ["bisync"] and "--dry-run" not in rclone_args:
+        listening["started"] = lambda pid: locks.note(context.job_key, pid, rclone_args)
     result = execute_rclone_command(
         **listening,
         rclone_args=rclone_args,

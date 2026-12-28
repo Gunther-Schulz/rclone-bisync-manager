@@ -17,7 +17,7 @@ from typing import Any
 from datetime import datetime, date
 
 from rclone_bisync_manager.logging_utils import log_error, log_message
-from rclone_bisync_manager import pause, runs
+from rclone_bisync_manager import locks, pause, runs
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.status_protocol import StatusResponse
 
@@ -236,7 +236,8 @@ def generate_status_report(state=None, config=None):
                 if value.active:
                     local = os.path.join(str(c_config.local_base_path), value.local)
                     error = status[sp.SYNC_ERRORS].get(local)
-                    if error:
+                    told = _job_error(error, local, f"{value.rclone_remote}:{value.remote}")
+                    if error and not sp.waits_for_lock({sp.JOB_ERROR: told}):
                         errors[local] = error
                     job_state = store.sync_state.get_job_state(key)
                     status[sp.SYNC_JOBS][key] = {
@@ -246,7 +247,7 @@ def generate_status_report(state=None, config=None):
                         sp.NEXT_RUN: _iso_or_none(job_state["next_run"]) if str(value.schedule or "").strip() else None,
                         sp.LOCAL: local,
                         sp.REMOTE: f"{value.rclone_remote}:{value.remote}",
-                        sp.JOB_ERROR: _job_error(error, local),
+                        sp.JOB_ERROR: told,
                         sp.BACKUPS: LATER.get(("backups", key), lambda k=key, b=str(c_config.local_base_path): _backups(k, b)),
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),
                         sp.RESYNC_STATUS: standardize_status(job_state["resync_status"]),
@@ -292,11 +293,14 @@ def owed_reason(job_state):
     return job_state["resync_reason"] or ("filters" if job_state["resync_status"] == "NONE" else "broken")
 
 
-def _job_error(error, local):
+def _job_error(error, local, remote=None):
     if not isinstance(error, dict):
         return None
     found = describe(error, local)
     away = found["kind"] == "empty" and found["side"] == "local"
+    if found["kind"] == "lock":         # what it says was true then; the window wants what is true now
+        path = locks.named_in(found["message"])
+        found["lock"] = vars(locks.look(path, [remote, local] if remote else ())) if path else None
     return {**found, "missing_drive": LATER.get(("drive", local), lambda: missing_drive(local)) if away else None}
 
 

@@ -13,7 +13,7 @@ NEEDS_USER = ("bad", "wait")
 
 _KINDS = {      # kind: (state, title in the window, short title in the menu)
     "deletions": ("bad", "Stopped: too many deletions", "too many deletions"),
-    "lock": ("bad", "Stopped: still locked by an earlier run", "locked"),
+    "lock": ("bad", "Stopped: an earlier run may still be at work", "locked"),
     "base": ("wait", "Waiting: the base folder is away", "base folder is away"),
     "marker": ("wait", "Waiting: the access check failed", "access check failed"),
     "rules": ("wait", "Waiting: the exclusion file is missing", "exclusion file missing"),
@@ -94,7 +94,8 @@ def job_view(key, job, status, now=None):
         kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
         view.text = message or "The log says more."
         view.when = ", ".join(x for x in (f"failed {when((error or {}).get('timestamp'), now) or tried}",
-                                          f"last good run {good}" if good else "no good run yet", plan) if x)
+                                          f"last good run {good}" if good else
+                                          "no good run yet" if job.get(sp.RESYNC_STATUS, "NONE") == "NONE" else "", plan) if x)
         view.actions = [("run", "Try again")]
         if kind == "empty":
             here = error.get("side") == "local"
@@ -122,6 +123,8 @@ def job_view(key, job, status, now=None):
                              f"you choose.")
                 view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
                 view.actions = [("resync", "Show the files and choose…")]
+            if kind == "lock":
+                _lock_card(view, error.get("lock") or {}, pause, now)
             if kind == "deletions":
                 number = gone(message)
                 local_side = number and number[2] == "local"
@@ -168,6 +171,44 @@ def job_view(key, job, status, now=None):
         view.title = "Runs next" if turn == 0 else f"Waiting its turn, {turn} before it"
         view.when = f"last run {good}" if good else ""
     return view
+
+
+def _lock_card(view, lock, pause, now):
+    """What is true about rclone's lock now, not when the run was refused."""
+    state = lock.get("state", "unknown")
+    if state == "running":
+        view.state, view.title, view.short = "queue", "An earlier run is still working", "an earlier run works"
+        view.text = (f"Its rclone (process {lock.get('pid')}) was started before, for example by a daemon that has ended since. It is left "
+                     f"alone. This job runs by itself when it has ended.")
+        view.actions = []
+    elif state != "unknown":
+        view.state, view.title, view.short = "queue", "The earlier run has ended", "the earlier run has ended"
+        view.text = "The job runs when you resume; Try again runs it now." if pause else "The job runs by itself in a moment."
+    else:
+        until = when(lock.get("until"), now)
+        view.text = ("rclone left a lock: an earlier run was cut off, or it still works somewhere, for example on another computer. It "
+                     "cannot be told from here which. Nothing was changed."
+                     + (f" The lock runs out by itself at {until}; then the job goes on." if until else ""))
+        view.actions = [("run", "Try again")]
+        if lock.get("id"):
+            view.actions.insert(0, ("unlock", "Clear the lock and run…"))
+
+
+def unlock_question(key, status):
+    """Before the lock of an earlier run is cleared."""
+    job = ((status or {}).get(sp.SYNC_JOBS) or {}).get(key) or {}
+    lock = (job.get(sp.JOB_ERROR) or {}).get("lock") or {}
+    if lock.get("state") != "unknown" or not lock.get("id"):
+        return Question(f"{key}: the lock needs no clearing any more", "The window shows what happens now.")
+    return Question(
+        f"Clear the lock of {key} and run it?",
+        f"The lock keeps two runs from working on the same files at once. Clear it only if you are sure that no other sync of these two "
+        f"folders is going on:\n\n{job.get(sp.LOCAL)}\n{job.get(sp.REMOTE)}\n\n"
+        f"- not on another computer that syncs the same folders with the same settings,\n"
+        f"- not in a container or started by hand in a terminal.\n\n"
+        f"On this computer none was found. After a crash or a power cut the answer is yes. The job then runs as usual: "
+        f"what the earlier run had done already is recognised.",
+        "Clear the lock and run", request={"unlock": lock["id"]})
 
 
 def jobs_of(status, now=None):

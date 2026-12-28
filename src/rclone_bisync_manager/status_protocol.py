@@ -86,6 +86,11 @@ class DaemonState(enum.Enum):
     FAILED = "failed"
 
 
+def waits_for_lock(job):
+    """An earlier rclone of the job still works, or has just ended: the job goes on by itself."""
+    return (((job.get(JOB_ERROR) or {}).get("lock") or {}).get("state") or "unknown") != "unknown"
+
+
 def _has_sync_issues(status: StatusResponse | None) -> bool:
     if not isinstance(status, dict):
         return False
@@ -94,8 +99,8 @@ def _has_sync_issues(status: StatusResponse | None) -> bool:
         sync_jobs = {}
     return (
         any(
-            job.get(SYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
-            or job.get(RESYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
+            not waits_for_lock(job) and job.get(SYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
+            or not waits_for_lock(job) and job.get(RESYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
             or job.get(HASH_WARNINGS, False)
             for job in sync_jobs.values()
         )

@@ -93,6 +93,9 @@ class SyncStateStore:
                     self.sync_state.last_sync_times = parse_dt(state.get("last_sync_times"))
                     self.sync_state.next_run_times = parse_dt(state.get("next_run_times"))
                     self.sync_state.last_good_times = parse_dt(state.get("last_good_times"))
+                    for key, end in self.sync_state.last_sync_times.items():     # of a version that did not keep it apart
+                        if self.sync_state.sync_status.get(key) == "COMPLETED":
+                            self.sync_state.last_good_times.setdefault(key, end)
                     self.sync_state.filter_fingerprints = state.get("filter_fingerprints", {})
                     self.sync_state.had_files = state.get("had_files", {})
                     self.sync_state.resync_reasons = state.get("resync_reasons", {})

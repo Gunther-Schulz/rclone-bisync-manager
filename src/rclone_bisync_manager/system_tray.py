@@ -338,6 +338,10 @@ def run(args):
             if action == "run":
                 self.background(self._ask_for, key)
                 return
+            if action == "unlock":
+                q = tray_text.unlock_question(key, self.watch.status)
+                self.window.ask(q, lambda: self.background(lambda: self._ask_for(key, **q.request)))
+                return
             self.window.statusBar().showMessage(f"Comparing both sides of {key}. A question follows; with very many files that takes minutes.")
 
             def work():

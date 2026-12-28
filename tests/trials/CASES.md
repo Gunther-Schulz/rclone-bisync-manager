@@ -92,3 +92,4 @@ What each one expects stands in its description in `trials.py`.
 | hidden-odd-name, odd-name-twins, odd-name-cut-off | names that are no UTF-8 |
 | everyday, conflict, deletions, resync, resync-here, resync-there, cut-off, away, each `-on-` sftp, webdav, s3, crypt, crypt-s3, crypt-webdav | the usual things over other storages; both sides are read through rclone |
 | start-in-session | the daemon started from the window and from a terminal with systemd's variables of a desktop session; the window's time limit and end |
+| lock-of-a-dead-run, lock-of-a-live-run, lock-of-nobody-knows-whom | rclone's lock file after a run was cut off: cleared by itself, waited for, or left until the user says so |

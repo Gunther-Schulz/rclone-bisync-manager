@@ -160,10 +160,10 @@ def request_resume(timeout=10):
     return _ask_json(get_status_socket_path(), b"RESUME", timeout)
 
 
-def request_run(job_key, force_bisync=False, resync=False, approved=None, looked=None, mode=None, timeout=10):
+def request_run(job_key, force_bisync=False, resync=False, approved=None, looked=None, mode=None, unlock=None, timeout=10):
     """Ask for a run. Returns {status: success|error, message: what happens now, in words}."""
     return _ask_json(get_add_sync_socket_path(), json.dumps({
-        "job_key": job_key, "force_bisync": force_bisync, "resync": resync, "approved": approved, "looked": looked, "mode": mode,
+        "job_key": job_key, "force_bisync": force_bisync, "resync": resync, "approved": approved, "looked": looked, "mode": mode, "unlock": unlock,
         "explain": True,
     }).encode(), timeout)
 

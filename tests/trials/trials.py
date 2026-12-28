@@ -509,6 +509,56 @@ def kill_first(w):
              "the job syncs again within four runs, or the user is told about the lock")
 
 
+def cut_in_transfer(w):
+    w.seed(); w.slow(); w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 3_000_000)); os.remove(f"{w.local}/f05"); os.remove(f"{w.remote}/f06")
+
+
+def locks_there(w):
+    return [n for n in w.names(f"{w.env['XDG_CACHE_HOME']}/rclone/bisync") if n.endswith(".lck")]
+
+
+@case
+def lock_of_a_dead_run(w):
+    """Everything is killed in mid-transfer; the next run clears the lock itself, at once, and nothing deleted comes back."""
+    cut_in_transfer(w); w.cli("sync", "job", wait=False); w.wait_transfer(); w.power_cut()
+    w.expect(len(locks_there(w)) == 1, "TRIAL: a lock is left"); w.both_changed(); w.slow(False); w.sync()
+    w.expect(w.state()["sync"] == "COMPLETED" and not locks_there(w), "the first run after it syncs")
+    w.expect("Its lock was cleared" in w.printed + w.read(f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log"), "the log says so")
+    w.expect(not {"f05", "f06"} & set(w.names(w.local) + w.names(w.remote)), "deleted files stay deleted")
+
+
+@case
+def lock_of_a_live_run(w):
+    """Only the daemon is killed; its rclone goes on. The next daemon leaves it alone and runs the job afterwards by itself."""
+    cut_in_transfer(w); w.daemon(); w.ask(wait=False); w.wait_transfer()
+    for pid, _ in w.daemons(): os.kill(pid, signal.SIGKILL)
+    bisyncs = lambda: [p for p, c in w.procs("rclone") if c[1:2] == ["bisync"]]
+    first = bisyncs(); w.daemon(); w.ask(wait=False); time.sleep(3)
+    error = w.status()["sync_jobs"]["job"]["error"] or {}
+    if bisyncs() == first:
+        w.expect((error.get("lock") or {}).get("state") == "running", f"it says that the earlier run works: {error.get('lock')}")
+    w.slow(False); w.config()
+    for _ in range(60):
+        time.sleep(1)
+        if w.state()["sync"] == "COMPLETED" and not bisyncs(): break
+    w.idle(); w.expect(w.state()["sync"] == "COMPLETED" and w.names(w.local) == w.names(w.remote), "synced without being asked again"); w.stop()
+
+
+@case
+def lock_of_nobody_knows_whom(w):
+    """A lock that the manager's rclone did not write is never cleared by itself, only when the user says so."""
+    w.seed(); w.both_changed()
+    base = f"{w.env['XDG_CACHE_HOME']}/rclone/bisync/"; name = base + next(n for n in w.names(base) if n.endswith(".path1.lst"))[:-10]
+    with open(name + ".lck", "w") as f:
+        json.dump({"Session": name, "PID": "77777", "TimeRenewed": "2026-01-01T00:00:00Z", "TimeExpires": "2226-01-01T00:00:00Z"}, f)
+    w.daemon(); w.ask(); w.ask(); time.sleep(12)
+    lock = (w.status()["sync_jobs"]["job"]["error"] or {}).get("lock") or {}
+    w.expect(lock.get("state") == "unknown" and locks_there(w), "it is left"); w.expect(w.state()["sync"] == "FAILED", "and nothing synced")
+    w.expect(tray(w, "request_run('job', unlock='another')")["status"] == "error" and locks_there(w), "a lock the user did not see is left")
+    w.expect(tray(w, f"request_run('job', unlock={lock.get('id')!r})")["status"] == "success", "cleared on the user's word"); w.idle()
+    w.expect(w.state()["sync"] == "COMPLETED", "and synced"); w.stop()
+
+
 def unmounted(w, side, other):
     os.rename(side, w.away); os.mkdir(side)
     w.sync(); w.sync()
