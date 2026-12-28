@@ -255,6 +255,7 @@ def process_sync_queue():
         force_bisync = False
         force_resync = False
         approved = may_be_empty = resync_mode = None
+        chosen_for = []
         with state.sync_lock:
             if state.currently_syncing is None:
                 key, force_bisync, force_resync = state.sync_queue.get_nowait()
@@ -263,7 +264,7 @@ def process_sync_queue():
                 state.automatic.discard(key)
                 approved = state.approved.pop(key, None)
                 may_be_empty = state.may_be_empty.pop(key, None)
-                resync_mode = state.resync_modes.pop(key, None)
+                resync_mode, *chosen_for = state.resync_modes.pop(key, None) or [None]
                 state.current_sync_start_time = datetime.now()
             else:
                 break
@@ -275,6 +276,9 @@ def process_sync_queue():
             try:
                 # A reload sets the new config a moment before it marks the owed resyncs.
                 handle_filter_changes()
+                if resync_mode and chosen_for != _folders(key):
+                    log_message(f"{key} points to other folders than when its resync was asked for: an ordinary run instead.")
+                    force_resync = False
                 ctx = build_sync_context(
                     key,
                     _daemon_config,
@@ -355,6 +359,13 @@ def add_to_sync_queue(key, force_bisync=False, resync=False):
         return True
 
 
+def _folders(key):
+    """The two folders of a job, as the sync names them."""
+    config = _daemon_config._config
+    job = config.sync_jobs[key]
+    return [f"{job.rclone_remote}:{job.remote}", os.path.join(config.local_base_path, job.local)]
+
+
 def request_sync(key, force_bisync=False, resync=False, approved=None, looked=None, mode=None):
     """A run somebody asked for (tray, `add-sync`). Never dropped without saying so: asked for while the job
     runs, it runs once more afterwards. A resync replaces what waits, forced or not; force is never added to
@@ -386,7 +397,7 @@ def request_sync(key, force_bisync=False, resync=False, approved=None, looked=No
             state.may_be_empty.pop(key, None)
             state.resync_modes.pop(key, None)
             if mode and (key in state.queued_paths or state.sync_queue.qsize() < MAX_QUEUE_SIZE):
-                state.resync_modes[key] = mode
+                state.resync_modes[key] = [mode, *_folders(key)]
         kind = "resync" if resync else "run"
         if key in state.queued_paths:
             state.automatic.discard(key)        # wanted by a person now, so a pause leaves it
@@ -503,7 +514,8 @@ def preview_job(key, resync=False):
         "local": local, "remote": f"{ctx.job.rclone_remote}:{ctx.job.remote}",
         "mounted_at": mounted_at(local), "missing_drive": missing_drive(local),
         "resync_mode": options.get("resync_mode") or RESYNC_DEFAULT_MODE,
-        "reason": owed_reason(job_state), "chosen": get_sync_state_store().sync_state.resync_modes.get(key),
+        "reason": owed_reason(job_state), "chosen": get_sync_state_store().sync_state.chosen(
+            key, f"{ctx.job.rclone_remote}:{ctx.job.remote}", local),
         "state": "new" if job_state["last_good"] is None else "well" if job_state["sync_status"] == "COMPLETED"
                  and job_state["resync_status"] == "COMPLETED" else "trouble",
         "backup": (options.get("backup_dir2") if options.get("backup_dir1") else None) or backup_folder(key, local, ctx),

@@ -19,7 +19,7 @@ from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
 from rclone_bisync_manager.resync_backup import (
-    copy_down, drop_unneeded, list_files, missing_from, on_both_sides, option_args,
+    copy_down, drop_unneeded, files_in, list_files, missing_from, on_both_sides, option_args,
     printable, save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
@@ -89,18 +89,18 @@ def resync_reason(output):
     return "filters" if "filters file has changed" in text else "broken"
 
 
-def _begin_resync(key, context, store):
+def _begin_resync(key, context, store, remote_path, local_path):
     """The user's choice of the winner holds until the resync has come through, also when it is cut off and the next
     run does it again."""
     state = store.sync_state
     if context.force_resync:
         if state.resync_reasons.get(key) in (None, "first"):     # else the Log page tells why it was needed
             state.resync_reasons[key] = "asked"
-        state.resync_modes.pop(key, None)
+        state.resync_choices.pop(key, None)
         if getattr(context, "resync_mode", None):
-            state.resync_modes[key] = context.resync_mode
+            state.resync_choices[key] = [context.resync_mode, remote_path, local_path]
     else:
-        context.resync_mode = state.resync_modes.get(key)
+        context.resync_mode = state.chosen(key, remote_path, local_path)
         if key not in state.sync_status and not state.resync_reasons.get(key):
             state.resync_reasons[key] = "first"
     recorder = getattr(context, "recorder", None)
@@ -428,9 +428,10 @@ def _perform(key, context):
         if context.force_resync or resync_status in RESYNC_PENDING_STATES:
             log_message(f"Initiating resync for {key}. Force resync: {context.force_resync}, Resync status: {resync_status}")
             if not context.dry_run:
-                _begin_resync(key, context, context.state_store or get_sync_state_store())
+                _begin_resync(key, context, context.state_store or get_sync_state_store(), remote_path, local_path)
             elif not context.force_resync:
-                context.resync_mode = (context.state_store or get_sync_state_store()).sync_state.resync_modes.get(key)
+                context.resync_mode = (context.state_store or get_sync_state_store()).sync_state.chosen(
+                    key, remote_path, local_path)
             write_status(key, resync_status="IN_PROGRESS", context=context)
             try:
                 resync_result, _ = resync(key, remote_path, local_path, context)
@@ -440,7 +441,7 @@ def _perform(key, context):
             with STATE_LOCK:
                 if resync_result == "COMPLETED" and not context.dry_run:
                     done = (context.state_store or get_sync_state_store()).sync_state
-                    done.resync_modes.pop(key, None)        # it was for this resync, not for one that is owed anew
+                    done.resync_choices.pop(key, None)        # it was for this resync, not for one that is owed anew
                     if still_owed(resync_result) == "COMPLETED":
                         done.resync_reasons.pop(key, None)
                 write_status(key, resync_status=still_owed(resync_result), context=context)
@@ -869,11 +870,15 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
         parts.append(f"The remote's versions of files that differ are kept in {copies}.")
     elif _configured(context, "backup_dir1") is not None:
         parts.append(f"Replaced remote files, if any, were moved to {_configured(context, 'backup_dir1')}.")
+    earlier = os.path.join(os.path.dirname(copies), f"{stamp}-remote-earlier") if copies else None
+    if earlier and os.path.isdir(earlier):
+        parts.append(f"An earlier resync was cut off; versions of the remote that it had saved are in {earlier}: "
+                     + _some(files_in(earlier)))
     title, body = f"Resync of {key}: {sync_result}", " ".join(parts)
     recorder = getattr(context, "recorder", None)
     if recorder is not None and getattr(recorder, "resync", None):
         remote_kept = os.path.join(root_of_copies, f"{stamp}-remote") if (root_of_copies := os.path.dirname(copies or "")) else None
-        recorder.resync["kept"] = [p for p in (backup if replaced else None, remote_kept) if p and os.path.isdir(p)]
+        recorder.resync["kept"] = [p for p in (backup if replaced else None, remote_kept, earlier) if p and os.path.isdir(p)]
     if sync_result == "COMPLETED":
         body = " ".join([f"Both sides are the same now. {_brought_back(context)}",
                          body or "No file was replaced."])

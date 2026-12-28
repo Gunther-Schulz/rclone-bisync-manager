@@ -1113,12 +1113,236 @@ def resync_choice_cut_off(w):
     w.stop()
 
 
+OLD_NAME = os.fsdecode(b"Pl\xe4ne/gr\xfcn.txt")       # as an old program wrote it: no UTF-8
+
+
+@case
+def hidden_odd_name(w):
+    """max_size hides the local file from rclone, and its name is no UTF-8: the resync writes over it."""
+    w.cfg["rclone_options"]["max_size"] = "1k"; w.seed()
+    w.want("n.txt here, over the limit", w.put(w.local, OLD_NAME, "big one here", 100, 3000))
+    w.want("n.txt there", w.put(w.remote, OLD_NAME, "small one there", 200)); w.sync("--resync", "job")
+    print("here now:", os.path.getsize(f"{w.local}/{OLD_NAME}"), [ascii(n) for n in w.names(w.base) if "backups" in n])
+    w.expect("Pl" in w.read(f"{ROOT}/notify.log"), "the user is told")
+
+
+@case
+def choice_other_folder(w):
+    """A side was chosen, the resync failed, the job points elsewhere now: the choice is not for that folder."""
+    w.seed(); w.put(w.local, "f01", "f01 older here", 200); w.put(w.remote, "f01", "f01 newer there!", 300)
+    good = dict(w.cfg["resync_options"]); w.cfg["resync_options"] = {**good, "max_transfer": "1B", "cutoff_mode": "hard"}
+    w.daemon(); tray(w, "request_run('job', resync=True, mode='path2')"); w.idle()
+    w.expect(w.state()["resync"] == "FAILED", "the chosen resync failed"); w.stop()
+    w.cfg["resync_options"] = good; w.job["remote"] = "other"; other = f"{w.remote_root}/other"
+    w.want("f01 in the other folder", w.put(other, "f01", "f01 in the other folder, newest", 400)); w.want("f01 here", b"f01 older here\n")
+    w.sync(); w.sync()
+    w.expect(open(f"{other}/f01").read() == "f01 in the other folder, newest\n", "the newer one stays there")
+
+
+@case
+def odd_name_cut_off(w):
+    """download_hash, a name that is no UTF-8, and a crash after the upload: the retry says where the old version is."""
+    w.cfg["rclone_options"].update(compare="size,checksum", download_hash=None)
+    w.cfg["resync_options"]["resync_mode"] = "path2"; w.seed()
+    for side in (w.local, w.remote):        # uploaded already
+        w.put(side, OLD_NAME, "the version here", 100)
+    w.want("n.txt there, replaced", w.put(f"{w.base}/.rclone-bisync-backups/job/remote-pending", OLD_NAME, "THERE, replaced", 300))
+    p = f"{w.env['XDG_CACHE_HOME']}/rclone-bisync-manager/sync_state.json"; s = json.load(open(p))
+    s["resync_status"]["job"] = "IN_PROGRESS"; json.dump(s, open(p, "w"))
+    w.sync()
+    w.expect("remote-earlier" in w.read(f"{ROOT}/notify.log"), "the user is told where it is")
+
+
 @case
 def dry_run_option(w):
     w.cfg["rclone_options"]["dry_run"] = True
     w.put(w.remote, "f01", "f01", 1)
     w.sync()
     w.expect(not w.names(w.local), "nothing is changed")
+
+
+class Far:
+    """The other side as rclone shows it: for storages whose files cannot be looked at from outside (crypt), or not as
+    they are for the job (S3)."""
+
+    def __init__(self, w, kind):
+        self.w, self.kind = w, kind
+        secret = subprocess.run(["rclone", "obscure", "p"], text=True, capture_output=True).stdout.strip()
+        s3 = ("type = s3\nprovider = Rclone\nendpoint = http://127.0.0.1:2022\naccess_key_id = accesskey1234567\nsecret_access_key = secretkey12345678\n")
+        dav = f"type = webdav\nurl = http://127.0.0.1:2022\nvendor = other\nuser = u\npass = {secret}\n"
+        crypt = f"type = crypt\npassword = {secret}\nremote = "
+        w.rclone_conf = {"s3": f"[r]\n{s3}", "crypt": f"[p]\ntype = alias\nremote = {w.remote_root}\n[r]\n{crypt}p:\n",
+                         "crypt-s3": f"[p]\n{s3}[r]\n{crypt}p:bucket\n", "crypt-webdav": f"[p]\n{dav}[r]\n{crypt}p:\n"}[kind]
+        self.dates = kind != "crypt-webdav"
+        if not self.dates:
+            w.cfg["rclone_options"].update(compare="size")      # crypt has no checksums
+        self.up()
+        w.config()
+        self.run("mkdir", "r:data")
+
+    def up(self):
+        if self.kind != "crypt":
+            os.makedirs(f"{self.w.remote_root}/bucket", exist_ok=True)
+            how = ["s3", "--auth-key", "accesskey1234567,secretkey12345678"] if "s3" in self.kind else ["webdav", "--user", "u", "--pass", "p"]
+            subprocess.Popen(["rclone", "serve", *how, self.w.remote_root, "--addr", "127.0.0.1:2022"], env=self.w.env,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(1.5)
+
+    def away(self):
+        # Not by stopping the server: `rclone serve s3` remembers the parts of a second only while it runs.
+        if self.kind != "crypt":
+            self.w.rclone_conf = self.w.rclone_conf.replace(":2022", ":2023")
+        else:
+            os.rename(self.w.remote_root, f"{ROOT}/unmounted"); os.makedirs(self.w.remote_root)
+
+    def back(self):
+        if self.kind != "crypt":
+            self.w.rclone_conf = self.w.rclone_conf.replace(":2023", ":2022"); self.w.config()
+        else:
+            shutil.rmtree(self.w.remote_root); os.rename(f"{ROOT}/unmounted", self.w.remote_root)
+
+    def run(self, *args):
+        p = subprocess.run(["rclone", *args], env=self.w.env, capture_output=True)
+        assert p.returncode == 0, f"rclone {args}: {p.stderr[-300:]}"
+        return p.stdout
+
+    def put(self, name, text, hours, size=0):
+        data = self.w.put(f"{ROOT}/hand", "file", text, hours, size)
+        self.run("copyto", f"{ROOT}/hand/file", f"r:data/{name}"); os.remove(f"{ROOT}/hand/file")
+        return data
+
+    def rm(self, name):
+        self.run("deletefile", f"r:data/{name}")
+
+    def all(self):
+        """{name: content}"""
+        shutil.rmtree(f"{ROOT}/seen", ignore_errors=True); self.run("copy", "r:data", f"{ROOT}/seen")
+        return {n: open(f"{ROOT}/seen/{n}", "rb").read() for n in self.w.names(f"{ROOT}/seen")}
+
+
+ODD = ("Grüße an Ä (1).txt", "a b/c  d.txt", "#x & y's [1].txt", "n" * 120 + ".txt", "deep/er/still/x", "Zero")
+
+
+def near(w):
+    return {n: open(f"{w.local}/{n}", "rb").read() for n in w.names(w.local)}
+
+
+def same(w, far, text):
+    here, there = near(w), far.all()
+    wrong = sorted(n[:20] for n in {*here, *there} if here.get(n) != there.get(n))
+    w.expect(not wrong and here, f"{text}: both sides are the same ({len(here)} files{', not ' + ', '.join(wrong) if wrong else ''})")
+    return here
+
+
+def store_seed(w, kind):
+    far = Far(w, kind)
+    for i in range(1, 11):
+        far.put(f"f{i:02}", f"f{i:02} first", i)
+    for i, n in enumerate(ODD):
+        w.put(w.local, n, n[:20], i) if i % 2 else far.put(n, n[:20], i)
+    open(f"{w.local}/empty", "w").close()
+    w.sync()
+    same(w, far, "first sync")
+    return far
+
+
+def store_everyday(w, kind):
+    far = store_seed(w, kind)
+    a = w.put(w.local, "f01", "f01 longer now, here", 100); b = far.put("f02", "f02 longer now, there", 100)
+    w.put(w.local, ODD[0], "Grüße, longer now, changed here", 100); far.put(ODD[1], "changed there, longer", 100)
+    os.remove(f"{w.local}/f03"); far.rm("f04"); os.rename(f"{w.local}/f05", f"{w.local}/f05 mit Ü")
+    w.put(w.local, "new/here", "new here", 100); far.put("new/there", "new there", 100)
+    w.sync()
+    here = same(w, far, "changes on both sides")
+    w.expect(here["f01"] == a and here["f02"] == b and not {"f03", "f04", "f05"} & {*here} and "f05 mit Ü" in here, "each change is carried over")
+    w.put(w.local, "f06", "f06 First", 200); w.sync()       # the same size as before
+    if far.all()["f06"] != b"f06 First\n":
+        print("note: a change that leaves the size as it was is not seen")
+        w.expect(not far.dates, "a change of the same size is seen where there are dates")
+    w.sync(); w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "and goes on")
+
+
+def store_conflict(w, kind):
+    far = store_seed(w, kind)
+    w.want("f01 here", w.put(w.local, "f01", "f01 changed here", 200)); w.want("f01 there", far.put("f01", "f01 changed there!", 100))
+    w.sync(); same(w, far, "after the conflict"); w.sync()
+    w.expect(w.state()["sync"] == "COMPLETED", "goes on")
+
+
+def store_deletions(w, kind):
+    far = store_seed(w, kind); w.cfg["rclone_options"]["max_delete"] = 20
+    gone = [f"f{i:02}" for i in range(1, 9)]
+    for n in gone:
+        os.remove(f"{w.local}/{n}")
+    w.daemon(); w.ask()
+    w.expect({*gone} <= {*far.all()}, "nothing is deleted unasked")
+    w.expect(w.status()["sync_jobs"]["job"]["error"]["kind"] == "deletions", "it says so")
+    p = tray(w, "request_preview('job')")
+    w.expect(p.get("there_count", 0) + p.get("here_count", 0) == 8, f"names them {p.get('problem')}")
+    tray(w, f"request_run('job', approved='{p.get('approved') or p.get('id')}')"); w.idle()
+    here = same(w, far, "after the yes"); w.expect(not {*gone} & {*here}, "they are deleted")
+    w.stop()
+
+
+def store_resync(w, kind, mode=None):
+    """The record is lost; what the question says is what the resync does, and no version is lost."""
+    far = store_seed(w, kind)
+    w.want("f01 here", w.put(w.local, "f01", "f01 newer here", 300)); w.want("f01 there", far.put("f01", "f01 older there!", 200))
+    w.want("f02 here", w.put(w.local, "f02", "f02 older here", 200)); w.want("f02 there", far.put("f02", "f02 newer there!", 300))
+    os.remove(f"{w.local}/f03"); w.put(w.local, "f04 new", "new here", 200)
+    shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
+    before = near(w), far.all()
+    w.daemon()
+    p = tray(w, "request_preview('job', resync=True)")
+    plan = p.get("plan") or {"differ": [], "to_local": [], "to_remote": [], "no_date": p.get("plan_problem")}
+    w.expect((near(w), far.all()) == before, "looking changes nothing")
+    w.expect(bool(plan["no_date"]) != far.dates, f"right about the dates: {plan['no_date']}")
+    w.expect({d["name"] for d in plan["differ"]} == {"f01", "f02"}, "names those that differ")
+    w.expect(plan["to_local"] == ["f03"] and plan["to_remote"] == ["f04 new"], "names what is copied")
+    if mode:
+        tray(w, f"request_run('job', resync=True, mode='{mode}')"); w.idle()
+    else:
+        w.ask(); w.ask()
+        if not far.dates:
+            w.expect((near(w), far.all()) == before and w.status()["sync_jobs"]["job"]["error"]["kind"] == "choice", "waits for a choice")
+            return w.stop()
+    here = same(w, far, "after the resync")
+    for d in plan["differ"]:
+        loses = {"path1": "local", "path2": "remote"}.get(mode, d["loses"])
+        w.expect(here[d["name"]] == before[loses == "local"][d["name"]], f"{d['name']}: the version that was named stays")
+    w.ask(); w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "goes on"); w.stop()
+
+
+def store_resync_here(w, kind):
+    store_resync(w, kind, "path2")
+
+
+def store_resync_there(w, kind):
+    store_resync(w, kind, "path1")
+
+
+def store_cut_off(w, kind):
+    far = store_seed(w, kind)
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 100, 5_000_000)); w.want("f02 there", far.put("f02", "f02 changed there", 100))
+    w.slow(); w.daemon(); w.ask(wait=False); time.sleep(6)
+    w.expect(w.status().get("currently_syncing"), "it is still copying"); w.stop(); w.slow(False)
+    w.daemon(); w.until_idle_and_synced(); same(w, far, "after a run that was cut off"); w.stop()
+
+
+def store_away(w, kind):
+    if "s3" in kind:        # rclone tries a dead S3 server again for many minutes else
+        w.cfg["rclone_options"].update(low_level_retries=1, retries=1)
+    far = store_seed(w, kind); before = near(w)
+    w.put(w.local, "f01", "f01 changed meanwhile", 100); far.away(); t = time.time(); w.sync(); w.sync()
+    print(f"note: two runs without the other side took {time.time() - t:.0f} s")
+    w.expect({*near(w)} == {*before}, "nothing is deleted here while the other side is away")
+    far.back(); w.sync(); w.sync()
+    w.expect(same(w, far, "once it is back")["f01"] == b"f01 changed meanwhile\n", "the change is carried over")
+
+
+for _f in (store_everyday, store_conflict, store_deletions, store_resync, store_resync_here, store_resync_there, store_cut_off, store_away):
+    for _kind in ("s3", "crypt", "crypt-s3", "crypt-webdav"):
+        CASES[f"{_f.__name__[6:].replace('_', '-')}-on-{_kind}"] = lambda w, f=_f, k=_kind: f(w, k)
 
 
 if __name__ == "__main__":

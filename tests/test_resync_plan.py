@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rclone_bisync_manager import resync_plan, runs, sync
+from rclone_bisync_manager import resync_backup, resync_plan, runs, sync
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.sync_state_store import SyncStateStore
@@ -79,14 +79,17 @@ def test_the_choice_outlives_a_resync_that_was_cut_off(tmp_path):
     def context(**more):
         return SimpleNamespace(**{"force_resync": False, "resync_mode": None, "rclone_options": {}, "resync_options": {}, "recorder": None,
                                   "exclusion_rules_file": None, "job": SimpleNamespace(rclone_options={}, resync_options={}), **more})
-    sync._begin_resync("j", context(force_resync=True, resync_mode="path2"), store)
+    sync._begin_resync("j", context(force_resync=True, resync_mode="path2"), store, "r:j", "/b/j")
     store.save()
     store.load()
     again = context()
-    sync._begin_resync("j", again, store)
+    sync._begin_resync("j", again, store, "r:j", "/b/j")
+    other = context()
+    sync._begin_resync("j", other, store, "r:other", "/b/j")
+    assert other.resync_mode is None        # the job points elsewhere now
     assert again.resync_mode == "path2" and store.sync_state.resync_reasons["j"] == "asked"
-    sync._begin_resync("j", context(force_resync=True), store)
-    assert "j" not in store.sync_state.resync_modes
+    sync._begin_resync("j", context(force_resync=True), store, "r:j", "/b/j")
+    assert "j" not in store.sync_state.resync_choices
 
 
 def test_reasons():
@@ -160,3 +163,17 @@ def test_nobody_else_waits(monkeypatch):
     Waits(monkeypatch, plan={"differ_count": 0}).run()
     Waits(monkeypatch, plan={"no_date": None}).run()
     Waits(monkeypatch, precision=None, plan=SyncError("away")).run()
+
+
+def test_a_hidden_file_with_an_old_encoding_is_saved_too(tmp_path):
+    here, folder = tmp_path / "here", tmp_path / "kept"
+    odd = [os.fsdecode(b"Pl\xe4ne\xe2\x82/gr\xf6n.txt"), os.fsdecode(b"Pl\xe4ne\xe2\x82/gr\xe4n.txt")]
+    for i, name in enumerate(odd):
+        os.makedirs(os.path.dirname(here / name), exist_ok=True)
+        (here / name).write_text(str(i))
+    listed = resync_backup.as_listed(odd[0])
+    assert listed == "Pl\ufffdne\ufffd\ufffd/gr\ufffdn.txt"
+    assert sorted(resync_backup.save_hidden_local([listed, "not here\ufffd"], str(here), str(folder))) == sorted(odd)
+    assert resync_backup.files_in(folder) == sorted(odd)
+    resync_backup.drop_unneeded(odd, str(here), str(folder))
+    assert not resync_backup.files_in(folder)

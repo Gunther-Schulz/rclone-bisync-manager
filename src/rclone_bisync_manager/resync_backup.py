@@ -101,13 +101,37 @@ def save_hidden_local(names, local_path, folder):
     """Copy local files that a filter hides from rclone while the remote's file of that name is visible.
     A resync takes them for missing and writes over them, without its own backup."""
     saved = []
-    for name in names:
+    for name in (real for n in names for real in (_real_names(local_path, n) if BAD_BYTE in n else [n])):
         local, copy = os.path.join(local_path, name), os.path.join(folder, name)
         if os.path.isfile(local) and not os.path.islink(local):
             os.makedirs(os.path.dirname(copy), exist_ok=True)
             shutil.copy2(local, copy)
             saved.append(name)
     return saved
+
+
+def as_listed(name):
+    """A name as rclone's JSON shows it: a mark in place of every byte that is no UTF-8."""
+    out, rest = "", os.fsencode(name)
+    while rest:
+        try:
+            return out + rest.decode()
+        except UnicodeDecodeError as e:
+            out, rest = out + rest[:e.start].decode() + BAD_BYTE, rest[e.start + 1:]
+    return out
+
+
+def _real_names(local_path, listed):
+    """The files here that `listed`, a name with marks in it, can stand for: more than one where only odd bytes differ."""
+    found = [""]
+    for part in listed.split("/"):
+        step = []
+        for folder in found:
+            here = os.path.join(local_path, folder)
+            if os.path.isdir(here):         # one that cannot be read raises: nothing is replaced unseen
+                step += [os.path.join(folder, n) for n in os.listdir(here) if n == part or as_listed(n) == part]
+        found = step
+    return found
 
 
 def drop_unneeded(names, local_path, folder):

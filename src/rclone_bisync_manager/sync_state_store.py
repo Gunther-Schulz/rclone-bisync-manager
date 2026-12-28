@@ -30,8 +30,13 @@ class SyncState:
         self.had_files = {}
         # job_key -> why a resync is owed (sync.py, resync_reason): for the window only.
         self.resync_reasons = {}
-        # job_key -> the --resync-mode the user chose for a resync that has not come through yet.
-        self.resync_modes = {}
+        # job_key -> [the --resync-mode the user chose for a resync that has not come through yet, remote, local folder].
+        self.resync_choices = {}
+
+    def chosen(self, job_key, remote_path, local_path):
+        """That mode, if it was chosen for these two folders."""
+        mode, *pair = self.resync_choices.get(job_key) or [None]
+        return mode if pair == [remote_path, local_path] else None
 
     def update_job_state(self, job_key, sync_status=None, resync_status=None, last_sync=None, next_run=None):
         if sync_status is not None:
@@ -90,7 +95,7 @@ class SyncStateStore:
                     self.sync_state.filter_fingerprints = state.get("filter_fingerprints", {})
                     self.sync_state.had_files = state.get("had_files", {})
                     self.sync_state.resync_reasons = state.get("resync_reasons", {})
-                    self.sync_state.resync_modes = state.get("resync_modes", {})
+                    self.sync_state.resync_choices = state.get("resync_choices", {})
             except (json.JSONDecodeError, UnicodeDecodeError):
                 log_error("Error decoding sync_state.json. Initializing with empty state.")
                 self._initialize_empty_sync_state()
@@ -127,7 +132,7 @@ class SyncStateStore:
                     "filter_fingerprints": self.sync_state.filter_fingerprints,
                     "had_files": self.sync_state.had_files,
                     "resync_reasons": self.sync_state.resync_reasons,
-                    "resync_modes": self.sync_state.resync_modes,
+                    "resync_choices": self.sync_state.resync_choices,
                 }, f)
             os.replace(tmp_file, state_file)
         except OSError:
@@ -148,7 +153,7 @@ class SyncStateStore:
         self.sync_state.filter_fingerprints = {}
         self.sync_state.had_files = {}
         self.sync_state.resync_reasons = {}
-        self.sync_state.resync_modes = {}
+        self.sync_state.resync_choices = {}
 
     def _save_sync_errors(self):
         """Save sync_errors atomically (write to temp file then rename)."""
