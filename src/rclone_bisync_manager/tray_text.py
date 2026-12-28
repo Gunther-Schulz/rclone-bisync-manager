@@ -532,7 +532,7 @@ def _parts(status, jobs, starting=False, silent=None, now=None):
         elif any(j.dry for j in jobs) and not fresh:
             n = sum(j.dry for j in jobs)
             text = f"{'1 job is' if n == 1 else f'{n} jobs are'} only a dry run, the others in sync"
-        elif any(j.twice for j in jobs):      # not "in sync" where two versions wait for a decision
+        elif any(j.twice for j in jobs) and not fresh:      # not "in sync" where two versions wait for a decision
             text = f"All synced at {since}" if since else "All synced"
         parts.append(text)
     for some, one, more in () if count else (([j for j in jobs if j.missed], "a run was missed", "jobs missed a run"),

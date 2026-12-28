@@ -310,3 +310,10 @@ def test_what_two_more_readers_did_not_understand():
     assert "22:35" in v.text and "tomorrow" not in v.when
     v = t.job_view("j", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "next_run": "2026-12-28T06:00:00"}, {sp.SHUTTING_DOWN: True}, NOW)
     assert not v.actions and not v.when
+
+
+def test_a_file_in_two_versions_does_not_hide_jobs_that_were_never_synced():
+    twice = view(kept_twice=[["a.conflict1", "a.conflict2"]])
+    assert t.headline({"running": True}, [twice], now=NOW).startswith("All synced at")
+    head = t.headline({"running": True}, [twice, view(resync_status="NONE", last_good=None)], now=NOW)
+    assert head.startswith("1 of 2 jobs not synced yet") and "two versions" in head
