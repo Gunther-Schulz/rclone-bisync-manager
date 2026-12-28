@@ -190,7 +190,8 @@ def test_two_versions_are_shown_on_the_card():
 
 def test_what_a_resync_by_itself_keeps():
     plan = {**PLAN, "mode": "path1", "by": None, "no_date": "times"}
-    assert "by itself keeps the version on nas:photos" in t.resync_question("photos", {**P, "plan": plan}).text
+    assert "does not start by itself here" in t.resync_question("photos", {**P, "plan": plan}).text
+    assert "by itself keeps the version on nas:photos" in t.resync_question("photos", {**P, "plan": {**plan, "no_date": "compare"}}).text
     q = t.resync_question("photos", {**P, "resync_mode": "path2", "plan": {**plan, "mode": "path2"}})
     assert "by itself keeps the version on this computer" in q.text and "have to choose" not in q.text and q.chosen == "path2"
     q = t.resync_question("photos", {**P, "plan": PLAN, "chosen": "path2"})
@@ -201,3 +202,9 @@ def test_not_needed_is_said_of_a_job_that_is_well_only():
     for state, said in (("new", "has not been synced yet"), ("trouble", "did not end well")):
         q = t.resync_question("photos", {**P, "plan": PLAN, "state": state})
         assert said in q.text and "Not needed" not in q.text
+
+
+def test_a_resync_that_waits_for_a_choice():
+    for why in ("filters", None):
+        v = view({"kind": "choice", "type": "Resync", "message": "x"}, resync_status="FAILED", resync_reason=why)
+        assert v.state == "wait" and v.actions == [("resync", "Show the files and choose…")] and "until you choose" in v.text

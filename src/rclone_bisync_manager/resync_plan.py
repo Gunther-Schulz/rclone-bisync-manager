@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime
 
 from rclone_bisync_manager.exceptions import SyncError
-from rclone_bisync_manager.resync_backup import list_entries, option_args, printable, _same_name
+from rclone_bisync_manager.resync_backup import list_entries, option_args, printable, without_filters, _for_copy, _same_name
 
 NAMES = 1000        # so many names at most go to the window; the numbers are always the whole
 SIDES = {"1": "remote", "2": "local"}
@@ -52,6 +52,15 @@ def make(remote, local, options, here, there, run, default_mode):
             "differ": [{"name": printable(n), "loses": decided or loses[n], "loses_by": loses[n], **times.get(n, {})}
                        for n in names[:NAMES]],
             "differ_count": len(names)}
+
+
+def keeps_dates(remote, options, run):
+    """False if this remote keeps no file times (rclone calls that a precision of 100 years), None if rclone cannot say."""
+    result = run(["rclone", "backend", "features", remote, *option_args(_for_copy(without_filters(options)))])
+    try:
+        return json.loads(result.stdout)["Precision"] < 100 * 365 * 24 * 3600 * 10 ** 9
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def read(said):

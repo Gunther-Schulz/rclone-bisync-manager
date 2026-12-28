@@ -8,6 +8,7 @@ import pytest
 
 from rclone_bisync_manager import resync_plan, runs, sync
 from rclone_bisync_manager.exceptions import SyncError
+from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.sync_state_store import SyncStateStore
 
 SAID = """2026/12/28 11:00:00 INFO  : Copying Path2 files to Path1
@@ -113,3 +114,49 @@ def test_the_loser_beside_the_file_and_the_same_again_later(tmp_path):
     assert runs.kept_twice("j", str(tmp_path)) == [["a.conflict1"], ["a.conflict2"]]
     (tmp_path / "a.conflict1").unlink()
     assert runs.kept_twice("j", str(tmp_path)) == [["a.conflict2"]]
+
+
+class Waits:
+    """A remote as rclone would describe it, for wait_for_a_choice."""
+
+    def __init__(self, monkeypatch, precision=100 * 365 * 24 * 3600 * 10 ** 9, plan=None):
+        self.calls, self.told = [], []
+        features = "?" if precision is None else json.dumps({"Precision": precision})
+        monkeypatch.setattr(sync, "run_rclone_command", lambda args, c: self.calls.append(args) or SimpleNamespace(
+            returncode=0, stdout=features if args[1] == "backend" else '[{"Path": "a"}]', stderr=""))
+        monkeypatch.setattr(sync, "tell_once", lambda *a: self.told.append(a))
+
+        def make(*a):
+            self.calls.append("plan")
+            if isinstance(plan, Exception):
+                raise plan
+            return {"no_date": "times", "differ_count": 1, "differ": [{"name": "a"}], **(plan or {})}
+        monkeypatch.setattr(resync_plan, "make", make)
+
+    def run(self, mode=None, configured=None):
+        options = {"resync_mode": configured} if configured else {}
+        job = SimpleNamespace(rclone_options={}, bisync_options={}, resync_options=options)
+        sync.wait_for_a_choice("j", "r:j", "/b/j", SimpleNamespace(job=job, resync_mode=mode, rclone_options={}, bisync_options={},
+                                                                   resync_options={}, exclusion_rules_file=None))
+
+
+def test_a_resync_nobody_asked_for_waits_where_no_dates_tell(monkeypatch):
+    w = Waits(monkeypatch)
+    with pytest.raises(SyncError) as e:
+        w.run()
+    assert kind_of(str(e.value)) == "choice" and "(a)" in str(e.value) and w.told
+    with pytest.raises(SyncError, match="could not be looked up"):
+        Waits(monkeypatch, plan=SyncError("x")).run()
+
+
+def test_nobody_else_waits(monkeypatch):
+    w = Waits(monkeypatch, precision=1)
+    w.run()
+    assert "plan" not in w.calls and len(w.calls) == 1      # a remote with dates: one look at its features, no more
+    for more in ({"mode": "path2"}, {"configured": "path1"}, {"configured": "larger"}):
+        w = Waits(monkeypatch)
+        w.run(**more)
+        assert not w.calls
+    Waits(monkeypatch, plan={"differ_count": 0}).run()
+    Waits(monkeypatch, plan={"no_date": None}).run()
+    Waits(monkeypatch, precision=None, plan=SyncError("away")).run()

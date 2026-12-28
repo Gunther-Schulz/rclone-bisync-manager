@@ -3,7 +3,9 @@ the short title and the buttons by it. tests/test_reasons.py holds the words and
 
 import re
 
+CHOICE = "waits for your choice"
 KINDS = (
+    ("choice", CHOICE),
     ("deletions", "than max_delete allows"),
     ("lock", "rclone's lock says that another run"),
     ("empty", "but this job had files there"),

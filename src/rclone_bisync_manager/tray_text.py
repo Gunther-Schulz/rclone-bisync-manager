@@ -18,6 +18,7 @@ _KINDS = {      # kind: (state, title in the window, short title in the menu)
     "marker": ("wait", "Waiting: the access check failed", "access check failed"),
     "rules": ("wait", "Waiting: the exclusion file is missing", "exclusion file missing"),
     "old_rclone": ("bad", "Stopped: rclone is too old", "rclone is too old"),
+    "choice": ("wait", "Waiting: choose which version stays", "waits for your choice"),
     "other": ("bad", "Failed", "failed"),
 }
 
@@ -86,7 +87,7 @@ def job_view(key, job, status, now=None):
         view.state, view.title, view.short = "wait", "Needs a resync", "needs a resync"
         view.text = (f"{WHY[why]} The next run{f' ({following})' if following else ''} does the resync by itself, "
                      f"without asking: deleted files come back, and where a file differs one version replaces the other (it is kept in "
-                     f"a backup). Look at it before, and choose:")
+                     f"a backup; if no dates tell which one is newer, the job waits for you). Look at it before, and choose:")
         view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
         view.actions = [("resync", "Show what it does…")]
     elif error or failed:
@@ -115,6 +116,12 @@ def job_view(key, job, status, now=None):
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
             if why and kind == "other":
                 view.actions.append(("resync", "Show what the resync does…"))
+            if kind == "choice":
+                view.text = (f"{WHY[why] + ' ' if why else ''}Files differ on the two sides, and {job.get(sp.REMOTE)} keeps no dates of "
+                             f"files, so nobody can tell which version is newer. Nothing was changed, and this job is not synced until "
+                             f"you choose.")
+                view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
+                view.actions = [("resync", "Show the files and choose…")]
             if kind == "deletions":
                 number = gone(message)
                 local_side = number and number[2] == "local"
@@ -442,6 +449,8 @@ def resync_question(key, p, purpose="resync"):
             q.chosen, q.names = earlier, _plan_names(p, plan, earlier)
             lines.append(f"You chose {dict(by + sides)[earlier]} before, and that resync did not come to its end. The next run goes on "
                          f"with that choice unless you make another here.")
+        elif undecided and plan["no_date"] == "times":
+            lines.append("A resync does not start by itself here: it waits for your choice.")
         else:
             lines.append(f"A resync that runs by itself keeps {dict(by + sides).get(plan['mode'], 'the version the config chooses')}.")
     q.text = "\n\n".join(lines)

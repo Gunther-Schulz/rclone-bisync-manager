@@ -1,4 +1,5 @@
 import logging
+import copy
 import os
 import re
 import shlex
@@ -22,6 +23,8 @@ from rclone_bisync_manager.resync_backup import (
     printable, save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
+from rclone_bisync_manager.reasons import CHOICE
+from rclone_bisync_manager import resync_plan
 from rclone_bisync_manager.sync_state_store import STATE_LOCK, get_sync_state_store
 
 
@@ -708,6 +711,8 @@ def resync(key, remote_path, local_path, context):
                f"backup_dir2 (local) in the resync_options of {key}, both outside the synced folders.")
         tell_once(key, f"Resync of {key}: waiting", msg)
         raise SyncError(msg)
+    if not context.dry_run and not context.force_resync:
+        wait_for_a_choice(key, remote_path, local_path, context)
     safety = resync_safety_args(key, local_path, context)
     first = not expects_files(key, context)
     if not context.dry_run:
@@ -740,6 +745,42 @@ def resync(key, remote_path, local_path, context):
         report_resync(key, local_path, context, sync_result, copies, stamp,
                       reason or f"rclone stopped with exit {result.returncode}: {last_words(said)}.", first)
     return sync_result, result.returncode
+
+
+def wait_for_a_choice(key, remote_path, local_path, context):
+    """A resync nobody asked for does not start where files differ and the remote keeps no file times: rclone would let
+    the remote's version win, newer or not. Raises then. Jobs whose remote keeps file times are not concerned."""
+    if getattr(context, "resync_mode", None) or str(_configured(context, "resync_mode") or RESYNC_DEFAULT_MODE) not in ("newer", "older"):
+        return      # the user has chosen a side, for this resync or in the config
+    options = options_for('resync', context, context.job)
+    context = copy.copy(context)
+    context.recorder = None     # it would take the dry run for the resync itself
+
+    def run(args):
+        return run_rclone_command(args, context)
+
+    dates = resync_plan.keeps_dates(remote_path, options, run)
+    if dates:
+        return
+    try:
+        here, there = list_files(local_path, options, run), list_files(remote_path, options, run)
+        if not here or not there:
+            return      # nothing can differ; whether a side is missing is looked at next
+        plan = resync_plan.make(remote_path, local_path, options, here, there, run, RESYNC_DEFAULT_MODE)
+        if plan["no_date"] != "times" or not plan["differ_count"]:
+            return
+        differ = f"{plan['differ_count']} file(s) differ on the two sides ({_some([d['name'] for d in plan['differ']])})"
+    except SyncError as e:
+        if dates is None or _shutting_down():
+            if _shutting_down():
+                raise
+            return      # the remote cannot be reached, most likely: the next step says so
+        differ = f"files may differ on the two sides (which ones could not be looked up: {e})"
+    msg = (f"Not started, nothing was changed: {differ}, and the remote keeps no file times, so nobody can tell which version is "
+           f"newer. The resync {CHOICE}: choose the side in the window of the tray program. Or set `resync_mode: path2` (this "
+           f"computer wins) or `path1` (the remote wins) in the resync_options of the job.")
+    tell_once(key, f"Resync of {key}: waiting", msg)
+    raise SyncError(msg)
 
 
 def keep_versions(key, remote_path, local_path, context, stamp):

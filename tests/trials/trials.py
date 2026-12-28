@@ -1032,6 +1032,71 @@ def resync_choice_filters_change(w):
     w.stop()
 
 
+def without_dates(w):
+    w.cfg["rclone_options"].update(compare="size,checksum", download_hash=None)
+    w.serve("webdav", "--dir-cache-time", "1s"); w.seed()
+    w.want("f01 here", w.put(w.local, "f01", "f01 newer here", 300)); w.want("f01 there", w.put(w.remote, "f01", "f01 older there!", 200))
+    time.sleep(2)
+
+
+@case
+def no_dates_waits(w):
+    """No file times on the remote and the record is gone: the resync waits, two runs long, then does what is chosen."""
+    without_dates(w); shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
+    before = [{n: open(f"{side}/{n}").read() for n in w.names(side)} for side in (w.local, w.remote)]
+    w.daemon()
+    for _ in range(3):
+        w.ask()
+    w.expect(before == [{n: open(f"{side}/{n}").read() for n in w.names(side)} for side in (w.local, w.remote)], "nothing is changed")
+    job = w.status()["sync_jobs"]["job"]
+    w.expect(job["error"]["kind"] == "choice" and job["resync_reason"] == "record", f"it waits and says why: {job['error']}")
+    p = tray(w, "request_preview('job', resync=True)")
+    tray(w, f"request_run('job', resync=True, mode='path2', looked='{p['look']}')"); w.idle()
+    w.expect(open(f"{w.remote}/f01").read() == open(f"{w.local}/f01").read() == "f01 newer here\n", "the chosen side stays")
+    w.put(w.local, "f02", "f02 a later change", 400); w.ask()
+    w.expect(open(f"{w.remote}/f02").read() == "f02 a later change\n" and not w.status()["sync_jobs"]["job"]["error"], "and the job goes on")
+    w.stop()
+
+
+@case
+def no_dates_nothing_differs(w):
+    """The same, but no file differs: no reason to wait."""
+    without_dates(w); shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
+    w.put(w.remote, "f01", "f01 newer here", 200); w.put(w.local, "new", "new here", 300); time.sleep(2)
+    w.wanted.clear(); w.daemon(); w.ask(); w.ask()
+    w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"} and "new" in w.names(w.remote), "it runs by itself")
+    w.stop()
+
+
+@case
+def no_dates_side_in_config(w):
+    without_dates(w); shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
+    w.cfg["resync_options"]["resync_mode"] = "path2"
+    w.daemon(); w.ask(); w.ask()
+    w.expect(open(f"{w.remote}/f01").read() == "f01 newer here\n", "the side set in the config stays")
+    w.stop()
+
+
+@case
+def no_dates_first(w):
+    """A new job, both sides filled, versions differ: waits as well; asked for on the command line it runs."""
+    w.cfg["rclone_options"].update(compare="size,checksum", download_hash=None)
+    w.want("f01 here", w.put(w.local, "f01", "f01 newer here", 300)); w.want("f01 there", w.put(w.remote, "f01", "f01 older there!", 200))
+    w.serve("webdav", "--dir-cache-time", "1s"); w.sync()
+    w.expect(open(f"{w.local}/f01").read() == "f01 newer here\n" and open(f"{w.remote}/f01").read() == "f01 older there!\n", "it waits")
+    w.sync("--resync", "job")
+    w.expect(open(f"{w.local}/f01").read() == "f01 older there!\n", "asked for, the remote's stays")
+
+
+@case
+def dates_do_not_wait(w):
+    """A remote with file times: a resync that is owed runs by itself, as ever."""
+    w.serve("sftp"); w.seed(); w.both_changed(); shutil.rmtree(f"{w.env['XDG_CACHE_HOME']}/rclone")
+    w.server_dies(); w.serve("sftp"); w.daemon(); w.ask(); w.ask()
+    w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "done without a question")
+    w.stop()
+
+
 @case
 def resync_choice_cut_off(w):
     """The side the user chose wins also when the resync is stopped and the next run does it again."""
