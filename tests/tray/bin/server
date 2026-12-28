@@ -1,0 +1,4 @@
+#!/bin/sh
+# server on|off: the office server of the job "letters"
+[ "$1" = off ] && exec pkill -f "rclone serve sftp"
+pgrep -f "rclone serve sftp" >/dev/null || setsid /usr/bin/rclone serve sftp /tmp/t/data/office --addr 127.0.0.1:2022 --user u --pass p --dir-cache-time 1s >/dev/null 2>&1 &
