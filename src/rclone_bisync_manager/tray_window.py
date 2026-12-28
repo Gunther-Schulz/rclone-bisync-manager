@@ -152,6 +152,8 @@ class Window(QMainWindow):
         self.app = app
         self.cards = {}
         self.marked = None
+        self.marking = QTimer(self, singleShot=True)        # its own: it ends with the window, which a new look builds anew
+        self.marking.timeout.connect(self._unmark)
         self.question = None
         self.setWindowTitle("rclone bisync manager")
         self.tabs = QTabWidget()
@@ -318,13 +320,12 @@ class Window(QMainWindow):
             self._mark(card)
         if key in self.cards:
             QTimer.singleShot(0, lambda: key in self.cards and self.area.ensureWidgetVisible(self.cards[key][0]))
+        self.marking.start(8000)
 
-        def unmark():
-            if self.marked == key:
-                self.marked = None
-                for _, card in self.cards.values():
-                    self._mark(card)
-        QTimer.singleShot(8000, unmark)
+    def _unmark(self):
+        self.marked = None
+        for _, card in self.cards.values():
+            self._mark(card)
 
     # -- log
     def _log_page(self):

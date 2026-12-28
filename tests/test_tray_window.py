@@ -262,3 +262,19 @@ def test_without_a_config_nothing_is_called_a_fault():
     w.start_error = "else"
     assert not w.fresh() and w.state() == S.FAILED
     assert tray_text.headline(None, [], fresh=True).startswith("Welcome")
+
+
+def test_the_frame_of_a_job_goes_after_a_while_and_not_after_its_window(window, qt):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+    window.feed(status(**BAD))
+    window.show_job("x")
+    assert window.marked == "x" and window.marking.isActive() and window.cards["x"][1].lineWidth() == 3
+    window.marking.timeout.emit()
+    assert window.marked is None and window.cards["x"][1].lineWidth() == 1
+    other = type(window)(window.app)        # a new look builds another window and drops the old one
+    other.show_job("x")
+    timer = other.marking
+    other.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(timer)
