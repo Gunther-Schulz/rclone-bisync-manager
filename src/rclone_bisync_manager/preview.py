@@ -21,7 +21,7 @@ class Missing:
         path = listing_file(remote, local, options, ('.path2.lst', '.path2.lst-err'))
         if not path:
             raise SyncError(f"rclone has no record of the last run of {key}, so what is missing cannot be told")
-        self.id = uuid.uuid4().hex
+        self.id, self.local = uuid.uuid4().hex, local
         try:
             here, there = list(read_listing(path)), list(read_listing(path.replace(".path2.lst", ".path1.lst")))
         except OSError as e:
@@ -37,6 +37,11 @@ class Missing:
             return {name[:i] for name in names for i, c in enumerate(name) if c == "/"}
         folders = len(self.folders & (parents(gone) - parents(now)))
         return (len(gone) + folders) / max(1, self.total + len(self.folders))
+
+    def all_gone(self):
+        """No file of the last run is left on a side: rclone refuses that run, whatever was approved."""
+        return self.total > 0 and (len(self.there) == self.total or len(self.here) == self.total and not any(
+            os.path.isdir(os.path.join(self.local, f)) for f in self.folders))      # folders that are left count for rclone
 
     def percent(self):
         """The smallest max_delete that lets these deletions pass."""

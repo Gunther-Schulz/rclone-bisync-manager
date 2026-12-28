@@ -4,6 +4,8 @@ import json
 from datetime import datetime
 from types import SimpleNamespace
 
+import pytest
+
 from rclone_bisync_manager import preview, status_protocol as sp, status_server, tray_text as t
 from rclone_bisync_manager.sync_state_store import SyncStateStore
 
@@ -252,3 +254,42 @@ def test_a_run_that_was_cut_off_is_not_in_sync():
     assert "in a moment" in t.job_view("j", good, status, now).text
     assert "when you resume" in t.job_view("j", good, {sp.PAUSED: {"until": None}}, now).text
     assert sp.status_to_display_state(status) == sp.DaemonState.WAITING
+
+
+RESTING = {     # what the last run can leave behind
+    "well": {}, "missed": {sp.MISSED: "2026-12-28T06:00:00"}, "deleted": {sp.DELETED: {"local": 30, "remote": 0, "at": "2026-12-28T19:00:00", "names": ["a"]}},
+    "twice": {sp.KEPT_TWICE: [["a", "b"]]}, "cut": {sp.CUT_OFF: "2026-12-28T10:00:00"}, "moved": {sp.MOVED: True}, "hash": {sp.HASH_WARNINGS: "w"},
+    "owed": {sp.RESYNC_STATUS: "FAILED", sp.RESYNC_REASON: "filters"},
+    **{f"{kind} {n}": {sp.SYNC_STATUS: "FAILED", sp.JOB_ERROR: {"kind": kind, "message": "OLD", **more}, **({sp.RETRY_AT: "2026-12-28T19:20:00"} if n else {})}
+       for kind, more in (("network", {}), ("empty", {"side": "local"}), ("base", {"back": True}), ("deletions", {}), ("login", {}), ("stopped", {}),
+                          ("lock", {"lock": {"state": "running", "pid": 7}}), ("lock", {"lock": {"state": "unknown", "id": "1"}})) for n in (0, 1)},
+}
+
+
+@pytest.mark.parametrize("name", RESTING)
+def test_what_goes_on_now_leaves_nothing_standing_of_the_last_run(name):
+    """The class of "is syncing, a run was missed" for the run that makes up for it."""
+    now, long = datetime(2026, 12, 28, 19, 10), "a-very-long-name-for-a-job-" * 3
+    job = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.LAST_GOOD: "2026-12-28T19:05:00", sp.LOCAL: "/b", sp.REMOTE: "c:j", **RESTING[name]}
+    for busy, said in (({sp.CURRENTLY_SYNCING: long}, "syncing"), ({sp.QUEUED_PATHS: [long]}, "waiting")):
+        status = {"running": True, sp.SYNC_JOBS: {long: job}, **busy}
+        jobs = t.jobs_of(status, now)
+        head = t.headline(status, jobs, now=now)
+        assert said in head and ", " not in head and "needs you" not in head
+        assert not jobs[0].text and not jobs[0].actions and said in jobs[0].short
+        assert said in t.overall(status, jobs, now=now).lower()
+    for pause in (None, {"until": None}, {"until": "2026-12-28T20:00:00"}):
+        status = {"running": True, sp.SYNC_JOBS: {long: job}, sp.PAUSED: pause, sp.CONFIG_REFUSED: {"error": "x"} if pause else None}
+        jobs = t.jobs_of(status, now)
+        assert len(t.overall(status, jobs, now=now)) < 50 and "very-long" not in t.overall(status, jobs, now=now)
+        if pause:
+            assert "by itself in a moment" not in jobs[0].text and not jobs[0].text.endswith("by itself when it has ended.")
+
+
+def test_no_button_for_a_deletion_that_would_be_refused():
+    def card(n, of):
+        return t.job_view("j", {sp.SYNC_STATUS: "FAILED", sp.LOCAL: "/b/j", sp.REMOTE: "c:j", sp.JOB_ERROR: {
+            "kind": "deletions", "message": f"Many files are gone on this computer (>50%, {n} of {of}), more than one run may delete."}}, {})
+    assert "delete" in dict(card(10, 11).actions) and "delete" not in dict(card(11, 11).actions) and "README" in card(11, 11).text
+    p = {"local": "/b/j", "remote": "c:j", "here_count": 8, "there_count": 0, "total": 8, "id": "1", "here": ["a"], "there": []}
+    assert t.deletion_question("j", p).yes and not t.deletion_question("j", {**p, "all_gone": True}).yes

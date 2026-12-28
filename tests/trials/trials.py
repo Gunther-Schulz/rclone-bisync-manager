@@ -662,10 +662,13 @@ def _cut(w, cut):
     w.expect(not set(names) <= set(w.names(w.remote)), "it was cut off in the middle")
     w.job["rclone_options"]["bwlimit"] = "0"; w.daemon(); seen = []
     for _ in range(40):
-        done = set(names) <= set(w.names(w.remote)); title = card(w)[0]; seen.append((title, done))
-        if done and title.startswith("In sync"): break
+        title = card(w)[0]; done = set(names) <= set(w.names(w.remote)); seen.append((title, done))     # in this order: the run may end between
+        if done and title.startswith("In sync") or title == "Needs a resync": break
         time.sleep(1)
-    w.expect(seen[-1][1] and seen[-1][0].startswith("In sync"), "it goes on by itself and comes to its end")
+    # By the moment of the cut rclone's record is whole or set aside. `recover` goes on from there; without it a resync is owed, and said.
+    recovers = any("recover" in o for o in (w.cfg["rclone_options"], w.cfg.get("bisync_options") or {}, w.job.get("bisync_options") or {}))
+    print("  ended as:", *seen[-1])
+    w.expect(seen[-1][1] and seen[-1][0].startswith("In sync") or not recovers and seen[-1][0] == "Needs a resync", "it goes on by itself, or says what it needs")
     w.expect(not any(t.startswith("In sync") and not d for t, d in seen), "never in sync while files are missing")
     w.stop()
 
@@ -678,6 +681,76 @@ def cut_off_by_stop(w):
 @case
 def cut_off_by_power(w):
     _cut(w, lambda: os.system("pkill -9 -f rclone-bisync-manage[r]; pkill -9 -x rclone"))
+
+
+@case
+def nothing_yet(w):
+    """A new job: an empty folder here, none on the other side. It says what to do, and goes on once a file is there."""
+    w.job["remote"] = "notyet"; os.makedirs(w.local, exist_ok=True); w.sync()
+    w.expect("nothing to sync yet" in w.read(f"{ROOT}/notify.log"), "says that there is nothing yet")
+    w.put(w.local, "n1", "n1", 5); w.sync(); w.sync()
+    w.expect(w.names(f"{w.remote_root}/notyet") == ["n1"], "goes on with the first file")
+
+
+@case
+def remote_folder_away(w):
+    """The folder on the other side is away at a run: told at once, and nothing is deleted here."""
+    w.seed(); shutil.move(w.remote, f"{ROOT}/aside"); w.sync()
+    w.expect("had files there" in w.read(f"{ROOT}/notify.log"), "told at the first run"); w.sync()
+    shutil.move(f"{ROOT}/aside", w.remote); w.sync(); w.sync()
+
+
+@case
+def other_folders(w):
+    """The config names other folders for a job that was in sync."""
+    w.seed(); w.daemon(); tray(w, "request_run('job')"); w.idle(); w.job.update(local="new", remote="new"); w.config()
+    w.cli("daemon", "reload"); time.sleep(3); w.expect(card(w)[0] == "Not synced yet with these folders", "not in sync"); w.stop()
+
+
+def _emptied(w, side):
+    """A folder is empty at a run (a drive that is away), files change on both sides meanwhile, and it comes back without one file: that
+    deletion holds, and nothing else is lost."""
+    other = w.remote if side == w.local else w.local
+    w.seed(); w.sync(); names = w.names(side); gone = "f05"
+    shutil.copytree(side, f"{ROOT}/aside")
+    for n in os.listdir(side): shutil.rmtree(f"{side}/{n}") if os.path.isdir(f"{side}/{n}") else os.remove(f"{side}/{n}")
+    w.expect(w.sync().returncode, "the job stops")
+    w.expect(w.names(other) == names, "nothing is deleted on the other side")
+    w.want("new there", w.put(other, "new1", "new there", 60)); w.want("changed there", w.put(other, "f02", "changed there", 61))
+    os.remove(f"{ROOT}/aside/{gone}")
+    w.want("changed here", w.put(f"{ROOT}/aside", "f03", "changed here", 5)); w.want("new here", w.put(f"{ROOT}/aside", "new2", "new here", 62))
+    shutil.copytree(f"{ROOT}/aside", side, dirs_exist_ok=True); w.sync(); w.sync()
+    return gone not in w.names(w.local) + w.names(w.remote)
+
+
+@case
+def emptied_here(w):
+    w.expect(_emptied(w, w.local), "the deletion holds on both sides")
+
+
+@case
+def emptied_there(w):
+    w.expect(_emptied(w, w.remote), "the deletion holds on both sides")
+
+
+@case
+def emptied_not_resilient(w):
+    """Switched off in the config: a resync follows, the deleted file comes back, nothing is lost."""
+    w.job.setdefault("bisync_options", {})["resilient"] = False
+    w.expect(not _emptied(w, w.local), "a resync, as asked for by the config")
+
+
+@case
+def emptied_on_purpose(w):
+    """What the README says to do when a folder was emptied on purpose; the window offers no deletion that would be refused."""
+    w.seed(); w.sync(); w.daemon()
+    for n in w.names(w.local): os.remove(f"{w.local}/{n}")
+    shutil.rmtree(f"{w.local}/sub"); tray(w, "request_run('job')"); w.idle(); w.expect("delete" not in card(w)[2], "no deletion offered")
+    w.expect(tray(w, "request_preview('job')")["all_gone"], "the question knows it too")
+    for n in w.names(w.remote): os.remove(f"{w.remote}/{n}")
+    w.want("new", w.put(w.local, "new", "new", 70)); p = tray(w, "request_preview('job', resync=True)")
+    tray(w, f"request_run('job', resync=True, looked='{p['look']}')"); w.idle(); w.stop()
+    w.expect(w.names(w.local) == w.names(w.remote) == ["new"], "goes on with the first new file")
 
 
 @case

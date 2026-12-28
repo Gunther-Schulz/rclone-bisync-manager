@@ -230,7 +230,7 @@ def _same(text):
     return unicodedata.normalize("NFC", text).casefold()
 
 
-def search(kept, word, now=None):
+def search(kept, word, now=None, job=None):
     """Rows for each file whose name holds `word`, the newest run first; and a sentence on how far that reaches."""
     word, rows, more = _same(word.strip()), [], 0
     for path, run in kept:
@@ -243,7 +243,7 @@ def search(kept, word, now=None):
                 rows.append(Row(state, f"{tray_text.when(run.get('ended'), now)}  {tray_text.shorten(run['job'])}: {name}\n"
                                        f"{said(run, what, side, name)}", path, name, run.get("ended") or ""))
     oldest = min((r.get("first") or r.get("started") or "" for _, r in kept), default="")
-    reach = (f"Looked through the runs kept since {tray_text.when(oldest, now)}: of each job the last {runs.KEEP} in which "
+    reach = (f"Looked through the runs kept since {tray_text.when(oldest, now)}: {f"of {job} only, " if job else "of each job "}the last {runs.KEEP} in which "
              f"something happened." if kept else "No run is kept yet. They are written down from the next sync on.")
     if any(r.get("count", 0) > len(r.get("changes") or ()) for _, r in kept):
         reach += f" Of runs with more than {runs.NAMES:,} changes only the first {runs.NAMES:,} are listed."

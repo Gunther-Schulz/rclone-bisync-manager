@@ -40,6 +40,7 @@ JOB_ERROR = "error"            # {kind, side, message, timestamp, back} of the l
 RESYNC_REASON = "resync_reason"    # why a resync is owed (tray_text.WHY), None: none is owed, or the first sync
 KEPT_TWICE = "kept_twice"      # files that lie there in two versions, since both sides had changed them (runs.kept_twice)
 DELETED = "deleted"            # what the runs of the last day deleted: {at, local, remote: numbers, names}, or None (runs.deleted_lately)
+MOVED = "moved"                # the config names other folders than those of the last good run
 CUT_OFF = "cut_off"            # start of the last run, if that was cut off before its end
 MISSED = "missed"              # the planned run that was missed while the daemon was not running
 BACKUPS = "backups"            # folder of the versions that resyncs replaced, once there is one
@@ -144,7 +145,7 @@ def status_to_display_state(status: StatusResponse | None, daemon_start_error: s
         return DaemonState.PAUSED
     if status.get(CONFIG_CHANGED_ON_DISK) or status.get(CONFIG_REFUSED):
         return DaemonState.CONFIG_CHANGED
-    if any(goes_on_soon(job) or job.get(RESYNC_STATUS, "NONE") in ("NONE", "IN_PROGRESS") for job in (status.get(SYNC_JOBS) or {}).values()):
+    if any(goes_on_soon(job) or job.get(MOVED) or job.get(RESYNC_STATUS, "NONE") in ("NONE", "IN_PROGRESS") for job in (status.get(SYNC_JOBS) or {}).values()):
         return DaemonState.WAITING
     if status.get(RUNNING, False):
         return DaemonState.RUNNING

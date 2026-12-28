@@ -235,7 +235,13 @@ def explain(output):
         side = "remote" if "mpty current Path1" in text else "local"
         return (f"The {side} folder is empty, but this job had files there. Is a drive not mounted? "
                 f"Nothing was changed.")
+    if "error reading source root directory: directory not found" in text:       # only the remote: the local one is looked at before
+        return "The remote folder is not there, but this job had files there. Is a drive not mounted? Nothing was changed."
     return cause(text)
+
+
+NOTHING_YET = ("There is nothing to sync yet: the folder on the other side does not exist, and the one on this computer is empty. Put a file "
+               "into it, then press Try again; the folder on the other side is made then.")
 
 
 def reason_of(output):
@@ -610,6 +616,8 @@ def _perform(key, context):
                                               sync_status=bisync_result,
                                               resync_status=still_owed(resync_result),
                                               last_sync=datetime.now())
+            if bisync_result == "COMPLETED":
+                store.sync_state.folders[key] = [remote_path, local_path]
             store.save()
         return bisync_result == "COMPLETED"
     except Exception as e:
@@ -782,6 +790,10 @@ def report_cut_off(key, local_path, context, stamp):
                     f"It had replaced {len(names)} local file(s); previous versions kept in {final}: {_some(names)}")
 
 
+def _resync_reason_of(said, first):
+    return NOTHING_YET if first and "error reading source root directory: directory not found" in said else reason_of(said)
+
+
 def resync(key, remote_path, local_path, context):
     log_message(f"Resync called with force_resync: {context.force_resync}")
 
@@ -821,14 +833,14 @@ def resync(key, remote_path, local_path, context):
     said = run_output(result, context, log_start)
     sync_result = handle_rclone_exit_code(
         result.returncode, local_path, "Resync", store=context.state_store or get_sync_state_store(),
-        reason=reason_of(said),
+        reason=_resync_reason_of(said, first),
     )
     log_message(f"Resync status for {local_path}: {sync_result}")
 
     if not context.dry_run:
         drop_unneeded(hidden, local_path, local_backup)
         report_resync(key, local_path, context, sync_result, copies, stamp,
-                      reason_of(said), first)
+                      _resync_reason_of(said, first), first)
     return sync_result, result.returncode
 
 
@@ -1005,6 +1017,10 @@ def get_rclone_args(operation_type, context):
     args = []
     merged_options = options_for(operation_type, context, context.job)
     merged_options['dry_run'] = context.dry_run
+    if operation_type == 'bisync':
+        # rclone's documentation names it for runs in the background: a run that stops, for an empty folder or a lost
+        # connection, then needs no resync, which would bring deleted files back. `resilient: false` switches it off.
+        merged_options.setdefault('resilient', None)
     if operation_type == 'resync' and getattr(context, "resync_mode", None):
         merged_options['resync_mode'] = context.resync_mode
 

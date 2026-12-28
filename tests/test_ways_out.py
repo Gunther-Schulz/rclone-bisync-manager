@@ -344,3 +344,42 @@ def test_the_end_of_a_run_is_written_down(daemon, monkeypatch, stopping, by_hand
     df.process_sync_queue()
     assert list(daemon.store.sync_state.unfinished) == unfinished
     assert daemon.state.retries.get("a", (0,))[0] == tries
+
+
+def test_a_config_that_cannot_be_read_says_where(daemon):
+    daemon.path.write_text(daemon.path.read_text() + "x: {a: 1\ny: 2\n")
+    with pytest.raises(ValueError) as e:
+        daemon.config.load_and_validate_config(ARGS)
+    assert "\n" not in str(e.value) and "line 9" in str(e.value) and "y: 2" in str(e.value)
+
+
+def test_other_folders_than_at_the_last_run_are_not_in_sync():
+    job = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.LAST_GOOD: "2026-12-28T10:00:00", sp.MOVED: True}
+    status = {sp.RUNNING: True, sp.SYNC_JOBS: {"j": job}}
+    jobs = t.jobs_of(status)
+    assert jobs[0].state == "new" and "other folders" in jobs[0].text and "in sync" not in t.headline(status, jobs).lower()
+    assert sp.status_to_display_state(status) == sp.DaemonState.WAITING
+
+
+def test_small_words_of_the_testers():
+    from rclone_bisync_manager import sync, tray_runs
+    gone = "ERROR : Local file system at /r/x: error reading source root directory: directory not found"
+    assert "nothing to sync yet" in sync._resync_reason_of(gone, True) and "had files there" in sync._resync_reason_of(gone, False)
+    assert "of photos only" in tray_runs.search([("p", {"job": "photos", "started": "2026-12-28T10:00:00"})], "x", job="photos")[1]
+    assert "cannot start again" in t.stop_question(None, refused=True).text and "cannot start" not in t.stop_question(None).text
+
+
+@pytest.mark.parametrize("options, given", [({}, True), ({"resilient": False}, False), ({"resilient": None}, True)])
+def test_resilient_unless_the_config_says_otherwise(options, given):
+    from rclone_bisync_manager import sync
+    job = SimpleNamespace(rclone_options={}, bisync_options=options, resync_options={})
+    context = SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={}, job=job, dry_run=False, force_bisync=False,
+                              exclusion_rules_file=None, rclone_log_file_path=None, resync_mode=None, redirect_rclone_log_output=False)
+    assert ("--resilient" in sync.get_rclone_args("bisync", context)) is given
+    assert "--resilient" not in sync.get_rclone_args("resync", context)
+
+
+def test_try_again_says_when_it_is_a_resync():
+    job = {sp.SYNC_STATUS: "FAILED", sp.RESYNC_STATUS: "FAILED", sp.LOCAL: "/b/j", sp.JOB_ERROR: {"kind": "empty", "side": "local", "message": "x"}}
+    assert "come back" in t.job_view("j", {**job, sp.RESYNC_REASON: "broken"}, {}).text
+    assert "come back" not in t.job_view("j", {**job, sp.RESYNC_STATUS: "COMPLETED"}, {}).text

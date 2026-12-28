@@ -365,7 +365,11 @@ class Config:
             self.last_config_stat = None        # look anew
             config_data = yaml.safe_load(raw.decode('utf-8', errors='replace'))
         except yaml.YAMLError as e:
-            error_message = f"Error parsing YAML in configuration file: {str(e)}"
+            mark = getattr(e, "problem_mark", None)      # in one line: a start that fails tells only that
+            said = ", ".join(x for x in (getattr(e, "context", None), getattr(e, "problem", None)) if x) or str(e)
+            line = raw.decode("utf-8", errors="replace").splitlines()[mark.line:mark.line + 1] if mark else []
+            error_message = (f"The config file cannot be read{f', line {mark.line + 1}' if mark else ''}"
+                             f"{f' ({line[0].strip()[:80]})' if line and line[0].strip() else ''}: {said}. Often the line before it is the wrong one.")
             log_error(error_message)
             raise ValueError(error_message)
 

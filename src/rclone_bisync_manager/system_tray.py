@@ -249,7 +249,7 @@ def run(args):
             self.last_status = status or self.last_status
             jobs = tray_text.jobs_of(status)
             self.notes.keep_true({j.key for j in jobs if j.state in tray_text.NEEDS_USER}, {j.key for j in jobs if j.state == "ok"})
-            headline = tray_text.headline(status, jobs, self.watch.starting, self.watch.silent)
+            headline = tray_text.overall(status, jobs, self.watch.starting, self.watch.silent)
             self.tray.setIcon(self.icon())
             self.tray.setToolTip(headline)
             spec = tray_text.menu(headline, jobs, bool((status or {}).get(sp.PAUSED)), bool(status),
@@ -477,7 +477,7 @@ def run(args):
 
         def stop_daemon(self):
             s = self.watch.status or {}
-            self.window.ask(tray_text.stop_question(s.get(sp.CURRENTLY_SYNCING), s.get(sp.QUEUED_PATHS) or ()), lambda: self.background(self._stop))
+            self.window.ask(tray_text.stop_question(s.get(sp.CURRENTLY_SYNCING), s.get(sp.QUEUED_PATHS) or (), bool(s.get(sp.CONFIG_REFUSED))), lambda: self.background(self._stop))
 
         def _stop(self):
             self.stopped = True

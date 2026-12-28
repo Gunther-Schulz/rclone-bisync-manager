@@ -731,7 +731,7 @@ def preview_job(key, resync=False):
             state.previews[key] = found
     if isinstance(found, str):
         return {**answer, "problem": found}
-    return {**answer, "id": found.id, "total": found.total,
+    return {**answer, "id": found.id, "total": found.total, "all_gone": found.all_gone(),
             "here": found.here[:NAMES], "here_count": len(found.here),
             "there": found.there[:NAMES], "there_count": len(found.there)}
 

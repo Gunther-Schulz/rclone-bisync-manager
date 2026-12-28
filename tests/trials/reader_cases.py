@@ -349,7 +349,7 @@ def cpulimit_debian_first(w):
     print("  log:", dlog(w).count("Extra data"), "x 'Extra data'"); notes(w); errs(w); w.stop()
     w.expect(len(w.names(w.local)) == 5, "a new job gets its first sync")
     # Since e92a7b8 a good first sync is in the log only, on purpose.
-    w.expect(w.read("/t/notify.log") or "job: both sides are the same again" in dlog(w), "told, or a good first sync is in the log")
+    w.expect(w.read("/t/notify.log") or "The first sync of job is done" in dlog(w), "told, or a good first sync is in the log")
 @case
 def cpulimit_debian_failure(w):
     """a failed bisync on Debian/Ubuntu with a CPU limit"""

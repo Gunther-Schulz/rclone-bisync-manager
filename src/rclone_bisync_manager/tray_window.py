@@ -400,7 +400,7 @@ class Window(QMainWindow):
         keys = [one] if one else self._job_keys()
         kept, word = self.kept.of(keys), self.only.text().strip()
         if word:
-            rows, reach = tray_runs.search(kept, word)
+            rows, reach = tray_runs.search(kept, word, job=one)
             reach = reach if rows else f"No file with \"{word}\" in its name. {reach}"
         else:
             rows, reach = [tray_runs.row(p, r, with_job=not one) for p, r in kept], ""

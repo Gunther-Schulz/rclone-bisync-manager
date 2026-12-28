@@ -268,6 +268,7 @@ def generate_status_report(state=None, config=None):
                         sp.REMOTE: f"{value.rclone_remote}:{value.remote}",
                         sp.JOB_ERROR: told,
                         sp.RETRY_AT: retry,
+                        sp.MOVED: store.sync_state.folders.get(key) not in (None, [f"{value.rclone_remote}:{value.remote}", local]),
                         sp.CUT_OFF: store.sync_state.unfinished.get(key) if key != status.get(sp.CURRENTLY_SYNCING) else None,
                         sp.BACKUPS: LATER.get(("backups", key), lambda k=key, b=str(c_config.local_base_path): _backups(k, b)),
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),

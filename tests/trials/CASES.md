@@ -99,3 +99,6 @@ What each one expects stands in its description in `trials.py`.
 | caches-gone-local-away, caches-gone-remote-away, caches-gone-filled-when-asked | `~/.cache` emptied, one side empty: the job waits, is filled when asked, and goes on by itself once the drive is back |
 | caches-gone-goes-on | `~/.cache` emptied, nobody is stopped for nothing: two full sides, a job that never had files, a new job after a dry run, a new folder for an old job |
 | cut-off-by-stop, cut-off-by-power | the daemon is stopped, or everything is killed, in the middle of a copy: never "in sync" while files are missing, and it goes on by itself at the next start |
+| nothing-yet, remote-folder-away, other-folders | a new job with no file on either side; the folder on the other side is away; the config names other folders for a job |
+| emptied-here, emptied-there, emptied-not-resilient | a folder is empty at a run and comes back without one file, with changes on both sides meanwhile; the last with `resilient: false` |
+| emptied-on-purpose | what the README says to do when a folder was emptied on purpose |
