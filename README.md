@@ -90,9 +90,10 @@ Trials on made-up files with rclone 1.76.1 (`tests/trials/`): first sync, change
 | | Tried | Not tried |
 |---|---|---|
 | **Remote** | a local folder (alias), SFTP, WebDAV, S3, and crypt on a local folder, on S3 and on WebDAV; all servers were rclone's own, on the same computer. Most cases ran on the local folder; the others got the eight usual ones (`...-on-...` in `tests/trials/trials.py`) | the real servers of any provider: Google Drive, OneDrive, Dropbox, Nextcloud, AWS and all others |
+| **Login run out** | *Log in again…* with a made-up login server | with a real provider |
 | **Size** | 100,000 small files in a first sync | very large files, slow or metered lines |
 | **System** | installed and synced in containers: Arch, Fedora 45, openSUSE Leap 16.1 and Tumbleweed, Ubuntu 26.10; with a newer rclone also Debian 12 and 13, Ubuntu 22.04 and 24.04 (all with an earlier state of this program) | ARM, Alpine, Silverblue; macOS and Windows |
-| **Desktop** | the window and the icon in GNOME on Wayland (the icon needs an extension there) | KDE and others |
+| **Desktop** | the window and the icon in GNOME on Wayland (the icon needs an extension there) | KDE and others; suspend, logout and restart of the computer |
 
 Known weak spots are under [What it does not protect you from](#what-it-does-not-protect-you-from). Two that came up with these storages:
 
@@ -642,7 +643,7 @@ The daemon runs a status server on a Unix socket (path under the runtime base, e
 - **The window and the tray icon** – Live status.
 - **`rclone-bisync-manager daemon status`** – Prints current status.
 
-Status includes: daemon PID, running/limbo/shutting down, config validity, currently syncing jobs, queued jobs, per-job last sync / next run / sync status / resync status / hash warnings, sync errors, config and log file paths.
+Status includes: daemon PID, running or shutting down, whether the config is in force, config validity, currently syncing jobs, queued jobs, per-job last sync / next run / sync status / resync status / hash warnings, sync errors, config and log file paths.
 
 ---
 
