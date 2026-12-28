@@ -8,7 +8,7 @@ A daemon-based manager for automated, bidirectional file sync using [rclone bisy
 
 **Disclaimer:** Use at your own risk. Data loss is possible with any sync application—misconfiguration, bugs, or conflicts can affect your files. The risk is reduced because the actual sync is performed by [rclone](https://rclone.org/), which is mature and widely used; this app only schedules and invokes rclone. Still, keep backups of important data and test with non-critical paths first.
 
-**Written with AI:** Much of this program was written by AI (Claude Code, earlier Cursor), directed by the maintainer. Because it handles your files, changes to the syncing are tried with the real rclone on made-up files, including lost drives, interrupted runs and conflicts. What was tried, and what was not: see [the table below](#what-it-was-tried-with).
+**Written with AI:** All of this program's code, from the first version in 2024 on, was written by AI (today Claude Code, earlier Cursor), directed by the maintainer. Because it handles your files, changes to the syncing are tried with the real rclone on made-up files, including lost drives, interrupted runs and conflicts. What was tried, and what was not: see [the table below](#what-it-was-tried-with).
 
 **Version:** The app version is defined in `pyproject.toml` (single source of truth). Check it with `rclone-bisync-manager --version` or `pip show rclone-bisync-manager`. GitHub releases are tagged (e.g. `v0.1.0`).
 
@@ -620,7 +620,7 @@ Status includes: daemon PID, running/limbo/shutting down, config validity, curre
 
 ## Development
 
-This app was developed with AI-assisted pair programming using [CLIPPY](https://github.com/Gunther-Schulz/coding-clippy) (guided AI pair programming protocol).
+All code is written by AI, directed by the maintainer; see [Written with AI](#rclone-bisync-manager) at the top. Earlier versions were made with [CLIPPY](https://github.com/Gunther-Schulz/coding-clippy), a protocol for programming with AI.
 
 ---
 
