@@ -441,7 +441,7 @@ All commands accept optional **`--config PATH`** to use a config file other than
 
 - **`--version`** / **`-V`** – Print version and exit (no config loaded).
 - **`--config PATH`** – Config file path.
-- **`-d` / `--dry-run`** – Dry run (no changes).
+- **`-d` / `--dry-run`** – Dry run (no changes). With `sync` and `daemon start`; the other commands refuse it, since they only talk to the running daemon.
 - **`--console-log`** – Also print log messages to the console (useful for daemon start debugging).
 
 ### Daemon

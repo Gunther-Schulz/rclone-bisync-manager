@@ -221,6 +221,12 @@ def run_sync(args, config_obj):
         if resync_jobs == [] and specific:
             resync_jobs = specific      # `sync JOB --resync`: the job is named already
         resync_jobs = set(resync_jobs or [])
+        dropped = sorted(resync_jobs - set(paths_to_sync))
+        if dropped:
+            known = [job for job in dropped if job in config_obj._config.sync_jobs]
+            print(f"Error: --resync names {', '.join(dropped)}, "
+                  + ("not among the jobs of this command" if known else "which the config does not have") + ". Nothing was synced.")
+            return 1
         force_bisync_global = getattr(args, "force_operation", False) or getattr(args, "force_bisync", False)
         # None, not False, without the flag: False would overrule `dry_run: true` in the config and sync for real.
         dry_run_override = getattr(args, "dry_run", False) or None

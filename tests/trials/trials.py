@@ -753,6 +753,20 @@ def emptied_on_purpose(w):
 
 
 @case
+def dry_run_by_hand(w):
+    """-d changes nothing: with sync, with a daemon started so, also after a reload; add-sync refuses it."""
+    w.seed(); w.sync(); os.remove(f"{w.local}/f05"); w.put(w.local, "new", "n", 60); before = w.names(w.local), w.names(w.remote)
+    def cli(*a): return subprocess.run(["rclone-bisync-manager", *a], env=w.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    def same(): return (w.names(w.local), w.names(w.remote)) == before
+    for a in (("job", "-d"), ("-d",), ("job", "-d", "--resync"), ("job", "-d", "--force-bisync")): w.expect(cli("sync", *a) == 0 and same(), "sync " + " ".join(a))
+    w.daemon(); w.expect(cli("add-sync", "job", "-d") == 2, "refused"); time.sleep(3); w.expect(same(), "and nothing done"); w.stop()
+    cli("daemon", "start", "-d"); time.sleep(3)
+    for what in ("a daemon started with -d", "also after a reload"):
+        w.expect(cli("add-sync", "job") == 0, "taken"); time.sleep(3); w.expect(same(), what); print(card(w)); cli("daemon", "reload"); time.sleep(2)
+    w.stop()
+
+
+@case
 def local_missing(w):
     w.seed(); shutil.rmtree(w.local)
     a = w.sync(); b = w.sync()

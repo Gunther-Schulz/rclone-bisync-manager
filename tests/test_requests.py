@@ -148,3 +148,33 @@ def test_a_folder_that_hangs_does_not_hold_the_status():
             break
         time.sleep(.02)
     assert later.get("a", free.wait) is True
+
+
+@pytest.mark.parametrize("line, refused", [
+    ("add-sync a -d", "syncs for real"), ("add-sync -d a b", "sync a b -d"), ("daemon reload -d", "-d"), ("daemon pause -d", "-d"), ("daemon stop -d", "-d"),
+    ("add-sync a --config x", "--config"), ("daemon reload --config x", "--config"), ("daemon resume --hours 2", "--hours"),
+    ("sync a -d", None), ("sync -d", None), ("daemon start -d --config x", None), ("daemon pause --hours 2", None), ("add-sync a", None),
+    ("daemon stop --config x", None)])
+def test_an_option_the_command_would_drop_is_refused(line, refused, monkeypatch, capsys):
+    from rclone_bisync_manager import cli
+    monkeypatch.setattr("sys.argv", ["rclone-bisync-manager", *line.split()])
+    if not refused:
+        cli.parse_args()
+        return
+    with pytest.raises(SystemExit) as e:
+        cli.parse_args()
+    assert e.value.code == 2 and refused in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("named, resync, fine", [(["a"], ["b"], False), (None, ["typo"], False), (["a"], ["a"], True), (["a"], [], True), (None, ["b"], True)])
+def test_a_name_after_resync_is_never_dropped(named, resync, fine, monkeypatch):
+    from rclone_bisync_manager import commands
+    ran = []
+    monkeypatch.setattr(commands, "daemon_is_running", lambda: False)
+    monkeypatch.setattr(commands, "acquire_sync_lock", lambda: (None, None))
+    monkeypatch.setattr(commands, "release_sync_lock", lambda lock: None)
+    monkeypatch.setattr(commands, "handle_filter_changes", lambda: None)
+    monkeypatch.setattr(commands, "build_sync_context", lambda *a, **k: SimpleNamespace(log_state=SimpleNamespace(last_log_position=0)))
+    monkeypatch.setattr(commands, "perform_sync_operations", lambda key, context: ran.append(key) or True)
+    config = SimpleNamespace(specific_sync_jobs=named, _config=SimpleNamespace(sync_jobs={k: SimpleNamespace(active=True) for k in "ab"}))
+    assert (commands.run_sync(SimpleNamespace(resync=resync, dry_run=False), config) == 0) is fine and bool(ran) is fine

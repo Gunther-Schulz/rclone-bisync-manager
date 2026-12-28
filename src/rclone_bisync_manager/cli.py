@@ -11,9 +11,10 @@ def parse_args():
     global_parser.add_argument('--console-log', action='store_true',
                                help='Print log messages to the console in addition to the log files.')
     global_parser.add_argument('-d', '--dry-run', action='store_true',
-                               help='Perform a dry run without making any changes.')
+                               help='Perform a dry run without making any changes. Only with sync and daemon start.')
     global_parser.add_argument('--config', type=str,
-                               help='Specify a custom config file location.')
+                               help='Specify a custom config file location. Not with add-sync and daemon reload: '
+                                    'the running daemon keeps its own.')
 
     subparsers = parser.add_subparsers(dest='command', required=False)
 
@@ -50,5 +51,21 @@ def parse_args():
         return args
     if args.command is None:
         parser.error('the following arguments are required: command')
-
+    problem = without_effect(args)
+    if problem:
+        parser.error(problem)
     return args
+
+
+def without_effect(args):
+    """An option that this command would drop is refused: `add-sync JOB -d` once synced for real, deletions included."""
+    does = f"{args.command} {args.action}" if args.command == "daemon" else args.command
+    if args.dry_run and does not in ("sync", "daemon start"):
+        return (f"-d/--dry-run does not work with {does}"
+                + (", which hands the job to the running daemon, and that syncs for real. Nothing was started. For a dry run: "
+                   f"`daemon stop`, then `sync {' '.join(args.sync_jobs)} -d`" if does == "add-sync" else ". Nothing was done"))
+    if args.config and does in ("add-sync", "daemon reload"):
+        return f"--config does not work with {does}: the running daemon keeps the config file it was started with. Nothing was done"
+    if getattr(args, "hours", None) is not None and does != "daemon pause":
+        return f"--hours does not work with {does}, only with daemon pause. Nothing was done"
+    return None
