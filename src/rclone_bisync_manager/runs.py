@@ -147,6 +147,16 @@ def files(place):
         return []
 
 
+def had_good_run(key, local, remote):
+    """Does the history hold a run of this job, with these two folders, that worked? A quiet entry does not count: it
+    does not say whether it was a dry run, and the first sync of a job is never one."""
+    for path in reversed(files(folder(key))):
+        run = read(path) if path.endswith(".run") else None
+        if run and run.get("result") == "ok" and not run.get("dry") and run.get("local") == local and run.get("remote") == remote:
+            return True
+    return False
+
+
 def running(place):
     """What the run that is going on has written down about itself; also one that was cut off (`alive` False)."""
     try:

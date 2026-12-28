@@ -199,7 +199,7 @@ def test_tried_again_when_the_other_side_was_away(daemon, monkeypatch):
 def test_the_card_of_a_job_that_is_tried_again():
     v = t.job_view("j", {sp.SYNC_STATUS: "FAILED", sp.RESYNC_STATUS: "COMPLETED", sp.RETRY_AT: datetime.now().isoformat(),
                          sp.JOB_ERROR: {"kind": "network", "message": "x"}}, {})
-    assert v.state == "queue" and "tried again at" in v.text and "tried again" in t.headline({sp.RUNNING: True}, [v])
+    assert v.state == "queue" and "tried again at" in v.text and "next try" in t.headline({sp.RUNNING: True}, [v])
 
 
 def test_a_try_again_outlives_a_restart(daemon):
@@ -298,3 +298,49 @@ def test_the_log_names_the_way_in_a_terminal_when_deletions_are_held_back(monkey
     assert len(said) == 1 and "sync 'my photos' --force-bisync` deletes them" in said[0] and "--resync" in said[0]
     sync.without_window("p", None)
     assert len(said) == 1
+
+
+def test_a_run_that_was_cut_off_is_done_again(daemon, monkeypatch):
+    from rclone_bisync_manager import sync
+    queued, kept, context = [], daemon.store.sync_state, SimpleNamespace(dry_run=False, state_store=daemon.store)
+    monkeypatch.setattr(df, "add_to_sync_queue", queued.append)
+    sync.note_run("a", SimpleNamespace(dry_run=True, state_store=daemon.store), begins=True)
+    assert not kept.unfinished
+    sync.note_run("a", context, begins=True)
+    after = SyncStateStore(daemon.store.cache_dir)
+    after.load()
+    assert list(after.sync_state.unfinished) == ["a"]        # what a power cut leaves behind
+    daemon.state.pause = {"until": None}
+    df.go_on_after_cut(daemon.state)
+    daemon.state.pause, daemon.state.currently_syncing = None, "a"
+    df.go_on_after_cut(daemon.state)
+    daemon.state.currently_syncing = None
+    kept.resync_reasons["a"] = "filters"        # the user can look at that resync before
+    df.go_on_after_cut(daemon.state)
+    assert not queued
+    kept.resync_reasons["a"] = "asked"
+    df.go_on_after_cut(daemon.state)
+    assert queued == ["a"]
+    sync.note_run("a", context, begins=False)
+    df.go_on_after_cut(daemon.state)
+    assert queued == ["a"] and not kept.unfinished
+
+
+@pytest.mark.parametrize("stopping, by_hand, unfinished, tries", [(False, True, [], 1), (False, False, [], 3), (True, True, ["a"], 0)])
+def test_the_end_of_a_run_is_written_down(daemon, monkeypatch, stopping, by_hand, unfinished, tries):
+    """Also of one that could not begin, else it is queued every second. A try by hand uses up none of those that go by themselves."""
+    def run(key, context):
+        daemon.store.sync_state.unfinished["a"] = "2026-12-28T10:00:00"
+        daemon.state.shutting_down = stopping
+        daemon.store.update_sync_error(os.path.join(str(daemon.config._config.local_base_path), "a"), "Bisync", 1, "The other side cannot be reached.")
+        raise OSError("away")
+    monkeypatch.setattr(df, "perform_sync_operations", run)
+    monkeypatch.setattr("rclone_bisync_manager.sync_context.get_sync_state_store", lambda: daemon.store)
+    monkeypatch.setattr(df, "tell_failure", lambda *a: None)
+    daemon.state.retries["a"] = (2, None)
+    df.add_to_sync_queue("a")
+    if by_hand:
+        daemon.state.automatic.discard("a")
+    df.process_sync_queue()
+    assert list(daemon.store.sync_state.unfinished) == unfinished
+    assert daemon.state.retries.get("a", (0,))[0] == tries

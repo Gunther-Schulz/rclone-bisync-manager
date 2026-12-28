@@ -15,5 +15,5 @@ ev "Main.overview.hide()"
 A=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress | sed "s/^(.//; s/.,)\$//")
 DBUS_SESSION_BUS_ADDRESS=$A AT_SPI_BUS_ADDRESS=$A /usr/lib/at-spi2-registryd & sleep .3
 source /tmp/rig/common; source "$0" > /tmp/t/out.txt 2>&1
-while [ -n "$LIVE" ]; do for f in /tmp/t/in.[0-9]*; do [ -e "$f" ] || continue; n=${f##*.}; . "$f" > /tmp/t/said.tmp 2>&1; rm "$f"; mv /tmp/t/said.tmp /tmp/t/said.$n; done; sleep .1; done
+while [ -n "$LIVE" ]; do for f in /tmp/t/in.[0-9]*; do [ -e "$f" ] || continue; n=${f##*.}; (. "$f") > /tmp/t/said.tmp 2>&1; rm "$f"; mv /tmp/t/said.tmp /tmp/t/said.$n; done; sleep .1; done
 echo END >> /tmp/t/out.txt; kill -9 -1' "$1"

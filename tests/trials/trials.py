@@ -607,6 +607,79 @@ def empty_job(w):
     w.expect(w.names(w.local) == ["f01"], "the first file arrives")
 
 
+def caches_gone(w):
+    """The person empties ~/.cache: rclone's listings and the program's own state are gone. The history of the Log page is not in there."""
+    shutil.rmtree(w.env["XDG_CACHE_HOME"]); print("  (caches gone)")
+
+
+@case
+def caches_gone_local_away(w):
+    """The job then looks like a new one; the empty folder below the mount point must not be filled. With the window."""
+    w.seed(); caches_gone(w); here = w.names(w.local); os.rename(w.local, w.away); os.mkdir(w.local)
+    w.want("f01 changed on the remote", w.put(w.remote, "f01", "f01 remote edit", 100)); w.want("fresh01 new on the remote", w.put(w.remote, "fresh01", "fresh", 101))
+    w.daemon(); w.ask(); w.ask()
+    w.expect(not w.names(w.local), "nothing is written below the mount point")
+    title, text, actions = card(w); print(title, "|", text, "|", actions)
+    w.expect("this job had files" in w.read(f"{ROOT}/notify.log") or "not mounted" in w.read(f"{ROOT}/notify.log"), "told")
+    w.expect("fill" in actions, "it can be filled if that is meant")
+    os.rmdir(w.local); os.rename(w.away, w.local); w.ask(); w.ask()
+    w.expect(w.names(w.local) == sorted(here + ["fresh01"]) and "remote edit" in w.read(f"{w.local}/f01"), "it goes on by itself, with what changed meanwhile"); w.stop()
+
+
+@case
+def caches_gone_remote_away(w):
+    w.seed(); caches_gone(w); os.rename(w.remote, w.away); os.mkdir(w.remote)
+    w.want("f01 changed locally", w.put(w.local, "f01", "f01 local edit", 100)); w.want("fresh01 new", w.put(w.local, "fresh01", "fresh", 101))
+    a = w.sync(); w.sync(); w.expect(a.returncode and not w.names(w.remote), "waits")
+    os.rmdir(w.remote); os.rename(w.away, w.remote); w.sync(); w.sync(); w.expect("fresh01" in w.names(w.remote) and "local edit" in w.read(f"{w.remote}/f01"), "goes on")
+
+
+@case
+def caches_gone_filled_when_asked(w):
+    w.seed(); caches_gone(w); shutil.rmtree(w.local); os.mkdir(w.local); w.sync(); w.sync()
+    w.expect(not w.names(w.local), "waits"); w.sync("--resync", "job"); w.sync()
+    w.expect(len(w.names(w.local)) == 11 and w.state().get("sync") == "COMPLETED", "filled when asked for, and goes on")
+
+
+@case
+def caches_gone_goes_on(w):
+    """Nobody is stopped for nothing: two full sides, a job that never had files, a new job after a dry run, a new folder for an old job."""
+    w.seed(); caches_gone(w); a = w.sync(); w.expect(not a.returncode, "two full sides go on")
+    e = {**w.job, "local": "e", "remote": "e"}; os.makedirs(f"{w.base}/e"); os.makedirs(f"{w.remote_root}/e"); w.cfg["sync_jobs"]["e"] = e
+    for _ in range(3): w.cli("sync", "e")
+    caches_gone(w); w.cli("sync", "e"); w.put(f"{w.remote_root}/e", "x1", "x1", 5); w.cli("sync", "e"); w.cli("sync", "e")
+    w.expect(w.names(f"{w.base}/e") == ["x1"], "the first file of an empty job arrives")
+    os.makedirs(f"{w.remote_root}/d"); w.put(f"{w.remote_root}/d", "d1", "d1", 5); w.cfg["sync_jobs"]["d"] = {**w.job, "local": "d", "remote": "d", "dry_run": True}
+    w.cli("sync", "d"); w.cli("sync", "d"); w.cfg["sync_jobs"]["d"]["dry_run"] = False; w.cli("sync", "d"); w.expect(w.names(f"{w.base}/d") == ["d1"], "a new job after a dry run")
+    w.cfg["sync_jobs"]["d"]["local"] = "d2"; caches_gone(w); w.cli("sync", "d"); w.expect(w.names(f"{w.base}/d2") == ["d1"], "a new folder is filled")
+
+
+def _cut(w, cut):
+    """A run is cut off in the middle; the daemon does it again by itself and nobody is told "in sync" meanwhile."""
+    w.seed(); w.job.setdefault("rclone_options", {}).update(bwlimit="1M", transfers=1); w.daemon(); time.sleep(1)
+    names = [w.put(w.local, f"n{i}", f"n{i}", 500, 5_000_000) and f"n{i}" for i in range(9)]
+    tray(w, "request_run('job')"); time.sleep(6); cut(); time.sleep(1)
+    w.expect(not set(names) <= set(w.names(w.remote)), "it was cut off in the middle")
+    w.job["rclone_options"]["bwlimit"] = "0"; w.daemon(); seen = []
+    for _ in range(40):
+        done = set(names) <= set(w.names(w.remote)); title = card(w)[0]; seen.append((title, done))
+        if done and title.startswith("In sync"): break
+        time.sleep(1)
+    w.expect(seen[-1][1] and seen[-1][0].startswith("In sync"), "it goes on by itself and comes to its end")
+    w.expect(not any(t.startswith("In sync") and not d for t, d in seen), "never in sync while files are missing")
+    w.stop()
+
+
+@case
+def cut_off_by_stop(w):
+    _cut(w, w.stop)
+
+
+@case
+def cut_off_by_power(w):
+    _cut(w, lambda: os.system("pkill -9 -f rclone-bisync-manage[r]; pkill -9 -x rclone"))
+
+
 @case
 def local_missing(w):
     w.seed(); shutil.rmtree(w.local)

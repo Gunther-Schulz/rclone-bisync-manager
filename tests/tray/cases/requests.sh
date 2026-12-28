@@ -1,5 +1,5 @@
 tray; sleep 3; rbm add-sync photos papers; sleep 4; : > /tmp/t/calls; closemenu
-touch /tmp/t/slow; say "sync now, then resync while it runs"; win click photos/Sync; sleep 1.5; win | head -12; shot running; click 1003 256; shot more; key Down Down Return; sleep 1.5; shot resync; win | tail -6; win click Resync; sleep 1.5; win | head -9
+touch /tmp/t/slow; say "sync now, then resync while it runs"; win click photos/Sync; sleep 1.5; win | head -12; shot running; click 1003 384; sleep .5; shot more; key Up Return; sleep 1.5; shot resync; win | tail -6; win click Resync; sleep 1.5; win | head -9
 python3 -c "
 from rclone_bisync_manager.daemon_client import request_run as r
 print(r('papers')); print(r('papers', force_bisync=True)); print(r('papers', resync=True)); print(r('photos', resync=True))"; st

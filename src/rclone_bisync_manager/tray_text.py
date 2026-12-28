@@ -48,6 +48,7 @@ class Job:
     remote: str = ""
     good: str = ""              # end of the last good run
     held: bool = False          # not synced now, goes on by itself
+    place: int = 0          # in the config file
     twice: int = 0              # files there in two versions
     deleted: int = 0            # by a run of the last day
     missed: str = ""
@@ -100,7 +101,7 @@ def job_view(key, job, status, now=None):
     good, tried, following = (when(job.get(k), now) for k in (sp.LAST_GOOD, sp.LAST_SYNC, sp.NEXT_RUN))
     pause = status.get(sp.PAUSED)
     if pause and following and (not pause.get("until") or job.get(sp.NEXT_RUN) <= pause["until"]):
-        following = "after the pause" if pause.get("until") else "when you resume"
+        following = "after the pause" if pause.get("until") else f"{following}, not before you resume"
     plan = f"next {following}" if following else "no schedule"
     error = job.get(sp.JOB_ERROR)
     failed = "FAILED" in (job.get(sp.SYNC_STATUS), job.get(sp.RESYNC_STATUS))
@@ -148,11 +149,13 @@ def job_view(key, job, status, now=None):
             if kind == "base" and error.get("back"):
                 return _is_back(view, plan)
             if why and kind in PASSING and kind not in BY_HAND:
-                view.text = f"A resync is needed and was tried. {view.text}"
+                view.text = f"{'The resync you asked for' if why == 'asked' else 'A resync is needed. It'} was tried and did not come through. {view.text}"
             again = when(job.get(sp.RETRY_AT), now)
+            if again and pause:         # no try before the pause ends
+                again = "after the pause" if pause.get("until") else "when you resume"
             if again:
-                view.state, view.short, view.held = "queue", f"tried again at {again}", True
-                view.text = f"It is tried again at {again}. {view.text}"
+                view.state, view.short, view.held = "queue", f"next try {again}", True
+                view.text = f"It is tried again {again if pause else 'at ' + again}. {view.text}"
             if kind in ("all_changed", "record"):
                 view.actions.insert(0, ("resync", "Show what a resync would do…"))
                 if kind == "all_changed":
@@ -190,6 +193,13 @@ def job_view(key, job, status, now=None):
                     "buttons show the names first and ask. If you have put the files back, press Try again.")
                 view.actions = [("restore", "Bring the files back…"),
                                 ("delete", "Delete them on the other side too…"), ("run", "Try again")]
+    elif job.get(sp.CUT_OFF):
+        view.state, view.held = "queue", True
+        view.title, view.short = "Not finished: the last run was cut off", "last run was cut off"
+        goes_on = "in a moment" if not pause else "after the pause" if pause.get("until") else "when you resume"
+        view.text = (f"The run that began {when(job[sp.CUT_OFF], now)} did not come to its end, because this program was stopped or the computer "
+                     f"went off. Files may still be missing on one side. The job goes on by itself {goes_on}.")
+        view.when = ", ".join(x for x in (f"last good run {good}" if good else "no good run yet", plan) if x)
     elif job.get(sp.HASH_WARNINGS):
         view.state, view.title, view.short = "wait", "In sync, with a warning", "checksum warning"
         view.text = str(job[sp.HASH_WARNINGS])
@@ -313,28 +323,33 @@ def unlock_question(key, status):
         f"folders is going on:\n\n{job.get(sp.LOCAL)}\n{job.get(sp.REMOTE)}\n\n"
         f"- not on another computer that syncs the same folders with the same settings,\n"
         f"- not in a container or started by hand in a terminal.\n\n"
-        f"On this computer none was found. After a crash or a power cut the answer is yes. The job then runs as usual: "
-        f"what the earlier run had done already is recognised.",
+        f"On this computer none was found. A crash or a power cut in the middle of a run leaves such a lock too. "
+        + ((f"The job then does the resync {'you asked for' if job[sp.RESYNC_REASON] == 'asked' else 'it still needs'}, not an ordinary sync: "
+            f"files that were deleted since the last sync come back.") if job.get(sp.RESYNC_REASON) else
+           "The job then runs as usual: what the earlier run had done already is recognised."),
         "Clear the lock and run", request={"unlock": lock["id"]})
 
 
 def jobs_of(status, now=None):
     """What needs the user on top, else in the order of the config file."""
     jobs = (status or {}).get(sp.SYNC_JOBS) or {}
-    return sorted((job_view(key, job, status, now) for key, job in jobs.items()), key=lambda j: (j.state not in NEEDS_USER, not j.held))
+    views = [job_view(key, job, status, now) for key, job in jobs.items()]
+    for place, view in enumerate(views):
+        view.place = place
+    return sorted(views, key=lambda j: (j.state not in NEEDS_USER, not j.held))
 
 
 def details(status, start_error, version, config_file, system):
     """For a question to somebody else. No names of jobs, folders or files but the path of the config file."""
     s = status or {}
-    states = [j.state for j in jobs_of(status)]
+    states = ["held" if j.state == "queue" and j.held else j.state for j in jobs_of(status)]
     lines = [("Window", version), ("Daemon", s.get(sp.VERSION, "not running")), ("Process", s.get(sp.PID)),
              ("System", system), ("Config file", config_file),
              ("Config", None if not s else "has an error" if s.get(sp.CONFIG_INVALID) else
               "changed, not read yet" if s.get(sp.CONFIG_CHANGED_ON_DISK) else "valid"),
              ("Log file", s.get(sp.LOG_FILE_LOCATION)), ("Jobs", ", ".join(
                  f"{states.count(x)} {word}" for x, word in (("ok", "in sync"), ("bad", "stopped"), ("wait", "waiting for something"),
-                                                            ("run", "running"), ("queue", "in the queue"), ("new", "never synced"))
+                                                            ("run", "running"), ("queue", "in the queue"), ("held", "waiting for the next try"), ("new", "never synced"))
                  if x in states)), ("Error", s.get(sp.CONFIG_ERROR_MESSAGE) or start_error)]
     return "\n".join(f"{k}: {v}" for k, v in lines if v)
 
@@ -350,7 +365,8 @@ def pause_text(status):
             + " that was due meanwhile runs once. \"Sync now\" works all the time.")
 
 
-PAUSES = (("hour", "For 1 hour"), ("tomorrow", "Until tomorrow 06:00"), ("open", "Until I resume"))
+PAUSE_ALL = "Pause all until…"        # with what stands below it, one sentence
+PAUSES = (("hour", "1 hour from now"), ("tomorrow", "Tomorrow 06:00"), ("open", "I resume it"))
 
 
 def pause_end(choice, now=None):
@@ -396,6 +412,8 @@ def headline(status, jobs, starting=False, silent=None, now=None):
         fresh = sum(j.state == "new" for j in jobs)
         since = when(min((j.good for j in jobs if j.good), default=""), now)       # of the job that ran the longest ago
         text = f"{fresh} of {len(jobs)} jobs not synced yet" if fresh else f"All in sync as of {since}" if since else "All in sync"
+        if any(j.twice for j in jobs):      # not "in sync" where two versions wait for a decision
+            text = f"All synced at {since}" if since else "All synced"
         parts.append(text if not parts else text[0].lower() + text[1:])
     for some, one, more in () if count else (([j for j in jobs if j.missed], "a run was missed", "jobs missed a run"),
                             ([j for j in jobs if j.deleted >= AT_LEAST], "files were deleted", "jobs deleted files"),
@@ -442,15 +460,19 @@ MENU_JOBS = 12
 
 def menu(head, jobs, is_paused=False, running=True, can_start=False):
     """The icon's menu: (text, action or None, job), None for a line; a list in place of the action is a menu below it. Nothing is only here, all is in the window."""
-    entries = [(f"{SYMBOLS[j.state]}  {shorten(j.key)}: {j.short}", "window", j.key) for j in jobs[:MENU_JOBS]]
+    # In the order of the config file, so that no line moves away under the mouse; what needs the user is among them.
+    entries = [(f"{SYMBOLS[j.state]}  Sync {shorten(j.key)} now ({'last ' if j.state == 'ok' else ''}{j.short})", "run", j.key)
+               if j.state in ("ok", "new") and any(a[0] == "run" for a in j.actions) else
+               (f"{SYMBOLS[j.state]}  {shorten(j.key)}: {j.short}…", "window", j.key)
+               for j in sorted(jobs[:MENU_JOBS], key=lambda j: j.place)]
     if len(jobs) > MENU_JOBS:       # a menu longer than the screen hides its end
         entries.append((f"… {len(jobs) - MENU_JOBS} more in the window", "window", None))
-    return [(head, None, None), None, *entries, *([None] if entries else []), ("Open window", "window", None),
+    return [(head, None, None), None, *entries, *([None] if entries else []), ("Open Rclone Bisync Manager", "window", None),
             *([("Start the daemon", "start", None)] if can_start else []),
             *([("Sync all now", "all", None)] if jobs else []),
             *([("Resume now", "resume", None)] if is_paused else
-              [("Pause all", [(text, "pause", choice) for choice, text in PAUSES], None)] if jobs else []),
-            None, ("Quit window and icon" + (" (syncing goes on)" if running else ""), "quit", None)]
+              [(PAUSE_ALL, [(text, "pause", choice) for choice, text in PAUSES], None)] if jobs else []),
+            None, ("Quit window and icon" + ("" if not running else " (the pause goes on)" if is_paused else " (syncing goes on)"), "quit", None)]
 
 
 def name_lines(names):
@@ -477,6 +499,7 @@ WHY = {      # why a resync is owed: sync.resync_reason, utils._mark_changed_fil
     "broken": "rclone broke off in the middle of an earlier run, so its record of the last sync cannot be trusted any more.",
     "asked": "The resync you asked for did not come to its end.",
 }
+NO_HELP = {"lock": "an earlier run has left a lock", "network": "the other side cannot be reached", "server": "the other side has a problem", "login": "the login is refused"}
 _BY = {"newer": "the newer version", "older": "the older version", "larger": "the larger version", "smaller": "the smaller version"}
 
 
@@ -566,7 +589,7 @@ def _no_plan(p):
     back = [f"{files(n)} to {place}" for n, place in ((p.get("here_count"), "this computer"), (p.get("there_count"), p["remote"])) if n]
     return [f"What is only on one side is copied to the other{'. That brings back ' + ' and '.join(back) if back else ''}. "
             f"Where a file differs, {winner} stays.{by_date}",
-            f"Which files that are could not be looked up: {p.get('plan_problem') or p.get('problem') or 'no reason given'}."]
+            f"The names of these files could not be looked up: {p.get('plan_problem') or p.get('problem') or 'no reason given'}."]
 
 
 def resync_question(key, p, purpose="resync"):
@@ -583,9 +606,13 @@ def resync_question(key, p, purpose="resync"):
                         "the synced folders.")
     local, remote, plan = p["local"], p["remote"], p.get("plan")
     lines = []
-    if purpose == "fill":
+    if purpose == "resync" and p.get("kind") == "empty":
+        lines.append("One side is empty or away. This resync would fill it.")
+    if purpose == "fill" or purpose == "resync" and p.get("kind") == "empty":
         lines.append(f"{local} lies on {_place(p)}. If another drive or share belongs to one of the two places and is "
                      f"away, cancel: the files would be written to the wrong disk.")
+    elif purpose == "resync" and p.get("kind") in NO_HELP and not p.get("reason"):
+        lines.append(f"A resync does not help here: {NO_HELP[p['kind']]}, and it would stop at that as well.")
     elif purpose == "resync" and p.get("kind") == "all_changed" and not p.get("reason"):
         lines.append("Why: every file on one side was changed since the last sync, and an ordinary sync stops at that, in case a wrong folder is "
                      "there. If the changes are right, this resync takes them over. It does not know what was deleted, and brings it back.")
@@ -648,7 +675,7 @@ def resync_question(key, p, purpose="resync"):
         elif undecided and plan["no_date"] == "times":
             lines.append("A resync does not start by itself here: it waits for your choice.")
         else:
-            lines.append(f"A resync that runs by itself keeps {dict(by + sides).get(plan['mode'], 'the version the config chooses')}.")
+            lines.append(f"Where the program has to do a resync without asking, it keeps {dict(by + sides).get(plan['mode'], 'the version the config chooses')}.")
     q.text = "\n\n".join(lines)
     return q
 
@@ -673,11 +700,11 @@ def deletion_question(key, p):
 def stop_question(running, waiting=()):
     dropped = f" What waits is not run any more: {', '.join(waiting)}." if waiting else ""
     if not running:
-        return Question("Stop the daemon?", f"No job is synced until you start it again here, or until it is started at the "
-                        f"next login if you have set that up.{dropped}", "Stop", True)
+        return Question("Stop the daemon?", f"No job is synced until it runs again: when you start it here, when this program is opened the next time, or at the "
+                        f"next login if you have set that up. To hold the jobs for longer, use Pause all.{dropped}", "Stop", True)
     return Question("Stop while a sync is running?",
                     f"{running} is syncing. It gets 20 seconds to finish, then rclone is stopped. No file is lost by that; "
-                    f"the job goes on at its next run. No job is synced until the daemon runs again.{dropped}",
+                    f"the job goes on by itself when the daemon runs again. Until then no job is synced.{dropped}",
                     "Stop", True)
 
 

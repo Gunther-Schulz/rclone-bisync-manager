@@ -19,7 +19,7 @@ from rclone_bisync_manager import locks, resync_plan
 from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.preview import NAMES, look, missing_drive, mounted_at, run_quietly
 from rclone_bisync_manager.sync import (
-    HOLD, RESYNC_DEFAULT_MODE, SAID, STOP_ASKED, backup_folder, in_words, perform_sync_operations, record_failure, notify_user, tell_failure, tell_once,
+    HOLD, RESYNC_DEFAULT_MODE, SAID, STOP_ASKED, backup_folder, in_words, note_run, perform_sync_operations, record_failure, notify_user, tell_failure, tell_once,
 )
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.config import options_for, signal_handler
@@ -99,6 +99,7 @@ def _run_main_loop(state, status_thread):
             try:
                 clock = plan_after_clock_change(clock)
                 try_again(state)
+                go_on_after_cut(state)
                 check_scheduled_tasks()
             except OSError as e:
                 # The run is queued and scheduled by then; only its next time could not be saved.
@@ -275,12 +276,14 @@ def process_sync_queue():
         force_bisync = False
         force_resync = False
         approved = may_be_empty = resync_mode = None
+        by_hand = False
         chosen_for = []
         with state.sync_lock:
             if state.currently_syncing is None:
                 key, force_bisync, force_resync = state.sync_queue.get_nowait()
                 state.currently_syncing = key
                 state.queued_paths.discard(key)
+                by_hand = key not in state.automatic
                 state.automatic.discard(key)
                 approved = state.approved.pop(key, None)
                 may_be_empty = state.may_be_empty.pop(key, None)
@@ -320,7 +323,11 @@ def process_sync_queue():
                     record_failure(key, SimpleNamespace(state_store=None, dry_run=False, job=_daemon_config._config.sync_jobs[key],
                                                         local_base_path=str(_daemon_config._config.local_base_path)), in_words(e))
                 # Continue processing other jobs instead of stopping
+            if by_hand:             # the tries that go by themselves are not used up by it
+                state.retries.pop(key, None)
             plan_retry(state, key)
+            if not state.shutting_down:
+                note_run(key, ctx, begins=False)        # also where the run could not even begin
         if key is not None:
             with state.sync_lock:
                 state.currently_syncing = None
@@ -379,6 +386,22 @@ def try_again(state):
         elif at and at <= datetime.now():
             state.retries[key] = (n, None)
             add_to_sync_queue(key)
+
+
+def go_on_after_cut(state):
+    """Queue the jobs whose last run was cut off. A resync that is owed for another reason waits for its planned time, so
+    that the user can look at it before."""
+    if state.pause or not getattr(_daemon_config, "_config", None):
+        return
+    now = get_sync_state_store().sync_state
+    for key in list(now.unfinished):
+        job = _daemon_config._config.sync_jobs.get(key)
+        if job is None or not job.active or key in state.queued_paths or key == state.currently_syncing:
+            continue
+        if now.resync_reasons.get(key) not in (None, "first", "asked") and now.resync_status.get(key) != "IN_PROGRESS":
+            continue
+        log_message(f"The last run of {key} was cut off before its end. It is done again now.")
+        add_to_sync_queue(key)
 
 
 def _recorded(key):
@@ -550,7 +573,7 @@ def request_sync(key, force_bisync=False, resync=False, approved=None, looked=No
             return True, f"{key} is syncing at the moment. The {kind} you asked for comes right after."
         if state.currently_syncing:
             return True, f"The {kind} of {key} starts when {state.currently_syncing} is done."
-        return True, f"The {kind} of {key} starts now."
+        return True, f"The {kind} of {key} was started at {datetime.now():%H:%M}."
 
 
 def _lock_of(key):
@@ -813,6 +836,8 @@ def handle_add_sync_request():
 def _keep_old_settings(state, error):
     """A changed file with an error stops nothing: the settings from before go on, and the user hears what is not in force."""
     changes = _daemon_config.not_in_force()
+    if not os.path.exists(_daemon_config.config_file):
+        changes, error = [], f"The config file is gone: {_daemon_config.config_file}. Put it back, or restart without it to have an example written."
     state.config_refused = {"error": error, "changes": changes}
     log_error(f"The changed config file has an error, so the settings from before still run. Not in force: {'; '.join(changes) or 'the file'}. "
               f"Error: {error}")

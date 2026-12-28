@@ -1,11 +1,18 @@
-# Base path for local files to be synced
+# To sync a folder you need only `local_base_path` and a job below, under `sync_jobs`. The rest can stay as it is.
+#
+# What you need first: a "remote" of rclone, that is your cloud or server under a short name. In a terminal:
+#   rclone listremotes     shows the names you have, each with a colon at its end
+#   rclone config          sets up a new one (https://rclone.org/docs/ shows it for each cloud)
+
+# The folder on this computer that all folders to sync lie in, such as /home/you
 local_base_path: /path/to/your/local/base/directory
 
 # An rclone FILTERS file: every rule starts with '-' (exclude) or '+' (include), e.g. "- *.tmp".
 # Passed to rclone as --filters-file. If it changes, affected jobs resync before syncing again --
 # rclone requires that, because newly-excluded files vanish from its listings and bisync would
 # otherwise mistake them for deletions and delete them for real on the other side.
-exclusion_rules_file: /path/to/your/filter.txt
+# Only for a file that you have: while it is missing, no job runs.
+# exclusion_rules_file: /path/to/your/filter.txt
 
 # Redirect rclone log output
 redirect_rclone_log_output: true
@@ -26,24 +33,46 @@ run_initial_sync_on_startup: false
 # log_rotation_max_mb: 5
 # log_rotation_backup_count: 5
 
-# Define the paths to be synchronized
+# One block for each folder that is to be synced.
 sync_jobs:
-  example_job:
-    local: example_folder
-    rclone_remote: your_remote
-    remote: path/on/remote/storage
-    schedule: "*/30 * * * *" # Every 30 minutes
-    dry_run: false
-    rclone_options:
-      log_level: Notice
-  example_job_2:
-    local: another_folder
-    rclone_remote: second_remote
-    remote: another/path/on/remote
-    schedule: "0 */2 * * *" # Every 2 hours
-    dry_run: false
-    rclone_options: # Overriding the default options
-      log_level: Notice
+  example:                       # a name of your choice, as the window will show it
+    active: false                # false = switched off, true = it is synced
+    local: Documents/example     # the folder on this computer, seen from local_base_path: <local_base_path>/Documents/example
+    rclone_remote: mycloud       # the name of the remote, without the colon
+    remote: example              # the folder in that cloud, seen from its top; for a deeper one: Office/Letters
+    schedule: "0 * * * *"        # when to sync, see below
+
+  example_2:                     # a second folder, with a setting of its own
+    active: false
+    local: Pictures/example
+    rclone_remote: mycloud
+    remote: Pictures
+    schedule: "0 */2 * * *"
+    rclone_options:              # for this job only; they win over those further down
+      log_level: NOTICE
+#
+# To add another folder: copy a whole block, from its name down to "schedule:", paste it below the last one, and give it
+# another name. Keep the spaces at the start of each line as they are, and use no tabs. Two jobs must not have the
+# same folder, nor one a folder inside the other's.
+#
+# At least one of the two folders has to be there already, with a file in it. The other one is made if it is missing.
+#
+# Schedules to copy (minute, hour, day, month, weekday):
+#   "*/15 * * * *"      every 15 minutes
+#   "0 * * * *"         every hour
+#   "0 */2 * * *"       every 2 hours
+#   "30 7 * * *"        every day at 7:30
+#   "0 8,18 * * *"      every day at 8:00 and 18:00
+#   "0 18 * * 1-5"      Monday to Friday at 18:00
+# Without the line "schedule:" the job runs only when you press "Sync now".
+#
+# Then: save this file, and press "Reload config" in the window. The job appears there. Press "Sync now" in its box, or
+# wait for its time. Jobs run by themselves only while the program runs: "Start at login" on the page Program sees to that.
+# If something in this file is wrong, the window says what, and syncs nothing by the new settings.
+#
+# The first run copies what is missing on either side to the other and deletes nothing. If a file is on both sides in two
+# versions, the newer one stays and a copy of the other is kept on this computer. From the second run on, a file that you
+# delete on one side is deleted on the other side too.
 
 # Rclone options
 rclone_options:

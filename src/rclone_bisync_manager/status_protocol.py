@@ -40,6 +40,7 @@ JOB_ERROR = "error"            # {kind, side, message, timestamp, back} of the l
 RESYNC_REASON = "resync_reason"    # why a resync is owed (tray_text.WHY), None: none is owed, or the first sync
 KEPT_TWICE = "kept_twice"      # files that lie there in two versions, since both sides had changed them (runs.kept_twice)
 DELETED = "deleted"            # what the runs of the last day deleted: {at, local, remote: numbers, names}, or None (runs.deleted_lately)
+CUT_OFF = "cut_off"            # start of the last run, if that was cut off before its end
 MISSED = "missed"              # the planned run that was missed while the daemon was not running
 BACKUPS = "backups"            # folder of the versions that resyncs replaced, once there is one
 
@@ -96,7 +97,7 @@ class DaemonState(enum.Enum):
 
 def goes_on_soon(job):
     """The job goes on by itself soon: an earlier rclone of it still works or has just ended, or it is tried again."""
-    return bool(job.get(RETRY_AT)) or (((job.get(JOB_ERROR) or {}).get("lock") or {}).get("state") or "unknown") != "unknown"
+    return bool(job.get(RETRY_AT) or job.get(CUT_OFF) and not job.get(JOB_ERROR)) or (((job.get(JOB_ERROR) or {}).get("lock") or {}).get("state") or "unknown") != "unknown"
 
 
 def _has_sync_issues(status: StatusResponse | None) -> bool:

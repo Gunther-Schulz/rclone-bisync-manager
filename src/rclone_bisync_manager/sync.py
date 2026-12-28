@@ -284,14 +284,16 @@ def twin_job(key, context):
 def expects_files(key, context):
     """Has this job been synced before, with files in it? A bisync result is only ever recorded after a
     first resync that worked. What the state does not know (written by an older version, or lost) rclone's
-    listing of the last run does; without one, a job that was synced counts as one with files."""
+    listing of the last run does; without one, a job that was synced counts as one with files. Where the caches
+    were emptied only the Log page's history still knows that; it is a reason to ask, never one to go on."""
     state = (context.state_store or get_sync_state_store()).sync_state
     known = state.had_files.get(key)
     if known is None:
         known = had_files(_remote(context), os.path.join(context.local_base_path, context.job.local),
                           options_for('bisync', context, context.job), exact_only=_shares_folder(key, context, state))
     if known is None:
-        known = key in state.sync_status
+        known = key in state.sync_status or runs.had_good_run(
+            key, os.path.join(context.local_base_path, context.job.local), _remote(context))
     return known
 
 
@@ -357,6 +359,7 @@ def perform_sync_operations(key, context=None):
     earlier = _recorded_error(context)
     recorder = runs.begin(key, context) if context is not None else None
     good = False
+    note_run(key, context, begins=True)
     try:
         if recorder is not None:
             context.recorder = recorder
@@ -368,10 +371,32 @@ def perform_sync_operations(key, context=None):
         now = _recorded_error(context)
         record_failure(key, context, None if now is not None and now is not earlier else in_words(e))
         raise
+    except KeyboardInterrupt:       # by hand in a terminal
+        record_failure(key, context, STOPPED)
+        raise
     finally:
+        if good or not _shutting_down():
+            note_run(key, context, begins=False)
         runs.end(recorder, "ok" if good else "stopped" if _shutting_down() else "failed",
                  None if good or context is None else describe(
                      _recorded_error(context), os.path.join(context.local_base_path, context.job.local)))
+
+
+def note_run(key, context, begins):
+    """Written down before a run begins and taken away at its real end, so that one that was cut off (by the end of the
+    daemon, a power cut) is not taken for finished: the daemon does it again (daemon_functions.go_on_after_cut)."""
+    if context is not None and context.dry_run:
+        return
+    store = (context.state_store if context is not None else None) or get_sync_state_store()
+    try:
+        with STATE_LOCK:
+            if begins:
+                store.sync_state.unfinished[key] = datetime.now().isoformat()
+            elif store.sync_state.unfinished.pop(key, None) is None:
+                return
+            store.save()
+    except OSError as e:
+        log_error(f"Could not write down that a run of {key} {'begins' if begins else 'has ended'}: {e}")
 
 
 def _recorded_error(context):
@@ -913,7 +938,7 @@ def _brought_back(context):
     if not here and not there:
         return "No file was missing on either of them."
     return (f"What was on one side only was copied: {said}. "
-            f"A file that had been deleted or renamed since the last sync is back under its old name; the Log page names them.")
+            f"The Log page names them. If you had deleted or renamed one of them since the last sync, it is back under its old name.")
 
 
 def put_away_earlier(root):
@@ -971,7 +996,7 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
         if parts or context.force_resync or not first:
             notify_user(title, body)
         else:       # a first sync, which nobody has to be told of: with many jobs that is a flood
-            log_message(f"{title}. {body}")
+            log_message(f"The first sync of {key} is done: what was missing on either side is copied. No file was replaced.")
     else:
         tell_once(key, title, body)
 

@@ -39,7 +39,7 @@ class Notes:
             can = ""
         self.buttons, self.tokens = "--action" in can, "--activation-token-fd" in can
 
-    def show(self, title, body, job=None, urgent=False, label="Open window"):
+    def show(self, title, body, job=None, urgent=False, label="Open Rclone Bisync Manager"):
         """False if it could not be sent."""
         command = ["notify-send", f"--app-name={NAME}", f"--icon={NAME}", f"--hint=string:desktop-entry:{DESKTOP_FILE}",
                    f"--urgency={'critical' if urgent else 'normal'}"]
@@ -96,6 +96,14 @@ class Notes:
         self.closed = True
         for p in list(self.waiting):
             p.terminate()
+
+
+JUST_CHANGED = 2.0      # seconds
+
+
+def menu_shape(spec):
+    """What of the icon's menu cannot be changed by new words alone: which lines there are, and what those without a job do."""
+    return [e if e is None or not i or e[2] is None and i else ("job", e[2]) for i, e in enumerate(spec) if i]
 
 
 def own_command():
@@ -189,7 +197,7 @@ def run(args):
             self.told_gone = self.stopped = False
             self.window = None
             self.away_since = None
-            self.menu_spec = None
+            self.menu_spec, self.sync_since = None, {}
             self.icons = {}
             self.notes = Notes(lambda job, token: self.later.emit(lambda: self.show_window(job, token)))
             self.window = Window(self)
@@ -247,8 +255,17 @@ def run(args):
             spec = tray_text.menu(headline, jobs, bool((status or {}).get(sp.PAUSED)), bool(status),
                                   not status and not self.watch.starting and not self.watch.silent)
             if spec != self.menu_spec:
+                # Someone may be reading the menu: where only words change, the lines stay and none is built anew.
+                same = self.menu_spec is not None and menu_shape(spec) == menu_shape(self.menu_spec)
                 self.menu_spec = spec
-                self._fill(self.menu, spec)
+                if same:
+                    for a, entry in zip(self.menu.actions(), spec):
+                        if entry and not isinstance(entry[1], list):
+                            a.setText(self._as_label(entry[0]))
+                else:
+                    self._fill(self.menu, spec)
+                syncs = {e[2] for e in spec if e and e[1] == "run"}
+                self.sync_since = {k: self.sync_since.get(k, time.monotonic()) for k in syncs}
             self.window.show_status(self.watch, jobs, has_icon, afresh)
 
         def new_look(self):
@@ -274,13 +291,26 @@ def run(args):
                 if isinstance(action, list):
                     self._fill(menu.addMenu(text), action)
                     continue
-                # Panels take one _ for the mark of a shortcut: by the rules all of them, GNOME's extension only the
-                # first. And Qt turns the first & into one, doubled or not.
-                gnome = "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
-                a = menu.addAction(text.replace("_", "__", 1 if gnome else -1).replace("&", "\uff06"))
+                a = menu.addAction(self._as_label(text))
                 a.setEnabled(action is not None)
-                if action:
+                if job is not None and menu is self.menu:
+                    a.triggered.connect(lambda _=False, k=job: self.job_chosen(k))
+                elif action:
                     a.triggered.connect(lambda _=False, x=action, k=job: self.chosen(x, k))
+
+        @staticmethod
+        def _as_label(text):
+            # Panels take one _ for the mark of a shortcut: by the rules all of them, GNOME's extension only the
+            # first. And Qt turns the first & into one, doubled or not.
+            gnome = "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
+            return text.replace("_", "__", 1 if gnome else -1).replace("&", "\uff06")
+
+        def job_chosen(self, key):
+            """A line that has only just turned into "Sync ... now" was clicked for what it said before: that opens the window."""
+            if time.monotonic() - self.sync_since.get(key, float("inf")) >= JUST_CHANGED:
+                self.act(key, "run")
+            else:
+                self.show_window(key)
 
         def chosen(self, action, job):
             {"window": lambda: self.show_window(job), "pause": lambda: self.pause(job), "resume": self.resume, "all": self.sync_all, "start": self.start_daemon,
@@ -344,7 +374,7 @@ def run(args):
             if "tell" in m:
                 t = m["tell"]
                 return self.notes.show(t.get("title"), t.get("body"), t.get("job"), urgent=True,
-                                       label="Look at it" if t.get("job") else "Open window")
+                                       label="Look at it" if t.get("job") else "Open Rclone Bisync Manager")
             if "ping" in m:
                 return True
             if "show" in m:
@@ -539,7 +569,7 @@ def run(args):
             def work():
                 problem = open_path(path)
                 if not problem:
-                    return self.say("The config file is being opened. Save it, then press Reload config", f"If nothing opens: {path}")
+                    return self.say("The config file is being opened. When you have saved it, press Reload config at the top of this window", "Its place is on the Program page.")
                 if os.path.exists(path) and not open_path(os.path.dirname(path)):
                     return self.say("Your desktop has no program for this file, so its folder was opened", path)
                 self.say(problem, "Open it in a text editor.")

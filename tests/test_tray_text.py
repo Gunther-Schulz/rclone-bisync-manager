@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from types import SimpleNamespace
 
-from rclone_bisync_manager import preview, status_server, tray_text as t
+from rclone_bisync_manager import preview, status_protocol as sp, status_server, tray_text as t
 from rclone_bisync_manager.sync_state_store import SyncStateStore
 
 NOW = datetime(2026, 12, 27, 22, 30)
@@ -70,7 +70,7 @@ def test_the_pause_in_words():
     assert v.when == "next tomorrow 06:00"
     s["paused"]["until"] = None
     v = t.job_view("p", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "next_run": "2026-12-28T06:00:00"}, s, NOW)
-    assert v.when == "next when you resume"
+    assert v.when == "next tomorrow 06:00, not before you resume"
     assert t.headline(s, [v]) == "Paused until you resume" and t.notice(s)[1] == ("resume",)
     assert t.notice({**s, "config_changed_on_disk": True})[1] == ("reload", "resume")
     assert ("Resume now", "resume", None) in t.menu("x", [v], True)
@@ -176,7 +176,7 @@ def test_an_owed_resync_is_no_failure():
     v = view(e, resync_status="FAILED", resync_reason="record", next_run="2026-12-28T06:00:00")
     assert v.title == "Needs a resync" and "cache was emptied" in v.text and "(tomorrow 06:00)" in v.text and v.actions[0][0] == "resync"
     v = view({**e, "type": "Resync", "message": "no room"}, resync_status="FAILED", resync_reason="record")
-    assert v.title == "Failed" and v.text == "A resync is needed and was tried. no room"
+    assert v.title == "Failed" and v.text == "A resync is needed. It was tried and did not come through. no room"
     assert [a[0] for a in v.actions] == ["run", "resync"]
     v = view({**e, "kind": "network", "message": "stopped. X cannot be reached."}, resync_status="FAILED", resync_reason="record")
     assert v.title == "Needs a resync" and v.text.startswith("X cannot be reached.\n")
@@ -194,9 +194,9 @@ def test_two_versions_are_shown_on_the_card():
 def test_what_a_resync_by_itself_keeps():
     plan = {**PLAN, "mode": "path1", "by": None, "no_date": "times"}
     assert "does not start by itself here" in t.resync_question("photos", {**P, "plan": plan}).text
-    assert "by itself keeps the version on nas:photos" in t.resync_question("photos", {**P, "plan": {**plan, "no_date": "compare"}}).text
+    assert "without asking, it keeps the version on nas:photos" in t.resync_question("photos", {**P, "plan": {**plan, "no_date": "compare"}}).text
     q = t.resync_question("photos", {**P, "resync_mode": "path2", "plan": {**plan, "mode": "path2"}})
-    assert "by itself keeps the version on this computer" in q.text and "have to choose" not in q.text and q.chosen == "path2"
+    assert "without asking, it keeps the version on this computer" in q.text and "have to choose" not in q.text and q.chosen == "path2"
     q = t.resync_question("photos", {**P, "plan": PLAN, "chosen": "path2"})
     assert q.chosen == "path2" and "You chose the version on this computer before" in q.text and "stays:       this computer" in names(q)
 
@@ -218,3 +218,37 @@ def test_the_sides_can_be_chosen_without_a_plan():
     assert q.chosen is None and [c[0] for c in q.choices] == ["path2", "path1"]
     q = t.resync_question("photos", {**P, "plan_problem": "x"})
     assert q.chosen == "newer" and len(q.choices) == 3
+
+
+def test_a_click_on_a_job_in_the_icon_menu_says_what_it_does():
+    ago = datetime(2026, 12, 28, 18, 0).isoformat()
+    fine = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.LAST_GOOD: ago, sp.LAST_SYNC: ago, sp.REMOTE: "c:x", sp.LOCAL: "/b/x"}
+    bad = {**fine, sp.ERROR: {"kind": "deletions", "message": "than max_delete allows"}}
+    status = {sp.RUNNING: True, sp.SYNC_JOBS: {"b": fine, "z": bad, "a": fine, "n": {sp.REMOTE: "c:x", sp.LOCAL: "/b/x"}}, sp.CURRENTLY_SYNCING: "a"}
+    lines = t.menu("x", t.jobs_of(status, datetime(2026, 12, 28, 18, 5)))[2:6]
+    assert [e[1:] for e in lines] == [("run", "b"), ("window", "z"), ("window", "a"), ("run", "n")]        # the order of the config
+    assert lines[0][0] == "✓  Sync b now (last 18:00)" and lines[1][0].endswith("…") and "syncing" in lines[2][0] and lines[3][0] == "○  Sync n now (not synced yet)"
+
+
+def test_what_the_words_promise_before_the_click():
+    """Finds of a reader who wrote down what each label makes one expect, and then clicked."""
+    look = {"local": "/b/j", "remote": "c:j", "backup": "/b/old", "mounted_at": "/mnt", "resync_mode": "newer"}
+    assert "wrong disk" in t.resync_question("j", {**look, "kind": "empty"}).text and "wrong disk" not in t.resync_question("j", look).text
+    assert "does not help here: an earlier run has left a lock" in t.resync_question("j", {**look, "kind": "lock"}).text
+    lock = {sp.LOCAL: "/b/j", sp.REMOTE: "c:j", sp.JOB_ERROR: {"kind": "lock", "lock": {"state": "unknown", "id": "1"}}}
+    said = [t.unlock_question("j", {sp.SYNC_JOBS: {"j": {**lock, sp.RESYNC_REASON: why}}}).text for why in (None, "asked", "record")]
+    assert "runs as usual" in said[0] and "the resync you asked for" in said[1] and "it still needs" in said[2]
+    assert "opened the next time" in t.stop_question(None).text
+    assert t.menu("x", [], True)[-1][0].endswith("(the pause goes on)")
+    waits = {sp.SYNC_STATUS: "FAILED", sp.RETRY_AT: datetime(2026, 12, 28, 18, 34).isoformat(), sp.JOB_ERROR: {"kind": "network", "message": "x"}}
+    view = t.job_view("j", waits, {sp.PAUSED: {"until": None}}, datetime(2026, 12, 28, 18, 5))
+    assert view.short == "next try when you resume" and "18:34" not in view.text
+
+
+def test_a_run_that_was_cut_off_is_not_in_sync():
+    good = {sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.LAST_GOOD: "2026-12-28T09:00:00", sp.CUT_OFF: "2026-12-28T10:00:00"}
+    status, now = {"running": True, sp.SYNC_JOBS: {"j": good}}, datetime(2026, 12, 28, 11)
+    assert "cut off" in t.headline(status, t.jobs_of(status, now), now=now) and "in sync" not in t.headline(status, t.jobs_of(status, now), now=now).lower()
+    assert "in a moment" in t.job_view("j", good, status, now).text
+    assert "when you resume" in t.job_view("j", good, {sp.PAUSED: {"until": None}}, now).text
+    assert sp.status_to_display_state(status) == sp.DaemonState.WAITING

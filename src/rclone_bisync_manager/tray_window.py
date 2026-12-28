@@ -178,7 +178,7 @@ class Window(QMainWindow):
         top.addWidget(self.head, 1)
         self.sync_all = button("Sync all now", self.app.sync_all)
         top.addWidget(self.sync_all)
-        self.pause_all = QPushButton("Pause all")
+        self.pause_all = QPushButton(tray_text.PAUSE_ALL)
         self.pause_all.setAutoDefault(False)
         self.pause_all.setToolTip("No job starts by itself for a while")
         choices = QMenu(self.pause_all)
@@ -531,7 +531,7 @@ class Window(QMainWindow):
         self.config_line = line("Config file", button("Open", self.app.open_config),
                                 button("Open folder", lambda: self.app.open(os.path.dirname(self.app.config_file()))),
                                 self.reload_button)
-        self.log_line = line("Log file", button("Read", lambda: self.show_log("")),
+        self.log_line = line("Log file", button("Show", lambda: self.show_log("")),
                              button("Open folder", lambda: self.app.open(os.path.dirname(self.log_line.text()))))
         self.icon_line = line("This window", button("Quit window and icon", self.app.quit,
                                                     "The daemon goes on syncing."))

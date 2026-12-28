@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **With `~/.cache` emptied and a drive away, the empty folder was filled from the other side**, and files changed there meanwhile were lost once the drive was back. The job now waits and asks: the list of runs on the Log page still knows that it had files. Two full sides, a new job and a changed filter go on as before.
+- **The example config** says what each line means, where the name of the remote comes from, how a job is switched on and what to press then, with schedules to copy.
+- *Pause all* is called *Pause all until…*: it asks for how long first, and looked as if a click paused at once.
+- **A click on a job in the icon's menu syncs it** (*Sync photos now*), where it is well; one that is running or needs you opens the window, as before. The lines keep the order of the config file.
+- The icon's menu says *Open Rclone Bisync Manager* instead of *Open window*.
+- The log names the way in a terminal again when deletions are held back.
+- **A run that was cut off is not "in sync" any more:** when the program was stopped or the computer went off in the middle of a sync, the job showed the good result of the run before and waited for its next planned time, although files were missing on the other side. It now says so and goes on by itself at the next start.
+- *Try again* no longer uses up one of the tries that go by themselves while the other side is away. The heading does not say "in sync" while a file is there in two versions.
+- **Words that promised something else before the click:** clearing a lock says when a resync follows instead of an ordinary sync; *Resync…* on an empty side warns of a drive that is away, and says where it cannot help; stopping the daemon says that opening the program starts it again; *next try 18:08* instead of *tried again at 18:08*, and no time while everything is paused.
 - **"In sync" says as of when**, and beside it stands what a run of the last day deleted, a planned run that was missed while the program was off, and files in two versions. The icon has a sign of its own (three dots) while a job waits for its next try or was never synced, instead of the plain arrows.
 - **A job that waits for its next try** keeps that over a restart of the program.
 - **A cloud name that rclone does not know** is called that, with the names there are, instead of "the next run tries again".

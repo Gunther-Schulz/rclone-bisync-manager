@@ -50,7 +50,7 @@ class FakeSyncState:
         self.last_sync_times = {}
         self.had_files = {"j1": True}
         self.filter_fingerprints = {"j1": "old"}
-        self.resync_reasons, self.resync_choices = {}, {}
+        self.resync_reasons, self.resync_choices, self.unfinished = {}, {}, {}
         self.chosen = lambda *a: None
 
     def update_job_state(self, key, sync_status=None, resync_status=None, last_sync=None):
@@ -280,6 +280,23 @@ def test_no_automatic_resync_onto_a_side_that_is_suddenly_empty(owed_resync, rem
     started, notes, store = owed_resync(remote, local)
     assert not started and "not mounted" in notes[0]
     assert store.sync_state.resync_status["j1"] == "FAILED"     # still owed
+
+
+def test_with_the_caches_gone_the_history_is_a_reason_to_ask_only(owed_resync, tmp_path):
+    from datetime import datetime
+    from rclone_bisync_manager import runs
+    new = lambda: dict(sync_status={}, had_files={})      # noqa: E731 - each run writes into it
+    was = dict(job="j1", kind="sync", count=3, result="ok", dry=False, changes=[], started=datetime.now().isoformat(), ended=datetime.now().isoformat())
+    assert owed_resync(["a"], [], **new())[0]
+    about = runs.read(runs.files(runs.folder("j1"))[-1])
+    was.update(local=about["local"], remote=about["remote"])
+    for other in ({"dry": True}, {"result": "failed"}, {"remote": "r:else"}, {"local": "/else"}, {"count": 0}, {}):
+        for f in runs.files(runs.folder("j1")):
+            os.unlink(f)
+        runs.keep({**was, "named": True, **other})        # with count 0 it is a quiet entry
+        started, notes, store = owed_resync(["a"], [], **new())
+        assert bool(started) == bool(other) and (other or "not mounted" in notes[0]), other
+    assert owed_resync(["a"], ["a"], **new())[0] and owed_resync(["a"], [], force=True, **new())[0]
 
 
 def test_an_empty_side_is_filled_when_asked_for_or_new_or_always_empty(owed_resync):

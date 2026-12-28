@@ -18,7 +18,7 @@ You are a person with this program on your computer. Seven folders are synced wi
 | `win click NAME`, `win click photos/NAME` | presses a button (the second form: the one in the box of `photos`) |
 | `win type TEXT`, `key Tab Return ctrl+c` | writes, presses keys |
 | `shot NAME` | takes a picture of the screen |
-| `openmenu`, `menu`, `menu click "Open window"`, `closemenu` | the icon's menu |
+| `openmenu`, `menu`, `menu click "Open Rclone Bisync Manager"`, `closemenu` | the icon's menu |
 | `notes` | notifications on the screen; `closemenu` also clears them |
 | `rclone-bisync-manager-tray &` | opens the program like the applications menu does |
 | `server on`, `server off` | the office server |
