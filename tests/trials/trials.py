@@ -709,7 +709,7 @@ def window_too_many_gone(w):
     for i in range(1, 9): os.remove(f"{w.local}/f{i:02}")
     w.ask(); said = w.read(f"{ROOT}/notify.log")
     w.expect("max_delete" in said and "--force" not in said and "--resync" not in said, "told without a command")
-    w.expect(card(w)[2] == ["restore", "delete"], "the window asks"); w.stop()
+    w.expect(card(w)[2] == ["restore", "delete", "run"], "the window asks"); w.stop()
 
 
 @case
@@ -732,6 +732,56 @@ def window_login_refused(w):
     w.rclone_conf = good.replace("user = u", "user = nobody"); w.config(); w.ask(); title, text, _ = card(w); print(title, "|", text)
     w.expect("login is refused" in title and "401" in text, "told")
     w.rclone_conf = good; w.config(); w.ask(); w.expect(card(w)[0] == "In sync", "well again"); w.stop()
+
+
+def program(name, *changes):
+    """Change a value in the program of this container, to make a wait shorter."""
+    import glob
+    path = glob.glob(f"/venv/lib/python3*/site-packages/rclone_bisync_manager/{name}")[0]
+    with open(path) as f: text = f.read()
+    for old, new in changes:
+        assert old in text, old
+        text = text.replace(old, new)
+    with open(path, "w") as f: f.write(text)
+
+
+@case
+def tried_again(w):
+    """The server is away and comes back: the job runs by itself long before its next planned time, and nobody is bothered."""
+    program("daemon_functions.py", ("(5, 15, 60)", "(.3, .3, .3)"))
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1, "contimeout": "3s", "timeout": "5s"})
+    w.serve("sftp", "--dir-cache-time", "1s"); w.seed(); w.daemon(); w.ask(); w.server_dies()
+    w.want("n1", w.put(w.local, "n1", "new", 60)); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("tried again at" in text and not w.read(f"{ROOT}/notify.log").strip(), "said in the window, no notification yet")
+    w.serve("sftp", "--dir-cache-time", "1s"); time.sleep(30); w.idle(); time.sleep(3)
+    w.expect("n1" in w.names(w.remote) and card(w)[0] == "In sync", "synced without being asked"); w.server_dies(); w.ask()
+    for _ in range(4): time.sleep(20); w.idle()
+    w.expect(w.read(f"{ROOT}/notify.log").count("cannot be reached") == 1, "told once, after the last try"); w.stop()
+
+
+@case
+def stop_one_run(w):
+    """A server that is silent: the user ends this run, the other job goes on, no file is lost."""
+    w.cfg["sync_jobs"]["other"] = {**w.job, "local": "other", "remote": "other"}; os.makedirs(f"{w.base}/other"); os.makedirs(f"{w.remote_root}/other")
+    w.put(f"{w.base}/other", "o1", "other", 1); w.seed(); w.slow(); w.daemon()
+    w.want("big.dat", w.put(w.local, "big.dat", "big", 50, 12_000_000)); w.both_changed(); w.ask(wait=False); w.wait_transfer()
+    w.cli("add-sync", "other"); w.expect(tray(w, "__import__('rclone_bisync_manager.daemon_client', fromlist=['x']).request_stop_run('job')")["status"] == "success", "taken")
+    for _ in range(40):
+        time.sleep(1)
+        if "o1" in w.names(f"{w.remote_root}/other"): break
+    w.expect("o1" in w.names(f"{w.remote_root}/other"), "the other job ran"); title, text, _ = card(w); print(title, "|", text)
+    w.expect("You stopped" in text or title == "Needs a resync", "the window says so"); w.expect(not w.read(f"{ROOT}/notify.log").strip(), "no notification")
+    w.slow(False); w.config(); w.ask(); w.ask(); w.expect(w.names(w.local) == w.names(w.remote), "synced again"); w.stop()
+
+
+@case
+def broken_reload(w):
+    """A changed config with an error: the jobs go on with the settings from before, and are taken over once it is repaired."""
+    w.seed(); w.daemon(); w.ask(); good = dict(w.job); w.job["schedule"] = "0 99 * * *"
+    w.cli("daemon", "reload"); w.want("n1", w.put(w.remote, "n1", "new", 60)); s = w.status(); print(s.get("config_refused"))
+    w.expect(not s.get("in_limbo") and "99" in str(s.get("config_refused")), "kept, and named"); w.ask(); w.expect("n1" in w.names(w.local), "the job runs")
+    w.expect("still run" in w.read(f"{ROOT}/notify.log"), "told"); w.job.update(good); w.job["remote"] = "data"; w.config(); time.sleep(8)
+    w.expect(not w.status().get("config_refused"), "repaired: read by itself"); w.stop()
 
 
 @case

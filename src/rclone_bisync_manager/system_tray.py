@@ -15,7 +15,7 @@ from rclone_bisync_manager import tray_link, tray_text
 from rclone_bisync_manager import autostart, starter
 from rclone_bisync_manager.config import get_default_config_file
 from rclone_bisync_manager.daemon_client import (
-    request_pause, request_preview, request_reload, request_resume, request_run, request_stop)
+    request_pause, request_preview, request_reload, request_resume, request_run, request_stop, request_stop_run)
 from rclone_bisync_manager.logging_utils import log_message, set_config, setup_loggers
 from rclone_bisync_manager.tray_watch import DaemonWatch, living_daemon, open_path
 
@@ -369,6 +369,12 @@ def run(args):
             if action == "run":
                 self.background(self._ask_for, key)
                 return
+            if action == "stop_run":
+                def stop():
+                    answer = request_stop_run(key)
+                    self.say(answer.get(sp.MESSAGE))
+                self.window.ask(tray_text.stop_run_question(key), lambda: self.background(stop))
+                return
             if action == "unlock":
                 q = tray_text.unlock_question(key, self.watch.status)
                 self.window.ask(q, lambda: self.background(lambda: self._ask_for(key, **q.request)))
@@ -467,6 +473,25 @@ def run(args):
                 self.say("Starts at login" if on else "Does not start at login any more")
             except OSError as e:
                 self.say("That could not be saved", str(e))
+
+        def end_silent(self):
+            pid = self.watch.silent
+            if not pid:
+                return
+
+            def work():
+                for sign, wait in ((signal.SIGTERM, 8), (signal.SIGKILL, 8)):
+                    if living_daemon() != pid:
+                        break
+                    os.kill(pid, sign)
+                    end = time.monotonic() + wait
+                    while living_daemon() == pid and time.monotonic() < end:
+                        time.sleep(0.2)
+                if living_daemon() == pid:
+                    return self.say("The daemon could not be ended", "It waits for a drive or the network. Restart the computer.")
+                self.watch.look()
+                self.later.emit(self.start_daemon)
+            self.window.ask(tray_text.end_question(pid), lambda: self.background(work))
 
         def restart(self):
             s = self.watch.status or {}

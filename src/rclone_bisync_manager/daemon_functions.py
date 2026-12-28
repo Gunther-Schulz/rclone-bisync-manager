@@ -19,7 +19,7 @@ from rclone_bisync_manager import locks, resync_plan
 from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.preview import NAMES, look, missing_drive, mounted_at, run_quietly
 from rclone_bisync_manager.sync import (
-    RESYNC_DEFAULT_MODE, SAID, backup_folder, in_words, perform_sync_operations, record_failure, tell_failure, tell_once,
+    HOLD, RESYNC_DEFAULT_MODE, SAID, STOP_ASKED, backup_folder, in_words, perform_sync_operations, record_failure, notify_user, tell_failure, tell_once,
 )
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.config import options_for, signal_handler
@@ -67,7 +67,7 @@ def _run_main_loop(state, status_thread):
     """Run the main daemon loop and graceful shutdown. Uses state_module.daemon_state, _daemon_config, _daemon_scheduler."""
     last_config_check = time.time()
     config_check_interval = 1
-    last_lock_look = 0
+    last_lock_look = last_reload = 0
     clock = time.time() - time.monotonic()
 
     worker = threading.Thread(target=_sync_worker, args=(state,), name="sync-worker", daemon=True)
@@ -77,8 +77,11 @@ def _run_main_loop(state, status_thread):
         current_time = time.time()
         if current_time - last_config_check >= config_check_interval:
             _daemon_config.check_config_changed()
-            if state.config_invalid and _daemon_config.settled_change():
+            if (state.config_invalid or state.config_refused) and _daemon_config.settled_change():
                 log_message("The config file was changed after the error. Reading it again.")
+                reload_config()
+            elif state.config_invalid and state.reload_again and current_time - last_reload > 60:
+                last_reload = current_time
                 reload_config()
             last_config_check = current_time
         if current_time - last_lock_look >= LOCK_LOOK:
@@ -95,6 +98,7 @@ def _run_main_loop(state, status_thread):
             # Scheduling only; the worker thread runs the syncs.
             try:
                 clock = plan_after_clock_change(clock)
+                try_again(state)
                 check_scheduled_tasks()
             except OSError as e:
                 # The run is queued and scheduled by then; only its next time could not be saved.
@@ -289,6 +293,10 @@ def process_sync_queue():
         elif key is not None and key in _daemon_config._config.sync_jobs and not state.shutting_down:
             SAID.discard(key)
             ctx = None
+            if state.retries.get(key, (0,))[0] < len(RETRY_AFTER):
+                HOLD.add(key)
+            else:
+                HOLD.discard(key)
             try:
                 # A reload sets the new config a moment before it marks the owed resyncs.
                 handle_filter_changes()
@@ -311,10 +319,58 @@ def process_sync_queue():
                     record_failure(key, SimpleNamespace(state_store=None, dry_run=False, job=_daemon_config._config.sync_jobs[key],
                                                         local_base_path=str(_daemon_config._config.local_base_path)), in_words(e))
                 # Continue processing other jobs instead of stopping
+            plan_retry(state, key)
         if key is not None:
             with state.sync_lock:
                 state.currently_syncing = None
                 state.current_sync_start_time = None
+                STOP_ASKED.discard(key)
+
+
+def plan_retry(state, key):
+    """After a run: where the other side was not to be reached, the job is tried again before its next planned time."""
+    error = _recorded(key) or {}
+    # A resync that this very run made necessary waits for its planned time, so that the user can look at it before.
+    owed = get_sync_state_store().sync_state.resync_reasons.get(key) and error.get("sync_type") != "Resync"
+    if kind_of(error.get("message")) not in RETRY_KINDS or owed:
+        state.retries.pop(key, None)
+        return
+    n = state.retries.get(key, (0,))[0]
+    minutes = RETRY_AFTER[n] if n < len(RETRY_AFTER) else None
+    state.retries[key] = (n + 1, datetime.now() + timedelta(minutes=minutes) if minutes else None)
+    if minutes:
+        log_message(f"{key} is tried again in {minutes} minutes.")
+
+
+def try_again(state):
+    if state.pause or not getattr(_daemon_config, "_config", None):
+        return
+    for key, (n, at) in list(state.retries.items()):
+        if key not in _daemon_config._config.sync_jobs or not _daemon_config._config.sync_jobs[key].active:
+            state.retries.pop(key)
+        elif at and at <= datetime.now():
+            state.retries[key] = (n, None)
+            add_to_sync_queue(key)
+
+
+def _recorded(key):
+    config = getattr(_daemon_config, "_config", None)
+    if not config or key not in config.sync_jobs:
+        return None
+    error = get_sync_state_store().sync_errors.get(os.path.join(str(config.local_base_path), config.sync_jobs[key].local))
+    return error if isinstance(error, dict) else None
+
+
+def stop_run(key):
+    """The user ends this run; the daemon and the other jobs go on. Returns (accepted, message)."""
+    state = state_module.daemon_state
+    with state.sync_lock:
+        if key is None or state.currently_syncing != key:
+            return False, f"{key} is not syncing any more."
+        STOP_ASKED.add(key)
+    log_message(f"The run of {key} is stopped, as asked.")
+    threading.Thread(target=terminate_current_child, daemon=True).start()
+    return True, f"The run of {key} is being stopped. That can take half a minute."
 
 
 def plan_after_clock_change(before):
@@ -362,6 +418,8 @@ def check_scheduled_tasks():
 
 
 MAX_QUEUE_SIZE = 50
+RETRY_AFTER = (5, 15, 60)       # minutes
+RETRY_KINDS = ("network", "server")
 LOCK_LOOK = 5           # seconds between two looks at the locks of earlier runs
 MAX_LOOKS = 3
 
@@ -469,11 +527,8 @@ def request_sync(key, force_bisync=False, resync=False, approved=None, looked=No
 
 def _lock_of(key):
     """(path of the lock file, what is true about it now) for a job whose last run was refused because of it, else None."""
-    config = getattr(_daemon_config, "_config", None)
-    if not config or key not in config.sync_jobs:
-        return None
-    error = get_sync_state_store().sync_errors.get(os.path.join(str(config.local_base_path), config.sync_jobs[key].local))
-    if not isinstance(error, dict) or kind_of(error.get("message")) != "lock":
+    error = _recorded(key)
+    if not error or kind_of(error.get("message")) != "lock":
         return None
     path = locks.named_in(error["message"])
     return (path, locks.look(path, _folders(key))) if path else None
@@ -674,6 +729,8 @@ def _answer_add_sync(conn):
         force, resync = bool(asked.get('force_bisync')), bool(asked.get('resync'))
         if not isinstance(job, str):
             accepted, message = False, "missing job_key"
+        elif asked.get("stop_run"):
+            accepted, message = stop_run(job)
         else:
             refused = clear_lock(job, asked["unlock"]) if asked.get("unlock") else None
             accepted, message = (False, refused) if refused else request_sync(job, force, resync, asked.get('approved'), asked.get('looked'), asked.get('mode'))
@@ -724,13 +781,30 @@ def handle_add_sync_request():
         pass
 
 
+def _keep_old_settings(state, error):
+    """A changed file with an error stops nothing: the settings from before go on, and the user hears what is not in force."""
+    changes = _daemon_config.not_in_force()
+    state.config_refused = {"error": error, "changes": changes}
+    log_error(f"The changed config file has an error, so the settings from before still run. Not in force: {'; '.join(changes) or 'the file'}. "
+              f"Error: {error}")
+    notify_user("The changed config has an error", "The settings from before still run. Not in force: "
+                f"{'; '.join(changes) or 'what was changed in the file'}. Error: {error[:300]}")
+    return False
+
+
 def reload_config():
     state = state_module.daemon_state
     if state is None:
         return False
     args = state.args if state.args is not None else _daemon_config.args
+    state.reload_again = False
     try:
-        _daemon_config.load_and_validate_config(args)
+        try:
+            _daemon_config.load_and_validate_config(args)
+        except Exception as e:
+            if state.in_limbo or not getattr(_daemon_config, "_config", None):
+                raise
+            return _keep_old_settings(state, str(e))
         _daemon_config.reset_config_changed_flag()  # Only clear after successful load so status never briefly reports False before apply
         log_message("Config reloaded successfully.")
         # A reload is the usual moment a changed filter file first gets noticed.
@@ -743,10 +817,11 @@ def reload_config():
         _daemon_scheduler.schedule_tasks(_daemon_config._config.sync_jobs, False)
         state.config_invalid = False
         state.in_limbo = False
-        state.config_error_message = None
+        state.config_error_message = state.config_refused = None
         return True
     except Exception as e:
-        error_message = f"Error reloading config: {str(e)}"
+        error_message = f"Error reloading config: {in_words(e)}"
+        state.reload_again = isinstance(e, OSError) and not isinstance(e, FileNotFoundError)
         log_error(error_message)
         state.config_invalid = True
         state.in_limbo = True

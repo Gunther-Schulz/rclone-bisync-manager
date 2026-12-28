@@ -15,7 +15,7 @@ from rclone_bisync_manager.subprocess_executor import (
 from rclone_bisync_manager.config import crossing_filters, options_for
 from rclone_bisync_manager import locks, runs, tray_link
 from rclone_bisync_manager.exceptions import SyncError
-from rclone_bisync_manager.reasons import cause, describe, first_error, no_space
+from rclone_bisync_manager.reasons import cause, describe, first_error, kind_of, no_space
 from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
@@ -142,6 +142,10 @@ def notify_user(title, body, job=None):
 TOLD = {}
 # Jobs whose present run has told the user something already.
 SAID = set()
+# Jobs that are tried again soon if the other side cannot be reached: that is told only when the last try fails too.
+HOLD = set()
+# Jobs whose present run the user has stopped.
+STOP_ASKED = set()
 
 
 def tell_once(key, title, body):
@@ -149,6 +153,9 @@ def tell_once(key, title, body):
     body = body.split(" The lock file is ")[0]      # the window needs the path, the user does not
     if _shutting_down():
         log_message(f"{title} -- {body}", logging.WARNING)      # stopped on request; the next run goes on
+        return
+    if key in HOLD and kind_of(body) in ("network", "server"):
+        log_message(f"{title} -- {body} (not shown yet: it is tried again soon)", logging.WARNING)
         return
     # Numbers aside: rclone's words hold times, ports and process ids that differ at every run.
     same = re.sub(r"\d+", "#", f"{title} {body}")
@@ -161,7 +168,7 @@ def tell_once(key, title, body):
 
 def tell_failure(key, error):
     """The last resort for a run that ended in an exception nobody has explained to the user yet."""
-    if key not in SAID:
+    if key not in SAID and STOPPED not in str(error):      # they know
         tell_once(key, f"Sync of {key}: failed", in_words(error))
 
 
@@ -534,7 +541,7 @@ def _perform(key, context):
                         f"is {RESYNC_NOT_REQUIRED_MARKER} ({streak} in a row). The next run "
                         f"retries the bisync."
                     )
-                    if streak == RETRYABLE_NOTIFY_AFTER:
+                    if streak == RETRYABLE_NOTIFY_AFTER and key not in HOLD:
                         notify_user(
                             f"Sync of {key}: failed {streak} times in a row",
                             f"{reason or reason_of(bisync_output)} The next run tries again.", key)
@@ -996,7 +1003,12 @@ def run_rclone_command(rclone_args, context):
     return result
 
 
+STOPPED = "You stopped this run. The job goes on at its next run."
+
+
 def _run_rclone(rclone_args, context):
+    if getattr(context, "job_key", None) in STOP_ASKED:
+        raise SyncError(STOPPED)
     if _shutting_down():
         # A run is several rclone calls. Only the one under way is stopped at shutdown; do not start the next.
         SAID.add(context.job_key)
@@ -1018,6 +1030,8 @@ def _run_rclone(rclone_args, context):
     if result.returncode not in (0, 9) and _shutting_down():
         SAID.add(context.job_key)
         raise SyncError("rclone was stopped because the daemon is shutting down")
+    if result.returncode not in (0, 9) and getattr(context, "job_key", None) in STOP_ASKED:
+        raise SyncError(STOPPED)
     said = (getattr(result, "stderr", None) or "").strip().splitlines()
     if result.returncode not in (0, 9) and said:
         # Without this only the exit code is told, and its reason is lost where no log file exists.

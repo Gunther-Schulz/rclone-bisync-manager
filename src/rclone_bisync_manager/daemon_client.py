@@ -168,6 +168,11 @@ def request_run(job_key, force_bisync=False, resync=False, approved=None, looked
     }).encode(), timeout)
 
 
+def request_stop_run(job_key, timeout=10):
+    """End the run of this job that is going on; the daemon goes on. Answer as request_run."""
+    return _ask_json(get_add_sync_socket_path(), json.dumps({"job_key": job_key, "stop_run": True, "explain": True}).encode(), timeout)
+
+
 def request_add_sync(job_key, force_bisync=False, resync=False, timeout=10):
     """Add one job to daemon sync queue. Returns 'OK' or error string."""
     answer = request_run(job_key, force_bisync, resync, timeout=timeout)

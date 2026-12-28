@@ -16,6 +16,7 @@ CURRENTLY_SYNCING = "currently_syncing"
 QUEUED_PATHS = "queued_paths"
 PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed, still: seconds without a change}
 PAUSED = "paused"          # {since, until (None: until somebody resumes)}, or None
+CONFIG_REFUSED = "config_refused"      # {error, changes}: the file has an error, the settings from before still run
 CONFIG_CHANGED_ON_DISK = "config_changed_on_disk"
 CONFIG_FILE_LOCATION = "config_file_location"
 LOG_FILE_LOCATION = "log_file_location"
@@ -34,6 +35,7 @@ HASH_WARNINGS = "hash_warnings"
 LAST_GOOD = "last_good"        # end of the last run that worked; last_sync is the last attempt
 LOCAL = "local"
 REMOTE = "remote"
+RETRY_AT = "retry_at"          # the other side was not to be reached: tried again then
 JOB_ERROR = "error"            # {kind, side, message, timestamp, back} of the last failure, or None
 RESYNC_REASON = "resync_reason"    # why a resync is owed (tray_text.WHY), None: none is owed, or the first sync
 KEPT_TWICE = "kept_twice"      # files that lie there in two versions, since both sides had changed them (runs.kept_twice)
@@ -59,6 +61,7 @@ class StatusResponse(TypedDict, total=False):
     queued_paths: list
     paused: Optional[dict]
     progress: Optional[dict]
+    config_refused: Optional[dict]
     config_changed_on_disk: bool
     config_file_location: str
     log_file_location: str | None
@@ -88,9 +91,9 @@ class DaemonState(enum.Enum):
     FAILED = "failed"
 
 
-def waits_for_lock(job):
-    """An earlier rclone of the job still works, or has just ended: the job goes on by itself."""
-    return (((job.get(JOB_ERROR) or {}).get("lock") or {}).get("state") or "unknown") != "unknown"
+def goes_on_soon(job):
+    """The job goes on by itself soon: an earlier rclone of it still works or has just ended, or it is tried again."""
+    return bool(job.get(RETRY_AT)) or (((job.get(JOB_ERROR) or {}).get("lock") or {}).get("state") or "unknown") != "unknown"
 
 
 def _has_sync_issues(status: StatusResponse | None) -> bool:
@@ -101,8 +104,8 @@ def _has_sync_issues(status: StatusResponse | None) -> bool:
         sync_jobs = {}
     return (
         any(
-            not waits_for_lock(job) and job.get(SYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
-            or not waits_for_lock(job) and job.get(RESYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
+            not goes_on_soon(job) and job.get(SYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
+            or not goes_on_soon(job) and job.get(RESYNC_STATUS, "NONE") not in ["COMPLETED", "NONE", "IN_PROGRESS"]
             or job.get(HASH_WARNINGS, False)
             for job in sync_jobs.values()
         )
@@ -135,7 +138,7 @@ def status_to_display_state(status: StatusResponse | None, daemon_start_error: s
         return DaemonState.SYNC_ISSUES
     if status.get(PAUSED):
         return DaemonState.PAUSED
-    if status.get(CONFIG_CHANGED_ON_DISK):
+    if status.get(CONFIG_CHANGED_ON_DISK) or status.get(CONFIG_REFUSED):
         return DaemonState.CONFIG_CHANGED
     if status.get(RUNNING, False):
         return DaemonState.RUNNING

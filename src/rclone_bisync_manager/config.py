@@ -1,6 +1,7 @@
 import yaml
 import logging
 import os
+import difflib
 import hashlib
 import time
 from croniter import croniter
@@ -310,6 +311,7 @@ class Config:
         self._log_state = LogStatePersistence()
         self.config_changed_on_disk = False
         self.last_config_stat = None
+        self.in_force = None        # the text of the settings in use
         self.tried = None           # the content that was read last
 
     @property
@@ -393,9 +395,26 @@ class Config:
             log_error(f"Configuration on disk is invalid: {error_message}")
             raise ValueError(error_message)
 
+        self.in_force = raw.decode('utf-8', errors='replace')
         self._warn_about_crossing_filters()
         self._populate_status_file_paths()
         self._update_internal_fields(args)
+
+    def not_in_force(self, most=4):
+        """The lines of the file on the disk that differ from the settings in use, for the user."""
+        try:
+            with open(self.config_file, encoding='utf-8', errors='replace') as f:
+                new = f.read().splitlines()
+        except OSError:
+            return []
+        old = (self.in_force or "").splitlines()
+        found = []
+        for what, a, b, c, d in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+            if what != "equal":
+                found += [f"line {n + 1}: {new[n].strip()[:80]}" for n in range(c, d) if new[n].strip()]
+                if c == d:
+                    found += [f"taken out: {line.strip()[:80]}" for line in old[a:b] if line.strip()]
+        return found[:most] + ([f"and {len(found) - most} more"] if len(found) > most else [])
 
     def _warn_about_dead_options(self, config_data):
         jobs = (config_data or {}).get('sync_jobs') if isinstance(config_data, dict) else None

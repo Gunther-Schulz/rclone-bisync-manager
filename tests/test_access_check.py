@@ -84,7 +84,7 @@ def test_marker_missing_reason_names_the_fix(monkeypatch):
     reason = check_access_marker("/data/sync", "RCLONE_TEST")
     assert reason is not None
     assert "RCLONE_TEST" in reason
-    assert 'rclone touch "/data/sync/RCLONE_TEST"' in reason
+    assert "no file RCLONE_TEST in /data/sync" in reason
 
 
 def test_marker_match_is_exact_not_substring(monkeypatch):

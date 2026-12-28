@@ -197,6 +197,7 @@ class Window(QMainWindow):
             "resume": button("Resume now", self.app.resume),
             "create": button("Create a config file…", self.app.create_config),
             "restart": button("Restart to use the new version", self.app.restart),
+            "end": button("End it and start anew…", self.app.end_silent),
             "start": button("Start the daemon", self.app.start_daemon),
             "config": button("Open config file", self.app.open_config),
             "reload": button("Reload config", self.app.reload)}

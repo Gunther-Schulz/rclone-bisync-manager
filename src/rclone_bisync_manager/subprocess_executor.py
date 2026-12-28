@@ -413,9 +413,7 @@ def check_access_marker(path: str, test_file_name: str) -> Optional[str]:
     entries = {line.rstrip("/") for line in stdout.splitlines()}
     if test_file_name not in entries:
         return (
-            f"{path} has no {test_file_name} marker, which --check-access requires. "
-            f"Add it with: rclone touch \"{path}/{test_file_name}\" "
-            f"(or drop check_access from rclone_options to disable the check)"
+            f"There is no file {test_file_name} in {path}."
         )
 
     return None

@@ -102,7 +102,7 @@ def test_the_last_error_of_a_start():
 
 def test_a_daemon_that_is_silent_or_older(monkeypatch):
     text, buttons = t.notice(None, None, silent=77)
-    assert "77" in text and not buttons and t.headline(None, [], silent=77) == "The daemon does not answer"
+    assert "77" in text and buttons == ("end",) and t.headline(None, [], silent=77) == "The daemon does not answer"
     w = tray_watch.DaemonWatch()
     monkeypatch.setattr(tray_watch, "living_daemon", lambda: None)
     mine = tray_watch.RUNNING_CODE
@@ -127,3 +127,76 @@ def test_the_folder_is_back_and_the_menu_starts():
     assert "Start the daemon" in entries and "Quit window and icon" in entries
     v = t.job_view("j", {sp.REMOTE: "r:j"}, {sp.CURRENTLY_SYNCING: "j", sp.PROGRESS: {"still": 500, "listed": 0, "copied": 0, "queued": 0}})
     assert "8 min" in v.text and "r:j" in v.text
+
+
+@pytest.fixture
+def daemon(tmp_path, monkeypatch):
+    from rclone_bisync_manager import daemon_state
+    from rclone_bisync_manager.config import set_config
+    from rclone_bisync_manager.sync_state_store import _store_ref
+    path = tmp_path / "config.yaml"
+    path.write_text(f"local_base_path: {tmp_path}\nsync_jobs:\n  a:\n    local: a\n    rclone_remote: r\n    remote: a\n    schedule: \"0 6 * * *\"\n")
+    c = config(path)
+    store = SyncStateStore(str(tmp_path / "cache"))
+    store.load()
+    monkeypatch.setitem(_store_ref, 0, store) if isinstance(_store_ref, dict) else monkeypatch.setattr(df, "get_sync_state_store", lambda: store)
+    set_config(c)
+    state = daemon_state.DaemonRuntimeState()
+    state.in_limbo, state.args = False, ARGS
+    told = []
+    monkeypatch.setattr(daemon_state, "daemon_state", state)
+    monkeypatch.setattr(df, "_daemon_config", c)
+    monkeypatch.setattr(df, "_daemon_scheduler", SyncScheduler())
+    monkeypatch.setattr(df, "notify_user", lambda *a: told.append(a))
+    monkeypatch.setattr(df, "handle_filter_changes", lambda: None)
+    yield SimpleNamespace(path=path, config=c, state=state, store=store, told=told)
+    set_config(None)
+
+
+def test_a_broken_reload_keeps_the_old_settings(daemon):
+    good = daemon.path.read_text()
+    daemon.path.write_text(good.replace("0 6 * * *", "0 99 * * *"))
+    assert not df.reload_config()
+    assert not daemon.state.in_limbo and "a" in daemon.config._config.sync_jobs and "0 6" in daemon.config._config.sync_jobs["a"].schedule
+    assert len(daemon.told) == 1 and "still run" in daemon.told[0][1] and 'schedule: "0 99' in daemon.told[0][1]
+    text, buttons = t.notice({sp.RUNNING: True, sp.CONFIG_REFUSED: daemon.state.config_refused})
+    assert "still run" in text and 'line 7: schedule: "0 99' in text and buttons == ("config", "reload")
+    daemon.path.write_text(good.replace("0 6", "0 7"))
+    assert df.reload_config() and daemon.state.config_refused is None and "0 7" in daemon.config._config.sync_jobs["a"].schedule
+
+
+def test_tried_again_when_the_other_side_was_away(daemon, monkeypatch):
+    queued = []
+    monkeypatch.setattr(df, "add_to_sync_queue", queued.append)
+    local = os.path.join(str(daemon.config._config.local_base_path), "a")
+    says = lambda words, kind="Bisync": daemon.store.update_sync_error(local, kind, 1, words)        # noqa: E731
+    waits = []
+    for _ in range(4):
+        says("The other side cannot be reached.")
+        df.plan_retry(daemon.state, "a")
+        at = daemon.state.retries["a"][1]
+        waits.append(at and round((at - datetime.now()).total_seconds() / 60))
+    assert waits == [5, 15, 60, None]
+    daemon.state.retries["a"] = (1, datetime.now())
+    daemon.state.pause = {"until": None}
+    df.try_again(daemon.state)
+    assert not queued
+    daemon.state.pause = None
+    df.try_again(daemon.state)
+    df.try_again(daemon.state)
+    assert queued == ["a"]
+    for error, owed in (("The other side refuses the login", None), ("The other side cannot be reached.", "broken")):
+        daemon.state.retries["a"] = (1, None)
+        daemon.store.sync_state.resync_reasons["a"] = owed
+        says(error)
+        df.plan_retry(daemon.state, "a")
+        assert "a" not in daemon.state.retries
+    says("The other side cannot be reached.", "Resync")
+    df.plan_retry(daemon.state, "a")
+    assert "a" in daemon.state.retries
+
+
+def test_the_card_of_a_job_that_is_tried_again():
+    v = t.job_view("j", {sp.SYNC_STATUS: "FAILED", sp.RESYNC_STATUS: "COMPLETED", sp.RETRY_AT: datetime.now().isoformat(),
+                         sp.JOB_ERROR: {"kind": "network", "message": "x"}}, {})
+    assert v.state == "queue" and "tried again at" in v.text and "tried again" in t.headline({sp.RUNNING: True}, [v])

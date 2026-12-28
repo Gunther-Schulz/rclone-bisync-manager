@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The other side was not to be reached:** the job is tried again after 5, 15 and 60 minutes instead of at its next planned time, and a notification comes only when the last try fails too.
+- **"Stop this run…"** where nothing has moved for minutes; the other jobs then go on.
+- **A changed config with an error stops nothing any more:** the settings from before go on, and you are told which lines are not in force.
+- A daemon that does not answer can be ended and started anew from the window.
 - A config that was repaired after an error is read again by itself. A file that was only touched no longer counts as changed; an older one put back does.
 - A computer clock that was wrong when the daemon started no longer leaves the next run years ahead.
 - A folder that is back is called back before the next run. A notification about a trouble is taken back once the job is well.

@@ -14,6 +14,7 @@ KINDS = (
     ("marker", "Access check failed"),
     ("rules", "what it excludes would be synced too"),
     ("old_rclone", "is too old: version"),
+    ("stopped", "You stopped this run"),
     ("all_changed", "Every file was changed"),
     ("record", "rclone's record of the last sync is damaged"),
     ("full", "There is no space left"),
@@ -23,7 +24,7 @@ KINDS = (
     ("server", "did not answer as it should"),
 )
 # These say why a run failed, not what to do about the job: a resync that is owed stays owed beside them.
-PASSING = ("other", "full", "login", "password", "network", "server")
+PASSING = ("other", "stopped", "full", "login", "password", "network", "server")
 
 # What rclone and the servers say, in the order in which it counts.
 _SAID = (

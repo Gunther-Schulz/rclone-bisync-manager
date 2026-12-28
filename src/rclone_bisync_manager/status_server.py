@@ -108,6 +108,14 @@ def start_status_server(handlers=None, state=None, config=None, max_connections=
         pass
 
 
+def _not_reloaded(s):
+    refused = getattr(s, "config_refused", None)
+    if refused:
+        return (f"The settings from before still run. Not in force: {'; '.join(refused['changes']) or 'what was changed in the file'}. "
+                f"Error: {refused['error']}")
+    return f"Nothing is synced until this is repaired: {getattr(s, 'config_error_message', None) or 'unknown'}"
+
+
 def handle_client(conn, handlers=None, state=None, config=None, connections_lock=None, active_connections=None):
     """Handle a single client connection with connection management and timeout."""
     from rclone_bisync_manager.config import get_config
@@ -130,7 +138,7 @@ def handle_client(conn, handlers=None, state=None, config=None, connections_lock
                 success = False
             response = json.dumps({
                 sp.STATUS: "success" if success else "error",
-                sp.MESSAGE: "Configuration reloaded successfully" if success else f"Error reloading configuration. Daemon is in limbo state. Error: {getattr(s, 'config_error_message', None) or 'unknown'}"
+                sp.MESSAGE: "Configuration reloaded successfully" if success else _not_reloaded(s)
             })
         elif data == "STOP":
             s.running = False
@@ -218,6 +226,7 @@ def generate_status_report(state=None, config=None):
             sp.CURRENTLY_SYNCING: getattr(s, "currently_syncing", None),
             sp.QUEUED_PATHS: _in_turn(s),
             sp.PAUSED: pause.as_text(getattr(s, "pause", None)),
+            sp.CONFIG_REFUSED: getattr(s, "config_refused", None),
             sp.CONFIG_CHANGED_ON_DISK: getattr(c, "config_changed_on_disk", False),
             sp.CONFIG_FILE_LOCATION: str(getattr(c, "config_file", "") or ""),
             sp.LOG_FILE_LOCATION: str(c_config.log_file_path) if c_config else None,
@@ -241,8 +250,10 @@ def generate_status_report(state=None, config=None):
                 if value.active:
                     local = os.path.join(str(c_config.local_base_path), value.local)
                     error = status[sp.SYNC_ERRORS].get(local)
+                    at = (getattr(s, "retries", None) or {}).get(key, (0, None))[1]
+                    retry = _iso_or_none(at) if at and error else None
                     told = _job_error(error, local, f"{value.rclone_remote}:{value.remote}")
-                    if error and not sp.waits_for_lock({sp.JOB_ERROR: told}):
+                    if error and not sp.goes_on_soon({sp.JOB_ERROR: told, sp.RETRY_AT: retry}):
                         errors[local] = error
                     job_state = store.sync_state.get_job_state(key)
                     status[sp.SYNC_JOBS][key] = {
@@ -253,6 +264,7 @@ def generate_status_report(state=None, config=None):
                         sp.LOCAL: local,
                         sp.REMOTE: f"{value.rclone_remote}:{value.remote}",
                         sp.JOB_ERROR: told,
+                        sp.RETRY_AT: retry,
                         sp.BACKUPS: LATER.get(("backups", key), lambda k=key, b=str(c_config.local_base_path): _backups(k, b)),
                         sp.SYNC_STATUS: standardize_status(job_state["sync_status"]),
                         sp.RESYNC_STATUS: standardize_status(job_state["resync_status"]),

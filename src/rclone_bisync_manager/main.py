@@ -36,7 +36,8 @@ def main():
     # locked you out of inspecting or stopping the daemon at exactly the moment you needed to.
     talks_to_daemon_only = (
         getattr(args, "command", None) == "daemon"
-        and getattr(args, "action", None) in ("status", "stop", "reload")
+        and getattr(args, "action", None) in ("status", "stop", "reload", "pause", "resume")
+        or getattr(args, "command", None) == "add-sync"
     )
 
     try:
@@ -46,7 +47,7 @@ def main():
         print(f"Error loading configuration: {str(e)}")
         if not talks_to_daemon_only:
             sys.exit(1)
-        print(f"Continuing anyway: '{args.action}' does not need a valid config.")
+        print(f"Continuing anyway: '{getattr(args, 'action', args.command)}' does not need a valid config.")
 
     result = run_command(args, config)
     sys.exit(result if result is not None else 0)

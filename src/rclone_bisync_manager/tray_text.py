@@ -16,10 +16,11 @@ _KINDS = {      # kind: (state, title in the window, short title in the menu)
     "deletions": ("bad", "Stopped: too many deletions", "too many deletions"),
     "lock": ("bad", "Stopped: an earlier run may still be at work", "locked"),
     "base": ("wait", "Waiting: the base folder is away", "base folder is away"),
-    "marker": ("wait", "Waiting: the access check failed", "access check failed"),
+    "marker": ("wait", "Waiting: the check file is missing", "check file is missing"),
     "rules": ("wait", "Waiting: the exclusion file is missing", "exclusion file missing"),
     "old_rclone": ("bad", "Stopped: rclone is too old", "rclone is too old"),
     "choice": ("wait", "Waiting: choose which version stays", "waits for your choice"),
+    "stopped": ("wait", "Stopped by you", "stopped by you"),
     "all_changed": ("bad", "Stopped: every file was changed", "every file was changed"),
     "record": ("bad", "Stopped: rclone's record is damaged", "needs a resync"),
     "full": ("bad", "Failed: a disk is full", "a disk is full"),
@@ -134,6 +135,10 @@ def job_view(key, job, status, now=None):
                 return _is_back(view, plan)
             if why and kind in PASSING:
                 view.text = f"A resync is needed and was tried. {view.text}"
+            again = when(job.get(sp.RETRY_AT), now)
+            if again:
+                view.state, view.short = "queue", f"tried again at {again}"
+                view.text = f"It is tried again at {again}. {view.text}"
             if kind in ("all_changed", "record"):
                 view.actions.insert(0, ("resync", "Show what a resync would do…"))
                 if kind == "all_changed":
@@ -148,6 +153,11 @@ def job_view(key, job, status, now=None):
                              f"you choose.")
                 view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
                 view.actions = [("resync", "Show the files and choose…")]
+            if kind == "marker":
+                view.text = (f"The config asks for a check before each run (check_access): a certain file has to lie on both sides, so that a "
+                             f"drive that is away is noticed. It is missing on one of them, or that side cannot be read. Nothing was changed.\n"
+                             f"If both folders are the right ones, put an empty file of that name there; or take check_access out of the "
+                             f"config.\n{_said(error)}")
             if kind == "lock":
                 _lock_card(view, error.get("lock") or {}, pause, now)
             if kind == "deletions":
@@ -191,7 +201,8 @@ def job_view(key, job, status, now=None):
         still = (status.get(sp.PROGRESS) or {}).get("still") or 0
         if still >= STILL:
             view.text += (f". Nothing has moved for {still // 60} min: a very large file, or {job.get(sp.REMOTE)} does not answer. The other jobs "
-                          f"wait meanwhile. Stopping the daemon (Program page) ends this run; no file is lost by that")
+                          f"wait meanwhile")
+            view.actions = [("stop_run", "Stop this run…")]
         if key in (status.get(sp.QUEUED_PATHS) or []):
             view.text = f"{view.text}. Runs once more afterwards.".lstrip(". ")
     elif key in (status.get(sp.QUEUED_PATHS) or []):
@@ -229,6 +240,18 @@ def _lock_card(view, lock, pause, now):
         view.actions = [("run", "Try again")]
         if lock.get("id"):
             view.actions.insert(0, ("unlock", "Clear the lock and run…"))
+
+
+def end_question(pid):
+    return Question("End the daemon and start it anew?", f"Process {pid} is ended, by force if it does not listen. A sync that is running is cut "
+                    "off; no file is lost by that, and the job goes on at its next run. If the computer is only busy, waiting helps too.",
+                    "End it and start anew")
+
+
+def stop_run_question(key):
+    return Question(f"Stop this run of {key}?", "rclone is told to end; the other jobs then go on. No file is lost: what was copied stays, and "
+                    "the job goes on at its next run. If rclone was cut off at a bad moment, that run is a resync, which brings back files that "
+                    "were deleted since the last sync.", "Stop this run")
 
 
 def unlock_question(key, status):
@@ -312,6 +335,9 @@ def headline(status, jobs, starting=False, silent=None):
         parts.append(pause if not count else pause[0].lower() + pause[1:])
     if running:
         parts.append(f"{running} is syncing")
+    held = [j for j in jobs if j.state == "queue" and j.key not in (status.get(sp.QUEUED_PATHS) or ())]
+    if held:
+        parts.append(f"{shorten(held[0].key)}: {held[0].short}" if len(held) == 1 else f"{len(held)} jobs wait and go on by themselves")
     waiting = len(status.get(sp.QUEUED_PATHS) or ())
     if waiting:
         parts.append(f"{waiting} waiting")
@@ -333,7 +359,7 @@ def notice(status, start_error=None, starting=False, silent=None, outdated=False
             return "", ()
         if silent:
             return (f"It runs (process {silent}), but gives no answer. Perhaps the computer is very busy, or a drive hangs. This window goes "
-                    f"on asking. If it stays so, log out and in again."), ()
+                    f"on asking."), ("end",)
         if "Configuration file not found" in (start_error or ""):
             return ("There is no config file yet. It says which folders are synced with which cloud or server. An example can be "
                     "written for you to change; nothing is synced by it."), ("create",)
@@ -342,6 +368,11 @@ def notice(status, start_error=None, starting=False, silent=None, outdated=False
         return "A sync that is running gets 20 seconds to finish.", ()
     if status.get(sp.CONFIG_ERROR_MESSAGE) and (status.get(sp.CONFIG_INVALID) or status.get(sp.IN_LIMBO)):
         return f"{status[sp.CONFIG_ERROR_MESSAGE]}\n\nNothing is synced until this is repaired.", ("config", "reload")
+    refused = status.get(sp.CONFIG_REFUSED)
+    if refused:
+        changes = "\n".join(f"    {c}" for c in refused.get("changes") or ()) or "    what was changed in the file"
+        text = (f"The changed config file has an error, so the settings from before still run. Not in force:\n{changes}\n\n{refused.get('error')}")
+        return text + (f"\n\n{pause_text(status)}" if status.get(sp.PAUSED) else ""), ("config", "reload", *(["resume"] if status.get(sp.PAUSED) else []))
     if status.get(sp.CONFIG_CHANGED_ON_DISK):
         said, offered = "The config file was changed. The daemon still works with what it read before.", ("reload",)
         return (f"{said}\n\n{pause_text(status)}", (*offered, "resume")) if status.get(sp.PAUSED) else (said, offered)

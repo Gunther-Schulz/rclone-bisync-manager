@@ -28,6 +28,7 @@ class DaemonRuntimeState:
         self.looks = {}
         self.looking = set()
         self.may_be_empty = {}
+        self.retries = {}           # job_key -> (how many runs in a row could not reach the other side, when it is tried again or None)
         self.locks_tried = {}       # job_key -> the lock after which it was started once more
         self.resync_modes = {}      # job_key -> which side a waiting resync lets win, where the user chose
         self.sync_lock = Lock()
@@ -39,3 +40,6 @@ class DaemonRuntimeState:
         self.in_limbo = True
         self.config_invalid = False
         self.config_error_message = None
+        # The file was changed and has an error, so the settings from before still run: {error, changes}
+        self.config_refused = None
+        self.reload_again = False   # the config is fine, but could not be put to work (a full disk)

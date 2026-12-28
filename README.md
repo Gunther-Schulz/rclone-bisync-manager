@@ -628,7 +628,7 @@ journalctl --user -u rclone-bisync-manager.service
 
 - **Daemon log** – Location from config (`log_file_path`) or status/tray; supports rotation (`log_rotation_max_mb`, `log_rotation_backup_count`).
 - **Crash log** – Written on daemon crash; path is under the runtime base (see [Paths and environment](#paths-and-environment)), e.g. `.../rclone_bisync_manager_crash.log`.
-- **Limbo** – If the config becomes invalid while the daemon is running, a failed `daemon reload` puts it into a “limbo” state: it keeps running but syncs nothing until the config is fixed and reloaded. `daemon status` and `daemon stop` keep working even when the config on disk is invalid. (A config that is already invalid at `daemon start` is a hard failure — the daemon does not start.)
+- **A changed config with an error** – `daemon reload` (or *Reload config*) then keeps the settings from before: the jobs go on, and the window and one notification name the lines that are not in force. Once the file is repaired it is read again by itself. A config that is invalid at `daemon start` is a hard failure: the daemon does not start. `daemon status`, `stop`, `pause`, `resume` and `add-sync` work with an invalid config on disk too.
 - **Hash warnings** – Special file types (e.g. some Live Photo formats) may be reported in status; they don’t stop the sync.
 - **Runtime paths** – Sockets, lock file, and crash log use the runtime base; empty env vars are ignored so the next option in the list is used.
 
