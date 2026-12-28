@@ -80,6 +80,22 @@ def _bootstrap_for_daemon(args, config_obj):
         raise ValueError("Unable to determine home directory")
 
 
+def is_systemd_service():
+    """Whether systemd started this very process as a service. INVOCATION_ID alone does not say so: desktop programs and
+    terminals of a systemd session have it too and hand it down. SYSTEMD_EXEC_PID (systemd 248 and newer) names the process
+    systemd started; without it, the parent has to be systemd."""
+    named = os.environ.get("SYSTEMD_EXEC_PID")
+    if named:
+        return named == str(os.getpid())
+    if not os.environ.get("INVOCATION_ID"):
+        return False
+    try:
+        with open(f"/proc/{os.getppid()}/comm") as f:
+            return f.read().strip() == "systemd"
+    except OSError:
+        return False
+
+
 def run_daemon_start(args, config_obj):
     """Bootstrap, lock, then run under DaemonContext. Never returns on success; returns 1 on failure."""
     try:
@@ -106,8 +122,7 @@ def run_daemon_start(args, config_obj):
         # one (whose parent is `systemd --user`). There we would fork away, the process systemd
         # tracks would exit 0, systemd would call the service dead and kill the real daemon -- and
         # since the exit was clean, Restart=on-failure wouldn't even bring it back.
-        # INVOCATION_ID is set by systemd for every unit it starts.
-        under_systemd = bool(os.environ.get("INVOCATION_ID"))
+        under_systemd = is_systemd_service()
         with daemon.DaemonContext(
             working_directory="/",
             umask=0o002,

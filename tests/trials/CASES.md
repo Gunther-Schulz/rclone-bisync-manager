@@ -91,3 +91,4 @@ What each one expects stands in its description in `trials.py`.
 | no-dates-waits, -newer-chosen-blind, -nothing-differs, -side-in-config, -first, dates-do-not-wait | a resync nobody asked for waits where the remote keeps no file times, and only there |
 | hidden-odd-name, odd-name-twins, odd-name-cut-off | names that are no UTF-8 |
 | everyday, conflict, deletions, resync, resync-here, resync-there, cut-off, away, each `-on-` sftp, webdav, s3, crypt, crypt-s3, crypt-webdav | the usual things over other storages; both sides are read through rclone |
+| start-in-session | the daemon started from the window and from a terminal with systemd's variables of a desktop session; the window's time limit and end |

@@ -656,6 +656,38 @@ def two_daemon_starts(w):
     w.expect(seen == [1] * 10, f"exactly one daemon each time (seen: {seen})")
 
 
+def window_starts(w, env, command=None):
+    """What the window does to start the daemon, with a short time limit; it stays past the limit, then ends."""
+    code = ("import time; from rclone_bisync_manager import tray_watch as t; t.START_TIMEOUT = 5\n"
+            + (f"t.daemon_command = lambda: {command!r}\n" if command else "")
+            + "print('  window: start says', repr(t.DaemonWatch().start())); time.sleep(4)")
+    print(subprocess.run(["/venv/bin/python3", "-c", code], env=env, capture_output=True, text=True).stdout.rstrip())
+
+
+@case
+def start_in_session(w):
+    """Started from the desktop, from a terminal, or at login: systemd's variables are there, but they mean the desktop."""
+    w.seed(); w.config()
+    for more in ({"INVOCATION_ID": "a" * 32, "SYSTEMD_EXEC_PID": "1"}, {"INVOCATION_ID": "a" * 32}):
+        env = {**{k: v for k, v in w.env.items() if k != "SYSTEMD_EXEC_PID"}, **more}
+        print("==", " ".join(more), "from the window"); window_starts(w, env)
+        w.expect(len(w.daemons()) == 1 and w.status(), "it outlives the time limit and the window"); w.ask()
+        w.expect(w.state()["sync"] == "COMPLETED", "it syncs")
+        if w.daemons(): w.stop()
+        print("==", " ".join(more), "from a terminal")
+        with open(f"{ROOT}/daemon.out", "a") as f:
+            p = subprocess.Popen(["rclone-bisync-manager", "daemon", "start"], env=env, stdout=f, stderr=f)
+            try: code = p.wait(20)
+            except subprocess.TimeoutExpired: code = "stays in the terminal"; p.terminate(); p.wait()
+        w.expect(code == 0, f"the command ends: {code}"); time.sleep(3)
+        if w.daemons(): w.stop()
+    print("== a daemon that stays in the foreground, from the window")
+    with open("/usr/local/bin/fore", "w") as f: f.write('#!/bin/sh\nexport INVOCATION_ID=a SYSTEMD_EXEC_PID=$$\nexec rclone-bisync-manager "$@"\n')
+    os.chmod("/usr/local/bin/fore", 0o755); window_starts(w, w.env, "/usr/local/bin/fore")
+    w.expect(len(w.daemons()) == 1 and w.status(), "the window does not kill it")
+    if w.daemons(): w.stop()
+
+
 @case
 def two_runtime_dirs(w):
     w.seed(); w.slow(); w.both_changed()

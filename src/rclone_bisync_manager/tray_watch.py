@@ -13,6 +13,9 @@ from rclone_bisync_manager.status_protocol import DaemonState, status_to_display
 
 MISSES = 3              # so many looks without an answer, and the daemon counts as not running
 START_TIMEOUT = 60
+# What systemd told this window, or the desktop session it was started from, about themselves. Not true for the daemon.
+OF_SYSTEMD = ("INVOCATION_ID", "SYSTEMD_EXEC_PID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES",
+              "WATCHDOG_PID", "WATCHDOG_USEC", "MAINPID")
 SHOW_SYNC = 2.0         # seconds that the icon shows a sync at least, however short it was
 
 
@@ -73,21 +76,22 @@ class DaemonWatch:
 
     def start(self):
         """Start the daemon; returns why it did not work, or None. The command ends as soon as the daemon is in
-        the background, or has failed."""
+        the background, or has failed. It is never killed: where it does not end, it may be the daemon itself."""
         self.starting = True
         problem = None
         try:
             command = [daemon_command(), "daemon", "start"] + (["--config", self.config] if self.config else [])
             # A file, not a pipe: the daemon keeps it as its output for good, also after the window has gone.
             with tempfile.TemporaryFile("w+", errors="replace") as said:
-                code = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=said, stderr=said,
-                                      timeout=START_TIMEOUT).returncode
-                if code != 0:
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=said, stderr=said, start_new_session=True,
+                                           env={k: v for k, v in os.environ.items() if k not in OF_SYSTEMD})
+                code = self._wait(process)
+                if code is None:
+                    problem = f"No result within {START_TIMEOUT} seconds. The start goes on; the window shows it when the daemon answers."
+                elif code != 0:
                     said.seek(0)
                     lines = list(dict.fromkeys(line for line in said.read().splitlines() if line.strip()))
                     problem = "\n".join(lines[-30:]) or f"Exit code {code}"
-        except subprocess.TimeoutExpired:
-            problem = f"No result within {START_TIMEOUT} seconds."
         except Exception as e:
             problem = str(e)
         self.look()
@@ -95,6 +99,18 @@ class DaemonWatch:
         if problem and self.status is None:
             self.start_error, self.known = problem, True
         return problem
+
+    def _wait(self, process):
+        """The exit code of the start command; 0 also when the daemon answers already; None when the time is up."""
+        end = time.monotonic() + START_TIMEOUT
+        while time.monotonic() < end:
+            try:
+                return process.wait(timeout=min(3, START_TIMEOUT))
+            except subprocess.TimeoutExpired:
+                self.look()
+                if self.status:
+                    return 0
+        return None
 
 
 def daemon_command():

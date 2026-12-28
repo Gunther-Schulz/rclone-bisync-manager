@@ -4,8 +4,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# Type=simple is correct because the daemon does NOT detach when systemd starts it (it detects
-# INVOCATION_ID). Previously it double-forked: under `systemctl --user` the parent is
+# Type=simple is correct because the daemon does NOT detach when systemd starts it (it compares
+# SYSTEMD_EXEC_PID with its own pid; a script around the command has to end in `exec`). Previously it double-forked: under `systemctl --user` the parent is
 # `systemd --user` rather than PID 1, so systemd saw the process it tracked exit 0, declared the
 # service dead, and killed the real daemon -- and because that exit was clean, Restart=on-failure
 # did not bring it back either.

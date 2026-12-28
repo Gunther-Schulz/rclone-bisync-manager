@@ -75,13 +75,44 @@ def test_a_start_that_fails_says_why_once(monkeypatch):
     monkeypatch.setattr(tray_watch, "daemon_command", lambda: "x")
     monkeypatch.setattr(tray_watch, "request_status", lambda **k: None)
 
-    def run(command, stdout, **k):
-        assert command == ["x", "daemon", "start", "--config", "/c"]
+    def popen(command, stdout, env, **k):
+        assert command == ["x", "daemon", "start", "--config", "/c"] and "INVOCATION_ID" not in env and "PATH" in env
         stdout.write("bad cron\nbad cron\n\nusing /c\n")
-        return SimpleNamespace(returncode=1)
-    monkeypatch.setattr(tray_watch.subprocess, "run", run)
+        return SimpleNamespace(wait=lambda timeout: 1)
+    monkeypatch.setenv("INVOCATION_ID", "of the desktop")
+    monkeypatch.setattr(tray_watch.subprocess, "Popen", popen)
     w = tray_watch.DaemonWatch("/c")
     assert w.start() == "bad cron\nusing /c" == w.start_error and w.state() == S.FAILED and not w.starting
+
+
+def test_a_start_without_an_end_is_not_killed(monkeypatch):
+    def wait(timeout):
+        raise tray_watch.subprocess.TimeoutExpired("x", timeout)
+    answers = [None, status()]
+    monkeypatch.setattr(tray_watch, "START_TIMEOUT", .2)
+    monkeypatch.setattr(tray_watch, "daemon_command", lambda: "x")
+    monkeypatch.setattr(tray_watch, "request_status", lambda **k: answers.pop(0) if answers else status())
+    monkeypatch.setattr(tray_watch.subprocess, "Popen", lambda *a, **k: SimpleNamespace(wait=wait))     # has no kill
+    assert tray_watch.DaemonWatch().start() is None and not answers
+    monkeypatch.setattr(tray_watch, "request_status", lambda **k: None)
+    assert "The start goes on" in tray_watch.DaemonWatch().start()
+
+
+@pytest.mark.parametrize("env, parent, service", [
+    ({}, "systemd", False), ({"INVOCATION_ID": "a"}, "gnome-shell", False), ({"INVOCATION_ID": "a"}, "systemd", True),
+    ({"INVOCATION_ID": "a", "SYSTEMD_EXEC_PID": "own"}, "fish", True), ({"INVOCATION_ID": "a", "SYSTEMD_EXEC_PID": "1"}, "systemd", False)])
+def test_what_counts_as_a_systemd_service(monkeypatch, tmp_path, env, parent, service):
+    import builtins
+    import os
+    from rclone_bisync_manager import commands
+    (tmp_path / "comm").write_text(parent + "\n")
+    for k in ("INVOCATION_ID", "SYSTEMD_EXEC_PID"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, str(os.getpid()) if v == "own" else v)
+    real = open
+    monkeypatch.setattr(builtins, "open", lambda p, *a, **k: real(tmp_path / "comm" if str(p).endswith("/comm") else p, *a, **k))
+    assert commands.is_systemd_service() is service
 
 
 def test_trouble_is_on_top_and_the_queue_has_an_order():

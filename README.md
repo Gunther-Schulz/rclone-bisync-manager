@@ -573,7 +573,8 @@ WantedBy=default.target
 ```
 
 > The `Type=simple` / `KillMode=mixed` combination matters. The daemon detects that systemd
-> started it and does not daemonize; without `Type=simple` the older unit double-forked, systemd
+> started it and does not daemonize (a script of your own around the command has to end in
+> `exec rclone-bisync-manager daemon start`); without `Type=simple` the older unit double-forked, systemd
 > saw the process it tracked exit 0, declared the service dead, and killed the real daemon —
 > and because the exit looked clean, `Restart=on-failure` did not bring it back. A copy of this
 > unit ships in `systemd/rclone-bisync-manager.service`.
