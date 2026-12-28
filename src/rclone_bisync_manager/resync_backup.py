@@ -14,6 +14,7 @@ import re
 import shutil
 import tempfile
 import unicodedata
+from collections import Counter
 
 from rclone_bisync_manager.config import is_filter
 from rclone_bisync_manager.exceptions import SyncError
@@ -97,11 +98,25 @@ def missing_from(names, others):
     return [n for n in names if _same_name(n) not in others]
 
 
+def hidden_here(remote_files, local_files, local_path):
+    """Names of files of the remote whose file here a filter may hide from rclone."""
+    names, seen = [], {}
+    for n in dict.fromkeys(missing_from(remote_files, local_files)):
+        names += _real_names(local_path, n, seen) if BAD_BYTE in n else [n]
+    # A mark can stand for several names: one that rclone shows here, and another one that is hidden behind it.
+    shown = Counter(n for n in local_files if BAD_BYTE in n)
+    for n in {n for n in remote_files if n in shown}:
+        real = _real_names(local_path, n, seen)
+        if len(real) > shown[n]:
+            names += real
+    return list(dict.fromkeys(names))
+
+
 def save_hidden_local(names, local_path, folder):
     """Copy local files that a filter hides from rclone while the remote's file of that name is visible.
     A resync takes them for missing and writes over them, without its own backup."""
     saved = []
-    for name in (real for n in names for real in (_real_names(local_path, n) if BAD_BYTE in n else [n])):
+    for name in names:
         local, copy = os.path.join(local_path, name), os.path.join(folder, name)
         if os.path.isfile(local) and not os.path.islink(local):
             os.makedirs(os.path.dirname(copy), exist_ok=True)
@@ -121,15 +136,20 @@ def as_listed(name):
     return out
 
 
-def _real_names(local_path, listed):
-    """The files here that `listed`, a name with marks in it, can stand for: more than one where only odd bytes differ."""
+def _real_names(local_path, listed, seen):
+    """The files here that `listed`, a name with marks in it, can stand for: more than one where only odd bytes differ.
+    `seen` keeps the folders that were read."""
     found = [""]
     for part in listed.split("/"):
         step = []
         for folder in found:
             here = os.path.join(local_path, folder)
-            if os.path.isdir(here):         # one that cannot be read raises: nothing is replaced unseen
-                step += [os.path.join(folder, n) for n in os.listdir(here) if n == part or as_listed(n) == part]
+            if here not in seen:
+                seen[here] = {}
+                if os.path.isdir(here):         # one that cannot be read raises: nothing is replaced unseen
+                    for n in os.listdir(here):
+                        seen[here].setdefault(as_listed(n), []).append(n)
+            step += [os.path.join(folder, n) for n in seen[here].get(part, ())]
         found = step
     return found
 
@@ -138,7 +158,7 @@ def drop_unneeded(names, local_path, folder):
     """Remove the copies of save_hidden_local whose file is still in place."""
     for name in names:
         local, copy = os.path.join(local_path, name), os.path.join(folder, name)
-        if os.path.isfile(local) and filecmp.cmp(local, copy, shallow=False):
+        if os.path.isfile(local) and os.path.isfile(copy) and filecmp.cmp(local, copy, shallow=False):
             os.unlink(copy)
 
 

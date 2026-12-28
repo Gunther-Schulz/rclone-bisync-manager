@@ -36,7 +36,8 @@ class SyncState:
     def chosen(self, job_key, remote_path, local_path):
         """That mode, if it was chosen for these two folders."""
         mode, *pair = self.resync_choices.get(job_key) or [None]
-        return mode if pair == [remote_path, local_path] else None
+        # Without folders: written by an older version. It counts for those the job has at the update.
+        return mode if pair in ([], [remote_path, local_path]) else None
 
     def update_job_state(self, job_key, sync_status=None, resync_status=None, last_sync=None, next_run=None):
         if sync_status is not None:
@@ -95,7 +96,8 @@ class SyncStateStore:
                     self.sync_state.filter_fingerprints = state.get("filter_fingerprints", {})
                     self.sync_state.had_files = state.get("had_files", {})
                     self.sync_state.resync_reasons = state.get("resync_reasons", {})
-                    self.sync_state.resync_choices = state.get("resync_choices", {})
+                    self.sync_state.resync_choices = state["resync_choices"] if "resync_choices" in state else {
+                        k: [mode] for k, mode in state.get("resync_modes", {}).items()}
             except (json.JSONDecodeError, UnicodeDecodeError):
                 log_error("Error decoding sync_state.json. Initializing with empty state.")
                 self._initialize_empty_sync_state()
@@ -133,6 +135,7 @@ class SyncStateStore:
                     "had_files": self.sync_state.had_files,
                     "resync_reasons": self.sync_state.resync_reasons,
                     "resync_choices": self.sync_state.resync_choices,
+                    "resync_modes": {k: c[0] for k, c in self.sync_state.resync_choices.items()},     # for a way back,
                 }, f)
             os.replace(tmp_file, state_file)
         except OSError:

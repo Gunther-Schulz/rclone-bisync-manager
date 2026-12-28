@@ -534,6 +534,7 @@ def preview_job(key, resync=False):
                                                           lambda args: run_quietly(args, 30), RESYNC_DEFAULT_MODE)
                 except Exception as e:
                     answer["plan_problem"] = str(e)
+                    answer["no_dates"] = resync_plan.keeps_dates(answer["remote"], options, run_quietly) is False
             empty, found = look(key, config, plan if resync else None)
         except Exception as e:
             found = str(e)

@@ -19,7 +19,7 @@ from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
 from rclone_bisync_manager.resync_backup import (
-    copy_down, drop_unneeded, files_in, list_files, missing_from, on_both_sides, option_args,
+    copy_down, drop_unneeded, files_in, hidden_here, list_files, missing_from, on_both_sides, option_args,
     printable, save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
@@ -748,6 +748,12 @@ def resync(key, remote_path, local_path, context):
     return sync_result, result.returncode
 
 
+def cannot_look(key, error):
+    msg = f"Not started, nothing was changed: {error}. The next run tries again."
+    tell_once(key, f"Resync of {key}: waiting", msg)
+    raise SyncError(msg)
+
+
 def wait_for_a_choice(key, remote_path, local_path, context):
     """A resync nobody asked for does not start where files differ and the remote keeps no file times: rclone would let
     the remote's version win, newer or not. Raises then. Jobs whose remote keeps file times are not concerned."""
@@ -765,6 +771,11 @@ def wait_for_a_choice(key, remote_path, local_path, context):
         return
     try:
         here, there = list_files(local_path, options, run), list_files(remote_path, options, run)
+    except SyncError as e:
+        if _shutting_down():
+            raise
+        cannot_look(key, e)
+    try:
         if not here or not there:
             return      # nothing can differ; whether a side is missing is looked at next
         plan = resync_plan.make(remote_path, local_path, options, here, there, run, RESYNC_DEFAULT_MODE)
@@ -775,7 +786,7 @@ def wait_for_a_choice(key, remote_path, local_path, context):
         if dates is None or _shutting_down():
             if _shutting_down():
                 raise
-            return      # the remote cannot be reached, most likely: the next step says so
+            return
         differ = f"files may differ on the two sides (which ones could not be looked up: {e})"
     msg = (f"Not started, nothing was changed: {differ}, and the remote keeps no file times, so nobody can tell which version is "
            f"newer. The resync {CHOICE}: choose the side in the window of the tray program. Or set `resync_mode: path2` (this "
@@ -797,9 +808,7 @@ def keep_versions(key, remote_path, local_path, context, stamp):
         remote_files = list_files(remote_path, options, run)
         local_files = list_files(local_path, options, run)
     except SyncError as e:
-        msg = f"Not started, nothing was changed: {e}. The next run tries again."
-        tell_once(key, f"Resync of {key}: waiting", msg)
-        raise SyncError(msg)
+        cannot_look(key, e)
     if bool(remote_files) != bool(local_files) and _must_have_files(key, "local" if remote_files else "remote", context):
         refuse_missing_side(key, local_path if remote_files else remote_path)
 
@@ -815,7 +824,7 @@ def keep_versions(key, remote_path, local_path, context, stamp):
             raise SyncError("every local folder for them lies inside a synced folder or cannot be written to")
         copy_down(remote_path, local_path, names, options,
                   folder, os.path.join(root or "", f"{stamp}-remote-earlier"), run)
-        hidden = save_hidden_local(missing_from(remote_files, local_files), local_path, str(local_backup))
+        hidden = save_hidden_local(hidden_here(remote_files, local_files, local_path), local_path, str(local_backup))
     except (SyncError, OSError) as e:
         msg = (f"Not started, nothing was changed: the versions it may replace have to be saved first, "
                f"and that failed ({e}). The next run tries again.")
@@ -846,6 +855,22 @@ def _brought_back(context):
             f"One that had been deleted or renamed since the last sync is back under its old name; the Log page names them.")
 
 
+def put_away_earlier(root):
+    """What copy_down moved aside, of this resync and of those cut off before it could be told: renamed, so that it is
+    told once. Returns the folders."""
+    told = []
+    for name in sorted(os.listdir(root)) if root and os.path.isdir(root) else ():
+        folder = os.path.join(root, name)
+        if name.endswith("-remote-earlier") and files_in(folder):
+            final = folder[:-len("earlier")] + "cut-off"
+            try:
+                os.rename(folder, final)
+            except OSError:
+                final = folder
+            told.append(final)
+    return told
+
+
 def report_resync(key, local_path, context, sync_result, copies, stamp, reason=None, first=False):
     """Tell the user which files a resync replaced, on both sides, and where the old versions are."""
     parts = [reason] if sync_result != "COMPLETED" else []
@@ -870,15 +895,15 @@ def report_resync(key, local_path, context, sync_result, copies, stamp, reason=N
         parts.append(f"The remote's versions of files that differ are kept in {copies}.")
     elif _configured(context, "backup_dir1") is not None:
         parts.append(f"Replaced remote files, if any, were moved to {_configured(context, 'backup_dir1')}.")
-    earlier = os.path.join(os.path.dirname(copies), f"{stamp}-remote-earlier") if copies else None
-    if earlier and os.path.isdir(earlier):
-        parts.append(f"An earlier resync was cut off; versions of the remote that it had saved are in {earlier}: "
-                     + _some(files_in(earlier)))
+    earlier = put_away_earlier(backup_folder(key, local_path, context)) if sync_result == "COMPLETED" else []
+    for folder in earlier:
+        parts.append(f"An earlier resync was cut off; versions of the remote that it had saved are in {folder}: "
+                     + _some(files_in(folder)))
     title, body = f"Resync of {key}: {sync_result}", " ".join(parts)
     recorder = getattr(context, "recorder", None)
     if recorder is not None and getattr(recorder, "resync", None):
         remote_kept = os.path.join(root_of_copies, f"{stamp}-remote") if (root_of_copies := os.path.dirname(copies or "")) else None
-        recorder.resync["kept"] = [p for p in (backup if replaced else None, remote_kept, earlier) if p and os.path.isdir(p)]
+        recorder.resync["kept"] = [p for p in (backup if replaced else None, remote_kept, *earlier) if p and os.path.isdir(p)]
     if sync_result == "COMPLETED":
         body = " ".join([f"Both sides are the same now. {_brought_back(context)}",
                          body or "No file was replaced."])

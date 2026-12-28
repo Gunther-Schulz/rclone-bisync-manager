@@ -173,7 +173,38 @@ def test_a_hidden_file_with_an_old_encoding_is_saved_too(tmp_path):
         (here / name).write_text(str(i))
     listed = resync_backup.as_listed(odd[0])
     assert listed == "Pl\ufffdne\ufffd\ufffd/gr\ufffdn.txt"
-    assert sorted(resync_backup.save_hidden_local([listed, "not here\ufffd"], str(here), str(folder))) == sorted(odd)
+    names = resync_backup.hidden_here([listed, listed, "not here\ufffd"], [], str(here))      # two of the remote look the same
+    assert sorted(resync_backup.save_hidden_local(names, str(here), str(folder))) == sorted(odd)
+    assert sorted(resync_backup.hidden_here([listed], [listed], str(here))) == sorted(odd)     # one is shown, one hidden
+    assert not resync_backup.hidden_here([listed], [listed] * 2, str(here))
     assert resync_backup.files_in(folder) == sorted(odd)
     resync_backup.drop_unneeded(odd, str(here), str(folder))
     assert not resync_backup.files_in(folder)
+
+
+def test_a_choice_of_the_version_before(tmp_path):
+    (tmp_path / "sync_state.json").write_text(json.dumps({"sync_status": {}, "resync_status": {}, "resync_modes": {"j": "path2"}}))
+    store = SyncStateStore(str(tmp_path))
+    store.load()
+    assert store.sync_state.chosen("j", "r:j", "/b/j") == "path2"
+    store.sync_state.resync_choices["j"] = ["path1", "r:j", "/b/j"]
+    store.save()
+    assert json.loads((tmp_path / "sync_state.json").read_text())["resync_modes"] == {"j": "path1"}
+    store.load()
+    assert store.sync_state.chosen("j", "r:j", "/b/j") == "path1" and store.sync_state.chosen("j", "r:k", "/b/j") is None
+
+
+def test_a_remote_that_cannot_be_listed_is_not_a_choice(monkeypatch):
+    w = Waits(monkeypatch)
+    monkeypatch.setattr(sync, "list_files", lambda *a: (_ for _ in ()).throw(SyncError("could not list r:j")))
+    with pytest.raises(SyncError) as e:
+        w.run()
+    assert "The next run tries again" in str(e.value) and kind_of(str(e.value)) == "other"
+
+
+def test_what_was_moved_aside_is_told_once(tmp_path):
+    (tmp_path / "1-remote-earlier").mkdir()
+    (tmp_path / "2-remote-earlier").mkdir()
+    (tmp_path / "1-remote-earlier" / "a").write_text("a")
+    assert sync.put_away_earlier(str(tmp_path)) == [str(tmp_path / "1-remote-cut-off")]
+    assert sync.put_away_earlier(str(tmp_path)) == [] == sync.put_away_earlier(None)

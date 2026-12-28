@@ -1127,6 +1127,18 @@ def hidden_odd_name(w):
 
 
 @case
+def odd_name_twins(w):
+    """Names that differ in the odd byte only look the same in rclone's list: hidden, shown, and on the remote."""
+    name = lambda b: os.fsdecode(b"B" + b + b"r.txt")
+    w.cfg["rclone_options"]["max_size"] = "1k"; w.seed()
+    w.want("r.txt hidden here", w.put(w.local, name(b"\xe4"), "big one here", 100, 3000)); w.put(w.local, name(b"\xfc"), "shown here", 100)
+    w.want("r.txt third", w.put(w.local, name(b"\xf6"), "big third", 100, 3000))
+    w.put(w.remote, name(b"\xe4"), "small one there", 200); w.put(w.remote, name(b"\xdf"), "another there", 200)
+    w.sync("--resync", "job"); w.sync()
+    w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "and goes on")
+
+
+@case
 def choice_other_folder(w):
     """A side was chosen, the resync failed, the job points elsewhere now: the choice is not for that folder."""
     w.seed(); w.put(w.local, "f01", "f01 older here", 200); w.put(w.remote, "f01", "f01 newer there!", 300)
@@ -1150,7 +1162,7 @@ def odd_name_cut_off(w):
     p = f"{w.env['XDG_CACHE_HOME']}/rclone-bisync-manager/sync_state.json"; s = json.load(open(p))
     s["resync_status"]["job"] = "IN_PROGRESS"; json.dump(s, open(p, "w"))
     w.sync()
-    w.expect("remote-earlier" in w.read(f"{ROOT}/notify.log"), "the user is told where it is")
+    w.expect("remote-cut-off" in w.read(f"{ROOT}/notify.log"), "the user is told where it is")
 
 
 @case
@@ -1172,9 +1184,13 @@ class Far:
         dav = f"type = webdav\nurl = http://127.0.0.1:2022\nvendor = other\nuser = u\npass = {secret}\n"
         crypt = f"type = crypt\npassword = {secret}\nremote = "
         w.rclone_conf = {"s3": f"[r]\n{s3}", "crypt": f"[p]\ntype = alias\nremote = {w.remote_root}\n[r]\n{crypt}p:\n",
-                         "crypt-s3": f"[p]\n{s3}[r]\n{crypt}p:bucket\n", "crypt-webdav": f"[p]\n{dav}[r]\n{crypt}p:\n"}[kind]
-        self.dates = kind != "crypt-webdav"
-        if not self.dates:
+                         "crypt-s3": f"[p]\n{s3}[r]\n{crypt}p:bucket\n", "crypt-webdav": f"[p]\n{dav}[r]\n{crypt}p:\n",
+                         "webdav": f"[r]\n{dav}",
+                         "sftp": f"[r]\ntype = sftp\nhost = 127.0.0.1\nport = 2022\nuser = u\npass = {secret}\n"}[kind]
+        self.dates = "webdav" not in kind
+        if kind == "webdav":
+            w.cfg["rclone_options"].update(compare="size,checksum", download_hash=None)
+        elif not self.dates:
             w.cfg["rclone_options"].update(compare="size")      # crypt has no checksums
         self.up()
         w.config()
@@ -1183,7 +1199,8 @@ class Far:
     def up(self):
         if self.kind != "crypt":
             os.makedirs(f"{self.w.remote_root}/bucket", exist_ok=True)
-            how = ["s3", "--auth-key", "accesskey1234567,secretkey12345678"] if "s3" in self.kind else ["webdav", "--user", "u", "--pass", "p"]
+            how = ["s3", "--auth-key", "accesskey1234567,secretkey12345678"] if "s3" in self.kind else [
+                "sftp" if self.kind == "sftp" else "webdav", "--user", "u", "--pass", "p"]
             subprocess.Popen(["rclone", "serve", *how, self.w.remote_root, "--addr", "127.0.0.1:2022"], env=self.w.env,
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(1.5)
@@ -1191,13 +1208,13 @@ class Far:
     def away(self):
         # Not by stopping the server: `rclone serve s3` remembers the parts of a second only while it runs.
         if self.kind != "crypt":
-            self.w.rclone_conf = self.w.rclone_conf.replace(":2022", ":2023")
+            self.w.rclone_conf = self.w.rclone_conf.replace("2022", "2023")
         else:
             os.rename(self.w.remote_root, f"{ROOT}/unmounted"); os.makedirs(self.w.remote_root)
 
     def back(self):
         if self.kind != "crypt":
-            self.w.rclone_conf = self.w.rclone_conf.replace(":2023", ":2022"); self.w.config()
+            self.w.rclone_conf = self.w.rclone_conf.replace("2023", "2022"); self.w.config()
         else:
             shutil.rmtree(self.w.remote_root); os.rename(f"{ROOT}/unmounted", self.w.remote_root)
 
@@ -1341,7 +1358,7 @@ def store_away(w, kind):
 
 
 for _f in (store_everyday, store_conflict, store_deletions, store_resync, store_resync_here, store_resync_there, store_cut_off, store_away):
-    for _kind in ("s3", "crypt", "crypt-s3", "crypt-webdav"):
+    for _kind in ("sftp", "webdav", "s3", "crypt", "crypt-s3", "crypt-webdav"):
         CASES[f"{_f.__name__[6:].replace('_', '-')}-on-{_kind}"] = lambda w, f=_f, k=_kind: f(w, k)
 
 

@@ -417,7 +417,17 @@ def resync_question(key, p, purpose="resync"):
     request = {"resync": True, "looked": p.get("look")}
     if not plan:
         lines += [*_no_plan(p), f"Nothing is deleted. A version that is replaced is kept in {p['backup']}."]
-        return Question(title, "\n\n".join(lines), yes, names=_names(p), request=request)
+        q = Question(title, "", yes, names=_names(p), request=request)
+        # Which files differ is not known, so nothing says that a choice is needless.
+        mode, wins = str(p.get("resync_mode")), f"the version on {remote}"
+        q.choices = [(m, text, q.names) for m, text in ([(mode, _BY[mode])] if mode in _BY and not p.get("no_dates") else [])
+                     + [("path2", "the version on this computer"), ("path1", wins)]]
+        q.ask = "Where a file differs, keep:"
+        q.chosen = p.get("chosen") or (None if p.get("no_dates") and mode in ("newer", "older") else mode)
+        if q.chosen not in [m for m, _, _ in q.choices]:
+            q.chosen = None
+        q.text = "\n\n".join(lines)
+        return q
     lines.append("What it does: it compares both sides as they are now. Nothing is deleted.\n" + "\n".join(_count_lines(p, plan)))
     if plan["to_local_count"] or plan["to_remote_count"]:
         if p.get("problem"):

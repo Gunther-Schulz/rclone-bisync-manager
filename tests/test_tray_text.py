@@ -208,3 +208,10 @@ def test_a_resync_that_waits_for_a_choice():
     for why in ("filters", None):
         v = view({"kind": "choice", "type": "Resync", "message": "x"}, resync_status="FAILED", resync_reason=why)
         assert v.state == "wait" and v.actions == [("resync", "Show the files and choose…")] and "until you choose" in v.text
+
+
+def test_the_sides_can_be_chosen_without_a_plan():
+    q = t.resync_question("photos", {**P, "plan_problem": "x", "no_dates": True})
+    assert q.chosen is None and [c[0] for c in q.choices] == ["path2", "path1"]
+    q = t.resync_question("photos", {**P, "plan_problem": "x"})
+    assert q.chosen == "newer" and len(q.choices) == 3
