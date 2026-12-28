@@ -35,7 +35,7 @@ LOCAL = "local"
 REMOTE = "remote"
 JOB_ERROR = "error"            # {kind, side, message, timestamp} of the last failure, or None
 RESYNC_REASON = "resync_reason"    # why a resync is owed (tray_text.WHY), None: none is owed, or the first sync
-KEPT_TWICE = "kept_twice"      # names of files that lie there in two versions, since both sides had changed them
+KEPT_TWICE = "kept_twice"      # files that lie there in two versions, since both sides had changed them (runs.kept_twice)
 BACKUPS = "backups"            # folder of the versions that resyncs replaced, once there is one
 
 # Error response keys

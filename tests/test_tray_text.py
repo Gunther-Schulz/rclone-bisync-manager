@@ -181,8 +181,11 @@ def test_an_owed_resync_is_no_failure():
 
 
 def test_two_versions_are_shown_on_the_card():
-    v = view(kept_twice=["a.txt.conflict1", "a.txt.conflict2"])
+    v = view(kept_twice=[["a.txt.conflict1", "a.txt.conflict2"]])
     assert v.state == "ok" and "1 file is there in two versions" in v.title and ("folder", "Open folder") in v.actions
+    assert "conflict1 and a.txt.conflict2: give the one you want its old name back" in v.text
+    v = view(kept_twice=[["a.conflict1"], ["a.conflict2"]])
+    assert "2 files are there" in v.title and "One version kept the name" in v.text and "old name back" not in v.text
 
 
 def test_what_a_resync_by_itself_keeps():

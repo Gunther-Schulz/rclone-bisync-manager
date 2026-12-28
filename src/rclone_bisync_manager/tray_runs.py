@@ -147,7 +147,7 @@ def changes(run):
     if pairs:
         lines += [f"{tray_text.files(len(pairs))} changed on both sides since the last sync. Both versions are kept, on "
                   f"both sides:",
-                  *(f"    {name}   (the version of {place(run, side)})" for pair in pairs for name, side in sorted(pair)), ""]
+                  *(f"    {name}   (the version of {place(run, side)}{'; the other one kept the old name' if len(pair) == 1 else ''})" for pair in pairs for name, side in sorted(pair)), ""]
     for (what, side), n in sorted(_numbers(run).items(), key=lambda x: order.index(x[0][0])):
         if what == "conflict" and pairs:
             continue

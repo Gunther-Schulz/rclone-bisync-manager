@@ -211,23 +211,25 @@ def keep(run):
             os.unlink(f)
 
 
-_TWICE = {}      # folder of a job: (its kept runs, the names of conflict copies in them)
+_TWICE = {}      # folder of a job: (its kept runs, the conflict copies in them, one tuple per file)
 
 
 def kept_twice(key, local):
-    """Files that lie in two versions in the job's folder, by the kept runs: both sides had changed them. A pair is
-    settled once one of the two is gone."""
+    """Files that lie in two versions in the job's folder, by the kept runs: both sides had changed them. One list
+    per file: both names, or only the loser's where the winner kept the old name (conflict_loser). Settled once
+    one of them is gone."""
     place = folder(key)
     now = files(place)
     if _TWICE.get(place, (None,))[0] != now:
-        pairs = {}
+        found = set()
         for path in now:
+            pairs = {}
             for what, _, name in (read(path) or {}).get("changes") or ():
                 if what == "conflict":
                     pairs.setdefault(re.sub(r"\d+$", "", name), set()).add(name)
-        _TWICE[place] = (now, pairs)
-    here = {base: sorted(n for n in names if os.path.lexists(os.path.join(local, n))) for base, names in _TWICE[place][1].items()}
-    return sorted(n for base, names in here.items() for n in names if len(names) == len(_TWICE[place][1][base]))
+            found |= {tuple(sorted(names)) for names in pairs.values()}
+        _TWICE[place] = (now, sorted(found))
+    return [list(names) for names in _TWICE[place][1] if all(os.path.lexists(os.path.join(local, n)) for n in names)]
 
 
 # -- while a job runs

@@ -136,11 +136,17 @@ def job_view(key, job, status, now=None):
             view.title = view.short = "Its first sync or a resync was cut off"
             view.text = "The next run does it again."
     if twice and view.state == "ok":
-        n = len({re.sub(r"\d+$", "", x) for x in twice})
+        n = len(twice)
         view.title = f"In sync. {files(n)} {'is' if n == 1 else 'are'} there in two versions"
-        view.text = (f"Both sides had changed {'it' if n == 1 else 'them'}, so both versions were kept: {', '.join(twice[:4])}"
-                     f"{' …' if len(twice) > 4 else ''}. Give the one you want its old name back and "
-                     f"delete the other. The Log page says which one is from where.")
+        both, one = [x for x in twice if len(x) > 1], [x[0] for x in twice if len(x) == 1]
+        some = lambda names: ", ".join(names[:4]) + (" …" if len(names) > 4 else "")
+        view.text = f"Both sides had changed {'it' if n == 1 else 'them'}, so both versions were kept. "
+        if both:
+            view.text += (f"{some([' and '.join(x) for x in both])}: give the one you want its old name back and delete the other. ")
+        if one:
+            view.text += (f"One version kept the name, the other lies beside it: {some(one)}. Delete "
+                          f"{'that' if len(one) == 1 else 'those'} once you have looked. ")
+        view.text += "The Log page says which one is from where."
         view.actions.append(("folder", "Open folder"))
     if status.get(sp.CURRENTLY_SYNCING) == key:
         view.state, view.title, view.short = "run", "Syncing" + _since(status.get(sp.SYNC_STARTED), now), "syncing"

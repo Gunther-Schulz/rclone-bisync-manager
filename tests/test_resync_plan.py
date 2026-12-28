@@ -100,6 +100,16 @@ def test_a_file_in_two_versions_until_one_is_gone(tmp_path):
                "named": True, "local": "", "remote": "", "changes": [["conflict", "local", "a.conflict2"], ["conflict", "remote", "a.conflict1"]]})
     for n in "12":
         (tmp_path / f"a.conflict{n}").write_text(n)
-    assert runs.kept_twice("j", str(tmp_path)) == ["a.conflict1", "a.conflict2"]
+    assert runs.kept_twice("j", str(tmp_path)) == [["a.conflict1", "a.conflict2"]]
     (tmp_path / "a.conflict1").rename(tmp_path / "a")
     assert runs.kept_twice("j", str(tmp_path)) == []
+
+
+def test_the_loser_beside_the_file_and_the_same_again_later(tmp_path):
+    for n, at in (("1", "2026-12-26T22:00:00"), ("2", "2026-12-27T22:00:00")):
+        runs.keep({"job": "j", "kind": "sync", "started": at, "ended": at, "result": "ok", "error": None, "count": 1, "words": "",
+                   "named": True, "local": "", "remote": "", "changes": [["conflict", "local", f"a.conflict{n}"]]})
+        (tmp_path / f"a.conflict{n}").write_text(n)
+    assert runs.kept_twice("j", str(tmp_path)) == [["a.conflict1"], ["a.conflict2"]]
+    (tmp_path / "a.conflict1").unlink()
+    assert runs.kept_twice("j", str(tmp_path)) == [["a.conflict2"]]
