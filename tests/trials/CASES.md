@@ -93,3 +93,4 @@ What each one expects stands in its description in `trials.py`.
 | everyday, conflict, deletions, resync, resync-here, resync-there, cut-off, away, each `-on-` sftp, webdav, s3, crypt, crypt-s3, crypt-webdav | the usual things over other storages; both sides are read through rclone |
 | start-in-session | the daemon started from the window and from a terminal with systemd's variables of a desktop session; the window's time limit and end |
 | lock-of-a-dead-run, lock-of-a-live-run, lock-of-nobody-knows-whom | rclone's lock file after a run was cut off: cleared by itself, waited for, or left until the user says so |
+| window-state-disk-full, window-all-changed, window-too-many-gone, window-server-away, window-login-refused | what the window says when something is wrong, whether there is a way out without a terminal, and whether it is well again afterwards |

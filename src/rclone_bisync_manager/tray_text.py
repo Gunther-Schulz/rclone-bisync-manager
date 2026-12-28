@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from rclone_bisync_manager import status_protocol as sp
-from rclone_bisync_manager.reasons import gone
+from rclone_bisync_manager.reasons import PASSING, gone
 
 # A state is told by symbol, icon and word; colour only comes on top.
 SYMBOLS = {"bad": "✖", "wait": "⚠", "run": "⟳", "queue": "…", "new": "○", "ok": "✓"}
@@ -19,6 +19,13 @@ _KINDS = {      # kind: (state, title in the window, short title in the menu)
     "rules": ("wait", "Waiting: the exclusion file is missing", "exclusion file missing"),
     "old_rclone": ("bad", "Stopped: rclone is too old", "rclone is too old"),
     "choice": ("wait", "Waiting: choose which version stays", "waits for your choice"),
+    "all_changed": ("bad", "Stopped: every file was changed", "every file was changed"),
+    "record": ("bad", "Stopped: rclone's record is damaged", "needs a resync"),
+    "full": ("bad", "Failed: a disk is full", "a disk is full"),
+    "login": ("bad", "Failed: the login is refused", "login refused"),
+    "password": ("bad", "Failed: rclone's config is encrypted", "rclone's config is encrypted"),
+    "network": ("bad", "Failed: the other side cannot be reached", "not reachable"),
+    "server": ("bad", "Failed: the other side has a problem", "the other side has a problem"),
     "other": ("bad", "Failed", "failed"),
 }
 
@@ -70,6 +77,10 @@ def _since(iso, now):
     return "" if s < 60 else f" for {s // 60} min" if s < 3600 else f" for {s // 3600} h {s % 3600 // 60} min"
 
 
+def _said(error):
+    return re.sub(r"^(?:stopped\. |Sync failed for job '.*?': |Not started, nothing was changed: )+", "", (error or {}).get("message") or "")
+
+
 def job_view(key, job, status, now=None):
     now = now or datetime.now()
     good, tried, following = (when(job.get(k), now) for k in (sp.LAST_GOOD, sp.LAST_SYNC, sp.NEXT_RUN))
@@ -83,16 +94,17 @@ def job_view(key, job, status, now=None):
                [("run", "Sync now")], job.get(sp.LOCAL) or "", job.get(sp.BACKUPS) or "",
                job.get(sp.REMOTE) or "")
     why, twice = job.get(sp.RESYNC_REASON), job.get(sp.KEPT_TWICE) or []
-    if why and (not error or (error.get("kind", "other") == "other" and error.get("type") != "Resync")):
+    if why and (not error or (error.get("kind", "other") in PASSING and error.get("type") != "Resync")):
         view.state, view.title, view.short = "wait", "Needs a resync", "needs a resync"
-        view.text = (f"{WHY[why]} The next run{f' ({following})' if following else ''} does the resync by itself, "
+        cause = f"{_said(error)}\n" if error and error.get("kind", "other") != "other" else ""
+        view.text = (f"{cause}{WHY[why]} The next run{f' ({following})' if following else ''} does the resync by itself, "
                      f"without asking: deleted files come back, and where a file differs one version replaces the other (it is kept in "
                      f"a backup; if no dates tell which one is newer, the job waits for you). Look at it before, and choose:")
         view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
         view.actions = [("resync", "Show what it does…")]
     elif error or failed:
         kind, message = (error or {}).get("kind", "other"), (error or {}).get("message", "")
-        view.text = message or "The log says more."
+        view.text = _said(error) or "The log says more."
         view.when = ", ".join(x for x in (f"failed {when((error or {}).get('timestamp'), now) or tried}",
                                           f"last good run {good}" if good else
                                           "no good run yet" if job.get(sp.RESYNC_STATUS, "NONE") == "NONE" else "", plan) if x)
@@ -115,7 +127,15 @@ def job_view(key, job, status, now=None):
                 view.actions.append(("fill", f"Fill it from {source if len(source) < 30 else source.split(':')[0]}…"))
         else:
             view.state, view.title, view.short = _KINDS.get(kind, _KINDS["other"])
-            if why and kind == "other":
+            if why and kind in PASSING:
+                view.text = f"A resync is needed and was tried. {view.text}"
+            if kind in ("all_changed", "record"):
+                view.actions.insert(0, ("resync", "Show what a resync would do…"))
+                if kind == "all_changed":
+                    view.text = (f"Every file on one side was changed since the last sync, or got another date. Was that you, or a tool or the "
+                                 f"server? rclone stops then, in case a wrong folder is there. Nothing was changed. A resync takes the new "
+                                 f"versions over: look at it first, and choose which version stays.")
+            elif why and kind in PASSING:
                 view.actions.append(("resync", "Show what the resync does…"))
             if kind == "choice":
                 view.text = (f"{WHY[why] + ' ' if why else ''}Files differ on the two sides, and {job.get(sp.REMOTE)} keeps no dates of "

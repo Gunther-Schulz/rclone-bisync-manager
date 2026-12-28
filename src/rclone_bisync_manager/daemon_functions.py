@@ -19,7 +19,7 @@ from rclone_bisync_manager import locks, resync_plan
 from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.preview import NAMES, look, missing_drive, mounted_at, run_quietly
 from rclone_bisync_manager.sync import (
-    RESYNC_DEFAULT_MODE, SAID, backup_folder, perform_sync_operations, tell_failure, tell_once,
+    RESYNC_DEFAULT_MODE, SAID, backup_folder, in_words, perform_sync_operations, record_failure, tell_failure, tell_once,
 )
 from rclone_bisync_manager.sync_context import build_sync_context
 from rclone_bisync_manager.config import options_for, signal_handler
@@ -37,6 +37,7 @@ from rclone_bisync_manager.daemon_client import request_stop, request_status
 import threading
 from datetime import datetime, timedelta
 import fcntl
+from types import SimpleNamespace
 from croniter import croniter
 
 # Injected by run_daemon_start before DaemonContext; used by daemon_main and helpers.
@@ -282,6 +283,7 @@ def process_sync_queue():
             log_message(f"Skipping queued job '{key}': no longer in config.")
         elif key is not None and key in _daemon_config._config.sync_jobs and not state.shutting_down:
             SAID.discard(key)
+            ctx = None
             try:
                 # A reload sets the new config a moment before it marks the owed resyncs.
                 handle_filter_changes()
@@ -300,6 +302,9 @@ def process_sync_queue():
             except Exception as e:
                 log_error(f"Sync failed for job '{key}': {e}\n{traceback.format_exc()}")
                 tell_failure(key, e)
+                if ctx is None:         # not even begun, by a full disk for example: else the window goes on saying "In sync"
+                    record_failure(key, SimpleNamespace(state_store=None, dry_run=False, job=_daemon_config._config.sync_jobs[key],
+                                                        local_base_path=str(_daemon_config._config.local_base_path)), in_words(e))
                 # Continue processing other jobs instead of stopping
         if key is not None:
             with state.sync_lock:

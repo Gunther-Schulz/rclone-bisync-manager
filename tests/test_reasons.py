@@ -45,3 +45,22 @@ def test_kinds_of_a_run_that_did_not_start(tmp_path, monkeypatch):
     assert kind_of(str(e.value)) == "marker"
     assert kind_of("rclone v1.60 (/usr/bin/rclone) is too old: version 1.66 or newer") == "old_rclone"
     assert kind_of("anything") == "other"
+
+
+@pytest.mark.parametrize("said, kind", [
+    ('CRITICAL: Failed to create file system for "r:data": NewFs: couldn\'t connect SSH: dial tcp 127.0.0.1:2022: connect: connection refused', "network"),
+    ('CRITICAL: Failed to create file system for "r:data": read metadata failed: 401 Unauthorized: 401 Unauthorized', "login"),
+    ("ERROR : couldn't fetch token: invalid_grant: maybe token expired? - try refreshing", "login"),
+    ("ERROR : big: Failed to copy: write /small/job/big.partial: no space left on device\nERROR : Bisync aborted.", "full"),
+    ("NOTICE: Failed to bisync: all files were changed", "all_changed"),
+    ("ERROR : Empty prior Path1 listing. Cannot sync to an empty directory: x", "record"),
+    ("ERROR : Bisync critical error: 503 Service Unavailable\nERROR : Bisync aborted. Error is retryable without --resync", "server"),
+    ("ERROR : what nobody knows\nERROR : Bisync aborted.", "other")])
+def test_why_rclone_could_not_work(said, kind):
+    text = sync.reason_of("\n".join("2026/12/28 14:24:55 " + line for line in said.split("\n")))
+    assert kind_of(text) == kind
+    assert "2026/" not in text and "bisync aborted" not in text.lower()
+
+
+def test_a_file_name_is_no_reason():
+    assert kind_of(sync.reason_of("INFO  : connection refused.txt: Copied (new)\nERROR : wrong option")) == "other"

@@ -393,7 +393,7 @@ def test_a_stop_of_the_daemon_is_no_failed_sync(tmp_path, monkeypatch):
     import rclone_bisync_manager.daemon_state as daemon_module
     monkeypatch.setattr(daemon_module, "daemon_state", SimpleNamespace(shutting_down=True))
     store = FakeStore()
-    sync._record_failure("j1", make_context(tmp_path, store), "the daemon is shutting down")
+    sync.record_failure("j1", make_context(tmp_path, store), "the daemon is shutting down")
     assert not store.sync_errors
 
 

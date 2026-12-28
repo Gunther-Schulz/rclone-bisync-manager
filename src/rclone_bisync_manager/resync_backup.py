@@ -18,6 +18,7 @@ from collections import Counter
 
 from rclone_bisync_manager.config import is_filter
 from rclone_bisync_manager.exceptions import SyncError
+from rclone_bisync_manager.reasons import cause, first_error
 
 # Options that mean something else, or nothing, to `rclone copy` and `rclone lsjson`. What is left
 # (backend options, bandwidth, retries ...) is passed on, so the remote is seen as bisync sees it.
@@ -56,12 +57,17 @@ def option_args(options):
     return args
 
 
+def _not_listed(path, result):
+    said = getattr(result, "stderr", "") or ""
+    return f"{path} could not be looked at. {cause(said) or first_error(said)}"
+
+
 def list_entries(path, options, run, more=()):
     """What `rclone lsjson` says about files, with their size and time."""
     result = run(['rclone', 'lsjson', path, '--recursive', '--files-only', '--no-mimetype', *more,
                   *option_args(_for_copy(options))])
     if result.returncode not in OK_CODES:
-        raise SyncError(f"could not list {path} (rclone exit {result.returncode})")
+        raise SyncError(_not_listed(path, result))
     try:
         return json.loads(result.stdout or "[]")
     except ValueError as e:
@@ -78,7 +84,7 @@ def list_files(path, options, run):
     if result.returncode == 3:      # directory not found
         return []
     if result.returncode not in OK_CODES:
-        raise SyncError(f"could not list {path} (rclone exit {result.returncode})")
+        raise SyncError(_not_listed(path, result))
     try:
         return [entry['Path'] for entry in json.loads(result.stdout or "[]")]
     except ValueError as e:

@@ -668,6 +668,72 @@ def disk_full_state(w):
     w.sync(); w.sync()
 
 
+def card(w):
+    """What the window shows of the job: (title, text, actions)."""
+    return tray(w, "(lambda s: [(j.title, j.text, [a[0] for a in j.actions]) for j in __import__('rclone_bisync_manager.tray_text', fromlist=['x'])"
+                   ".jobs_of(s)][0])(__import__('rclone_bisync_manager.daemon_client', fromlist=['x']).request_status())")
+
+
+@case
+def window_state_disk_full(w):
+    """The disk of cache and state is full: no job can run, and the window must not say that all is well."""
+    w.env["XDG_CACHE_HOME"], w.env["XDG_STATE_HOME"] = "/small/cache", "/small/state"
+    w.seed(); w.daemon(); w.ask(); fd = os.open("/small/filler", os.O_CREAT | os.O_WRONLY)
+    try:
+        while True: os.write(fd, b"\0" * 4096)
+    except OSError: os.close(fd)
+    w.want("n1", w.put(w.remote, "n1", "new", 60)); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("disk is full" in title and "/small" in text, "the window names the full disk")
+    w.expect("/small" in w.read(f"{ROOT}/notify.log"), "and the notification does")
+    os.remove("/small/filler"); w.ask(); w.expect(card(w)[0] == "In sync" and "n1" in w.names(w.local), "well again by itself"); w.stop()
+
+
+@case
+def window_all_changed(w):
+    """Every file of one side changed: the window leads to the resync, which ends it."""
+    w.seed(); w.daemon(); w.ask()
+    for n in w.names(w.remote): w.want(n, w.put(w.remote, n, n + " all changed", 100))
+    w.ask(); w.ask(); title, text, actions = card(w); print(title, "|", text)
+    if w.setting == "example":
+        w.expect(title == "In sync" and w.names(w.local) == w.names(w.remote), "nothing to tell: it compares checksums"); w.stop(); return
+    w.expect("every file was changed" in title and actions[0] == "resync", "told, with the way out")
+    w.expect("force" not in w.read(f"{ROOT}/notify.log"), "no command in the notification")
+    w.expect(tray(w, "request_run('job', resync=True, mode='newer')")["status"] == "success", "asked for"); w.idle()
+    w.expect(card(w)[0] == "In sync" and w.names(w.local) == w.names(w.remote), "well again"); w.stop()
+
+
+@case
+def window_too_many_gone(w):
+    """The notification hands out no command that lifts the limit for all deletions."""
+    w.seed(); w.daemon(); w.ask()
+    for i in range(1, 9): os.remove(f"{w.local}/f{i:02}")
+    w.ask(); said = w.read(f"{ROOT}/notify.log")
+    w.expect("max_delete" in said and "--force" not in said and "--resync" not in said, "told without a command")
+    w.expect(card(w)[2] == ["restore", "delete"], "the window asks"); w.stop()
+
+
+@case
+def window_server_away(w):
+    """The reason stands in the window: at an ordinary run, and at a resync that is needed and cannot run."""
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1, "contimeout": "3s", "timeout": "5s"})
+    w.serve("sftp", "--dir-cache-time", "1s"); w.seed(); w.daemon(); w.ask(); w.server_dies(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("cannot be reached" in title and "connection refused" in text, "the reason is there")
+    for n in w.names(f"{w.env['XDG_CACHE_HOME']}/rclone/bisync"): os.remove(f"{w.env['XDG_CACHE_HOME']}/rclone/bisync/{n}")
+    w.serve("sftp", "--dir-cache-time", "1s"); w.ask(); w.server_dies(); w.ask(); title, text, actions = card(w); print(title, "|", text)
+    w.expect("cannot be reached" in title and "was tried" in text and "run" in actions, "the resync that failed is told")
+    w.serve("sftp", "--dir-cache-time", "1s"); w.ask(); w.expect(card(w)[0] == "In sync", "well again by itself"); w.stop()
+
+
+@case
+def window_login_refused(w):
+    """A wrong password is called one."""
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1})
+    w.serve("webdav"); w.seed(); w.daemon(); w.ask(); good = w.rclone_conf
+    w.rclone_conf = good.replace("user = u", "user = nobody"); w.config(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("login is refused" in title and "401" in text, "told")
+    w.rclone_conf = good; w.config(); w.ask(); w.expect(card(w)[0] == "In sync", "well again"); w.stop()
+
+
 @case
 def two_syncs(w):
     w.seed(); w.slow(); w.both_changed()

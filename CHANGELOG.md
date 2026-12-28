@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The window says why a job failed**, where it only said "stopped with an error" or "a retry will not help": the other side cannot be reached, the login is refused, a disk is full (and which), every file of one side was changed. A resync that is needed but failed says so too, with the reason.
+- **A full disk of the program's own files** no longer leaves "In sync" standing while no job can run.
+- **Every file changed on one side** (a server that resets the dates, say): the window leads to the resync that ends it.
+- Notifications no longer hand out commands such as `--force-bisync`, which lifts the limit for all deletions; they stand in the log.
 - **A run that was cut off no longer leaves the job locked.** rclone keeps its lock file when it is killed (crash, power cut), and without `max_lock` it refuses every later run for good; the window told people to delete the file by hand. The manager now notes which rclone it starts. If that one has ended for certain, its lock is cleared and the job runs. If an earlier rclone still works, the job waits for it and then runs by itself. If neither can be told (another computer, a container, rclone started by hand, a copy with `inplace`), nothing is cleared and the window offers "Clear the lock and run…".
 - **"no good run yet"** at a job with good runs, after an update from 0.4.0b5.
 - **The window killed the daemon it had started, a minute later**, and a start from a terminal did not come back, where the desktop session is run by systemd (GNOME, KDE). The daemon took systemd's `INVOCATION_ID`, which such a session hands to every program, for a sign that it is a service itself, and stayed in the foreground. It now looks whether systemd started this very process (`SYSTEMD_EXEC_PID`), and the window never kills a start that takes long.

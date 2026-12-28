@@ -3,6 +3,7 @@ import copy
 import os
 import re
 import shlex
+import tempfile
 import traceback
 from datetime import datetime
 from rclone_bisync_manager.subprocess_executor import (
@@ -14,7 +15,7 @@ from rclone_bisync_manager.subprocess_executor import (
 from rclone_bisync_manager.config import crossing_filters, options_for
 from rclone_bisync_manager import locks, runs, tray_link
 from rclone_bisync_manager.exceptions import SyncError
-from rclone_bisync_manager.reasons import describe
+from rclone_bisync_manager.reasons import cause, describe, first_error, no_space
 from rclone_bisync_manager.utils import rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
@@ -160,7 +161,26 @@ def tell_once(key, title, body):
 def tell_failure(key, error):
     """The last resort for a run that ended in an exception nobody has explained to the user yet."""
     if key not in SAID:
-        tell_once(key, f"Sync of {key}: failed", str(error))
+        tell_once(key, f"Sync of {key}: failed", in_words(error))
+
+
+def in_words(error):
+    """An exception for the user. A full disk is named: Python's words do not say which one."""
+    if "No space left on device" not in str(error):
+        return str(error)
+    from rclone_bisync_manager.config import get_state_dir
+    cache = get_sync_state_store().cache_dir
+    return no_space(None, [p for p in (cache, get_state_dir(), tempfile.gettempdir()) if os.path.isdir(p)])
+
+
+def without_window(key, reason):
+    """The way in a terminal, for the log only: a notification must not hand out a command that lifts a limit."""
+    job = shlex.quote(key)
+    if "than max_delete allows" in (reason or ""):
+        log_message(f"Without the window: put the files back; or `rclone-bisync-manager sync {job} --resync` copies them back; or "
+                    f"`rclone-bisync-manager sync {job} --force-bisync` deletes them on the other side too, WITHOUT any limit.")
+    elif "Every file was changed" in (reason or "") or "record of the last sync is damaged" in (reason or ""):
+        log_message(f"Without the window: `rclone-bisync-manager sync {job} --resync`.")
 
 
 def explain(output):
@@ -172,9 +192,13 @@ def explain(output):
         side = re.search(r"too many deletes .*? on Path([12])", text)
         where = {"1": "on the remote", "2": "on this computer"}[side[1]] if side else "on one side"
         return (f"More files were deleted {where} than max_delete allows{f' ({found[1]})' if found else ''}, "
-                f"so nothing was deleted on the other side and the job stands still. If the deletion is right, "
-                f"say so in the window of the tray program, or run `sync JOB --force-bisync` once. If not, put the "
-                f"files back, or do a resync: it copies them back from the other side.")
+                f"so nothing was deleted on the other side and the job stands still. The window shows the files "
+                f"and asks what to do.")
+    if "all files were changed" in text:
+        return ("Every file was changed on one side since the last sync, or got another date. rclone stops then, in case a wrong folder is "
+                "there. Nothing was changed. The window shows the files and asks what to do.")
+    if "mpty prior Path" in text and RESYNC_REQUIRED_MARKER not in text:
+        return "rclone's record of the last sync is damaged: a run was cut off while it was written. The job needs a resync."
     if "lock file found" in text or "another bisync run" in text:
         path = locks.named_in(text)
         lock = locks.look(path) if path else locks.Lock(locks.UNKNOWN)
@@ -185,17 +209,17 @@ def explain(output):
         until = f" The lock runs out by itself at {lock.until[:16].replace('T', ' ')}." if lock.until else ""
         return (f"rclone's lock says that an earlier run of this job was cut off or still works, and it cannot be told which. "
                 f"Nothing was changed.{until} Make sure that no rclone works on these folders any more, also not on another "
-                f"computer; then clear the lock in the window of the tray program, or delete the file.{where}")
+                f"computer; then clear the lock in the window.{where}")
     if "mpty current Path" in text:
         side = "remote" if "mpty current Path1" in text else "local"
         return (f"The {side} folder is empty, but this job had files there. Is a drive not mounted? "
                 f"Nothing was changed.")
-    return None
+    return cause(text)
 
 
-def last_words(output):
-    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
-    return lines[-1] if lines else "it gave no reason"
+def reason_of(output):
+    """For a run that failed: what is the matter, or at least rclone's own words for it."""
+    return explain(output) or f'rclone broke off. It says: "{first_error(output)}"'
 
 
 def _remote(context):
@@ -270,8 +294,8 @@ def refuse_missing_side(key, path):
     what changed meanwhile, and what is new on the other side is deleted."""
     msg = (f"{path} is empty or missing, but this job had files there. Is a drive not mounted? Nothing "
            f"was changed; the job goes on by itself once the files are back. If the folder is meant to be "
-           f"empty and should be filled from the other side: choose 'Fill it' in the window of the tray program, or "
-           f"stop the daemon and run `rclone-bisync-manager sync {shlex.quote(key)} --resync`.")
+           f"empty and should be filled from the other side: choose 'Fill it' in the window.")
+    log_message(f"Without the window, to fill it: stop the daemon and run `rclone-bisync-manager sync {shlex.quote(key)} --resync`.")
     tell_once(key, f"Sync of {key}: waiting", msg)
     raise SyncError(msg)
 
@@ -321,7 +345,7 @@ def perform_sync_operations(key, context=None):
         tell_failure(key, e)
         # rclone's own code and reason, where this run has recorded them, say more.
         now = _recorded_error(context)
-        _record_failure(key, context, None if now is not None and now is not earlier else str(e))
+        record_failure(key, context, None if now is not None and now is not earlier else in_words(e))
         raise
     finally:
         runs.end(recorder, "ok" if good else "stopped" if _shutting_down() else "failed",
@@ -342,7 +366,7 @@ def _shutting_down():
     return daemon_module.daemon_state is not None and daemon_module.daemon_state.shutting_down
 
 
-def _record_failure(key, context, message):
+def record_failure(key, context, message):
     """A run that never reached rclone leaves the last good result standing; show the failure instead."""
     if context is None or context.dry_run or _shutting_down():
         return
@@ -352,7 +376,8 @@ def _record_failure(key, context, message):
             if key in store.sync_state.sync_status:
                 store.sync_state.sync_status[key] = "FAILED"
             if message:
-                store.update_sync_error(os.path.join(context.local_base_path, context.job.local), "Sync", -1, message)
+                store.update_sync_error(os.path.join(context.local_base_path, context.job.local),
+                                        "Resync" if getattr(context, "at_resync", False) else "Sync", -1, message)
             store.save()
     except OSError as e:
         log_error(f"Could not save the state of {key}: {e}")
@@ -441,6 +466,7 @@ def _perform(key, context):
             elif not context.force_resync:
                 context.resync_mode = (context.state_store or get_sync_state_store()).sync_state.chosen(
                     key, remote_path, local_path)
+            context.at_resync = True
             write_status(key, resync_status="IN_PROGRESS", context=context)
             try:
                 resync_result, _ = resync(key, remote_path, local_path, context)
@@ -459,6 +485,7 @@ def _perform(key, context):
                 # A dry resync leaves no listings, so a bisync after it can only abort ("must run --resync").
                 log_message(f"Dry run for {key}: the first sync was only tried, nothing was changed.")
             elif resync_result == "COMPLETED":
+                context.at_resync = False
                 log_message(f"Resync completed for {key}, proceeding with bisync.")
                 # Here too: rclone's bisync of an empty job fails, and must not count as "had files".
                 remember_files(key, local_path, context)
@@ -477,12 +504,12 @@ def _perform(key, context):
             if bisync_result == "COMPLETED":
                 RETRYABLE_STREAK.pop(key, None)
 
-            reason = explain(bisync_output)
+            reason = None if bisync_result == "COMPLETED" else explain(bisync_output)
+            without_window(key, reason)
             if reason and "is still working" in reason:
                 log_message(f"Sync of {key} waits: {reason}")
             elif bisync_result != "COMPLETED" and (reason or bisync_code not in RESYNC_REQUIRED_EXIT_CODES):
-                tell_once(key, f"Sync of {key}: failed", reason or (
-                    f"rclone stopped with exit {bisync_code}: {last_words(bisync_output)}"))
+                tell_once(key, f"Sync of {key}: failed", reason or reason_of(bisync_output))
 
             if bisync_result != "COMPLETED" and bisync_code in RESYNC_REQUIRED_EXIT_CODES:
                 verdict = resync_verdict(bisync_output)
@@ -509,10 +536,8 @@ def _perform(key, context):
                     )
                     if streak == RETRYABLE_NOTIFY_AFTER:
                         notify_user(
-                            f"Bisync {key}: failing repeatedly",
-                            f"{streak} runs in a row aborted with a retryable error and the job "
-                            f"is not syncing. Check the rclone log.",
-                        )
+                            f"Sync of {key}: failed {streak} times in a row",
+                            f"{reason or reason_of(bisync_output)} The next run tries again.", key)
                 else:
                     msg = (
                         f"Bisync for {key} aborted with exit {bisync_code} and rclone's output "
@@ -521,7 +546,8 @@ def _perform(key, context):
                         f"rclone log, then run `rclone-bisync-manager sync {shlex.quote(key)} --resync` if needed."
                     )
                     log_error(msg)
-                    notify_user(f"Bisync {key}: aborted, needs a look", msg)
+                    notify_user(f"Sync of {key}: failed", f"{reason or reason_of(bisync_output)} Whether a resync helps, rclone does not "
+                                f"say. In the window, More > Resync… shows what one would do.", key)
 
         if bisync_result == "COMPLETED":
             TOLD.pop(key, None)
@@ -585,7 +611,7 @@ def bisync(key, remote_path, local_path, context):
 
     sync_result = handle_rclone_exit_code(
         result.returncode, local_path, "Bisync", store=context.state_store or get_sync_state_store(),
-        reason=explain(output),
+        reason=reason_of(output),
     )
     log_message(f"Bisync status for {local_path}: {sync_result}")
     if watch and sync_result == "COMPLETED":
@@ -746,17 +772,16 @@ def resync(key, remote_path, local_path, context):
     log_start = get_log_file_position(context)
     result = run_rclone_command(rclone_args, context)
     said = run_output(result, context, log_start)
-    reason = explain(said)
     sync_result = handle_rclone_exit_code(
         result.returncode, local_path, "Resync", store=context.state_store or get_sync_state_store(),
-        reason=reason,
+        reason=reason_of(said),
     )
     log_message(f"Resync status for {local_path}: {sync_result}")
 
     if not context.dry_run:
         drop_unneeded(hidden, local_path, local_backup)
         report_resync(key, local_path, context, sync_result, copies, stamp,
-                      reason or f"rclone stopped with exit {result.returncode}: {last_words(said)}.", first)
+                      reason_of(said), first)
     return sync_result, result.returncode
 
 
@@ -802,8 +827,8 @@ def wait_for_a_choice(key, remote_path, local_path, context):
             return
         differ = f"files may differ on the two sides (which ones could not be looked up: {e})"
     msg = (f"Not started, nothing was changed: {differ}, and the remote keeps no file times, so nobody can tell which version is "
-           f"newer. The resync {CHOICE}: choose the side in the window of the tray program. Or set `resync_mode: path2` (this "
-           f"computer wins) or `path1` (the remote wins) in the resync_options of the job.")
+           f"newer. The resync {CHOICE}: choose the side in the window.")
+    log_message(f"Without the window: set `resync_mode: path2` (this computer wins) or `path1` (the remote wins) in the resync_options of {key}.")
     tell_once(key, f"Resync of {key}: waiting", msg)
     raise SyncError(msg)
 
@@ -1118,10 +1143,8 @@ def check_for_hash_warnings(key, context):
 
                 if warning_detected:
                     warning_message = (
-                        f"WARNING: Detected blank hash warnings for {key}. "
-                        "This may indicate issues with Live Photos or other special file types. "
-                        "You should try to resync and if that is not successful you should consider "
-                        "using --ignore-size for future syncs."
+                        "The other side gave no checksum for some files, though it can (seen with Live Photos). "
+                        "They were compared by size and date. The files are named in the log of rclone."
                     )
                     log_message(warning_message)
                     context.log_state.hash_warnings[key] = warning_message

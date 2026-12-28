@@ -176,7 +176,10 @@ def test_an_owed_resync_is_no_failure():
     v = view(e, resync_status="FAILED", resync_reason="record", next_run="2026-12-28T06:00:00")
     assert v.title == "Needs a resync" and "cache was emptied" in v.text and "(tomorrow 06:00)" in v.text and v.actions[0][0] == "resync"
     v = view({**e, "type": "Resync", "message": "no room"}, resync_status="FAILED", resync_reason="record")
-    assert v.title == "Failed" and v.text == "no room" and [a[0] for a in v.actions] == ["run", "resync"]
+    assert v.title == "Failed" and v.text == "A resync is needed and was tried. no room"
+    assert [a[0] for a in v.actions] == ["run", "resync"]
+    v = view({**e, "kind": "network", "message": "stopped. X cannot be reached."}, resync_status="FAILED", resync_reason="record")
+    assert v.title == "Needs a resync" and v.text.startswith("X cannot be reached.\n")
     assert view({"kind": "empty", "side": "local", "message": ""}, resync_reason="record").title.startswith("Waiting")
 
 
