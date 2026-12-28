@@ -8,6 +8,8 @@ A daemon-based manager for automated, bidirectional file sync using [rclone bisy
 
 **Disclaimer:** Use at your own risk. Data loss is possible with any sync application—misconfiguration, bugs, or conflicts can affect your files. The risk is reduced because the actual sync is performed by [rclone](https://rclone.org/), which is mature and widely used; this app only schedules and invokes rclone. Still, keep backups of important data and test with non-critical paths first.
 
+**Written with AI:** Much of this program was written by AI (Claude Code, earlier Cursor), directed by the maintainer. Because it handles your files, changes to the syncing are tried with the real rclone on made-up files, including lost drives, interrupted runs and conflicts. What was tried, and what was not: see [the table below](#what-it-was-tried-with).
+
 **Version:** The app version is defined in `pyproject.toml` (single source of truth). Check it with `rclone-bisync-manager --version` or `pip show rclone-bisync-manager`. GitHub releases are tagged (e.g. `v0.1.0`).
 
 ---
@@ -15,6 +17,7 @@ A daemon-based manager for automated, bidirectional file sync using [rclone bisy
 ## Contents
 
 - [Features](#features)
+- [What it was tried with](#what-it-was-tried-with)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Setting up rclone (fresh system)](#setting-up-rclone-fresh-system)
@@ -77,6 +80,26 @@ If you ran an earlier version, four things changed on purpose:
 - **`dry_run` now actually works.** It was silently ignored — both globally and per job. If you
   have `dry_run: true` sitting in a config somewhere, that job will now genuinely dry-run rather
   than sync for real.
+
+---
+
+## What it was tried with
+
+Trials on made-up files with rclone 1.76.1 (`tests/trials/`): first sync, changes and deletions on both sides, conflicts, resync, runs that were cut off, a side that is away.
+
+| | Tried | Not tried |
+|---|---|---|
+| **Remote** | a local folder (alias), SFTP, WebDAV, S3, and crypt on a local folder, on S3 and on WebDAV; all of them rclone's own servers on the same computer. S3 and crypt with fewer cases (`...-on-...` in `tests/trials/trials.py`) | the real servers of any provider: Google Drive, OneDrive, Dropbox, Nextcloud, AWS and all others |
+| **Size** | 100,000 small files in a first sync | very large files, slow or metered lines |
+| **System** | installed and synced in containers: Arch, Fedora 45, openSUSE Leap 16.1 and Tumbleweed, Ubuntu 26.10; with a newer rclone also Debian 12 and 13, Ubuntu 22.04 and 24.04 (all with an earlier state of this program) | ARM, Alpine, Silverblue; macOS and Windows |
+| **Desktop** | the window and the icon in GNOME on Wayland (the icon needs an extension there) | KDE and others |
+
+Known weak spots are under [What it does not protect you from](#what-it-does-not-protect-you-from). Two that came up with these storages:
+
+- **Crypt has no checksums**, and WebDAV with `vendor = other` has no file times. With both together a change that leaves the size as it was is not seen.
+- **An S3 server that does not answer** is tried again by rclone for many minutes, and the job stands still for that long. `low_level_retries` in `rclone_options` makes it shorter.
+
+**Do you use it with something in the right column?** Please [open an issue](https://github.com/Gunther-Schulz/rclone-bisync-manager/issues) and say what you use, your rclone version, and whether it works; that helps as much as a bug report.
 
 ---
 

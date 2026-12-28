@@ -78,3 +78,16 @@ the example setting lacked `redirect_rclone_log_output`.
 
 A third setting, **backup1**, is no user's setting: it is plain plus `backup_dir1` in the
 `resync_options`, a possible repair on trial.
+
+## Added on 2026-12-28 (branch `tray`)
+What each one expects stands in its description in `trials.py`.
+
+| Case | What it is about |
+|---|---|
+| paused-over-a-restart | "Pause all": missed jobs run once afterwards |
+| resync-told-newer, -here, -there, -without-dates, -without-dates-here | what the question before a resync names is what the resync does |
+| resync-same-size-here, resync-same-size-ignore-times | versions told apart by their content only: the one that loses is kept |
+| resync-choice-cut-off, resync-choice-filters-change, choice-other-folder | how long a choice of side holds |
+| no-dates-waits, -nothing-differs, -side-in-config, -first, dates-do-not-wait | a resync nobody asked for waits where the remote keeps no file times, and only there |
+| hidden-odd-name, odd-name-cut-off | names that are no UTF-8 |
+| everyday, conflict, deletions, resync, resync-here, resync-there, cut-off, away, each `-on-` s3, crypt, crypt-s3, crypt-webdav | the usual things over other storages; both sides are read through rclone |

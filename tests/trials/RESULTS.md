@@ -1,3 +1,15 @@
+# With the window, pause, the new resync, S3 and crypt, 2026-12-28 (branch `tray`, commit cb31d8d)
+
+All cases of `trials.py`, both settings: 204 results. No silent loss. Not KEPT are only the known filter-hides-in-bisync (lost, warned in
+advance), half-drive in plain (lost, told) and two-runtime-dirs (CHECK). The 64 over S3 and crypt are all KEPT.
+The cases of the readers (`reader*_cases.py`) were not run again.
+
+- **An S3 server that does not answer** holds a run for more than 400 seconds, by rclone's own retries; away-on-s3 and away-on-crypt-s3
+  therefore run with `low_level_retries: 1`.
+- **`rclone serve s3` started anew** gives file times cut to thousandths of a second. A job then stops with "all files were changed". That is
+  this test server; the cases move the job to a dead port instead of stopping it.
+- **Crypt on WebDAV** without file times and checksums: a change that leaves the size as it was is not seen.
+
 # Back to the code of 96b755f, 2026-12-27 (branch `review`, commit 4b25adb)
 
 `src` is that of 96b755f, without a difference. All cases on it, both settings: 444 runs (442 in one go, and
