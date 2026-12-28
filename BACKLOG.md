@@ -2,12 +2,12 @@
 
 ## Development
 
-- [ ] **A form in the window to add, change and remove a folder.** The one place where a fresh user was stuck without a text editor.
-- [ ] **On hold, waits for the operator, branch `kept-files` (2b7bf4e): keep what an ordinary sync deletes or overwrites** (`--backup-dir1/2`). Open is whether the window should also bring files back, or only say where they are. Here in `.rclone-bisync-backups/<job>/<time>-sync/`, on the other side beside the job's folder in `.rclone-bisync-kept/<job>/<time>/`, never inside a folder that a job syncs; where there is no such place the sync runs as today and the window says so. On, with one switch to turn it off; nothing is emptied by itself. Found so far, all with made-up folders and servers, no real cloud:
+- [ ] **A form in the window to add, change and remove a folder.** Waits until real users are stuck there; a fresh reader who tried the window was, without a text editor.
+- **Dropped (2026-12-28): keep what an ordinary sync deletes or overwrites, and bring it back from the window** (`--backup-dir1/2`). Many clouds keep backups of their own, and this program does not rebuild what rclone or a cloud lacks, nor put anything of its own into the cloud (see DEV.md, Scope). The local branch `kept-files` (2b7bf4e) stays unmerged. The copies before a resync stay as they are. Found there, all with made-up folders and servers, no real cloud:
   - 15 kept-cases in both settings, 30 results, all KEPT, on an earlier state of that branch: a local folder, SFTP, WebDAV, S3, crypt over a folder, S3 and WebDAV, three kills in the middle of deletions, a full disk, conflicts, no place, a place that cannot be written to.
   - The cases that lose files silently (see below: option-back and the others, with option-back-updated 8 cases, 16 results): each version that was lost is then in a kept folder on the other side. In option-back, option-back-updated, remote-name-back-sftp, base-moved-back and workdir-back the restored file still does not arrive here. Whether the window shows it in these cases was not looked at.
   - rclone breaks off with "Must run --resync" where it cannot write to the kept folder, so the place is tried before. S3 copies and deletes instead of moving; the branch counts that rightly in the Log page.
-  - Missing: all trials on the last state (stopped), the window's list, single file and emptying (the hidden desktop's case did not get into the menu), README and CHANGELOG.
+  - Never done: all trials on the last state (stopped), the window's list, single file and emptying (the hidden desktop's case did not get into the menu), README and CHANGELOG.
 - **Dropped until a user asks for them:** "Keep this one" for a file in two versions (delete the other by hand), pausing one folder ("Pause all" does it), sync soon after a save (a shorter schedule does it).
 
 - [ ] **Postponed:** Implement separate filter files per job.

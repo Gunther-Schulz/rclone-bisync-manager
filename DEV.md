@@ -2,6 +2,12 @@ Quick reference for setting up, running, and testing the app locally.
 
 ---
 
+## Scope
+
+This program is a good wrapper around rclone: what it does itself it does well, and what rclone or a cloud lacks is not rebuilt here. It puts nothing of its own into the cloud, only what a sync itself carries over.
+
+---
+
 ## Setup
 
 **Venv and install:**
