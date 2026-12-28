@@ -2,7 +2,11 @@
 
 All cases of `trials.py`, both settings: 240 results. No silent loss. Not KEPT are only the known filter-hides-in-bisync (lost, warned in
 advance), half-drive in plain (lost, told) and two-runtime-dirs (CHECK). The 96 over SFTP, WebDAV, S3 and crypt are all KEPT.
-The cases of the readers (`reader*_cases.py`) were not run again.
+
+The cases of the readers (`reader*_cases.py`) on 18b8fa5, both settings: 358 results, 326 KEPT. **Lost are the kinds known since 4b25adb and no
+other:** the eight silent ones and hand-failed (example) of the table below, and half-drive-links (told). All `...-then-resync` are KEPT.
+13 CHECKs without a loss: twelve as on 4b25adb, and cpulimit-debian-first in plain, which still expected a notification after a good first
+sync. Since e92a7b8 that is in the log only, on purpose; the case now accepts it.
 
 - **100,000 small files in a first sync** (`tests/tray/cases/many-files.sh`, alias remote): 8 seconds, and the window stayed usable.
 - **An S3 server that does not answer** holds a run for more than 400 seconds, by rclone's own retries; away-on-s3 and away-on-crypt-s3
