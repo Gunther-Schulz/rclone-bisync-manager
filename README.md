@@ -193,7 +193,7 @@ Once at least one remote exists, continue with [Quick start](#quick-start) and [
 
 ## Quick start
 
-1. **Config file** – Create `~/.config/rclone-bisync-manager/config.yaml` (or set `XDG_CONFIG_HOME` / use `--config PATH`).
+1. **Config file** – Create `~/.config/rclone-bisync-manager/config.yaml` (or set `XDG_CONFIG_HOME` / use `--config PATH`). The example is [`examples/config.yaml.example`](examples/config.yaml.example); the AUR package has it in `/usr/share/doc/rclone-bisync-manager-git/`. Only for the first setup: do not copy it over a config you have.
 2. **Minimal config** – Set `local_base_path`, define at least one job in `sync_jobs` with `local`, `rclone_remote`, `remote`, and `schedule`. See [Configuration](#configuration) and `examples/config.yaml.example`.
 3. **Rclone remote** – Ensure the remote exists (`rclone listremotes`) and the remote path is writable.
 4. **Run** – Start the daemon: `rclone-bisync-manager daemon start`, or run the tray: `rclone-bisync-manager-tray` (it will start the daemon if needed).
@@ -550,6 +550,24 @@ Paths follow the [XDG Base Directory](https://specifications.freedesktop.org/bas
 
 Run the daemon as a **user** service (recommended; no root).
 
+You need it only if the daemon is to run without the window, on a server for example: the window starts the daemon itself.
+
+**From the AUR** the service file is installed already. Do not copy it; just enable it:
+
+```bash
+systemctl --user enable --now rclone-bisync-manager.service
+```
+
+Earlier versions told you to copy the file to `~/.config/systemd/user/`. Such a copy hides every later repair. If you have one and did not change it yourself, remove it:
+
+```bash
+rm ~/.config/systemd/user/rclone-bisync-manager.service
+systemctl --user daemon-reload
+systemctl --user reenable rclone-bisync-manager.service
+```
+
+**Installed another way:**
+
 1. Create `~/.config/systemd/user/rclone-bisync-manager.service`:
 
 ```ini
@@ -587,8 +605,7 @@ WantedBy=default.target
 2. Enable and start:
 
 ```bash
-systemctl --user enable rclone-bisync-manager.service
-systemctl --user start rclone-bisync-manager.service
+systemctl --user enable --now rclone-bisync-manager.service
 ```
 
 3. Status and logs:
