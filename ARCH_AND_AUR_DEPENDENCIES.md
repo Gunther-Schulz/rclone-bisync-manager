@@ -10,7 +10,7 @@ All package names were checked with `pacman -Ss` / Arch package database. Repo =
 
 | PyPI / project name | Arch package      | Repo  | Notes |
 |---------------------|-------------------|-------|--------|
-| croniter            | python-croniter-git | AUR   | Use AUR package `python-croniter-git` |
+| croniter            | python-croniter     | extra | |
 | pydantic            | python-pydantic  | extra | Pulls in python-pydantic-core |
 | python_daemon       | python-daemon    | extra | |
 | PyYAML              | python-yaml      | extra | Provides python-pyyaml |
@@ -50,7 +50,7 @@ Qt 6 through PySide6. Qt brings the tray icon itself (StatusNotifierItem); no GT
 ```bash
 depends=(
   'python'
-  'python-croniter-git'
+  'python-croniter'
   'python-daemon'
   'python-psutil'
   'python-pydantic'
@@ -73,4 +73,4 @@ optdepends=(
 )
 ```
 
-Use `pacman -Ss <name>` to confirm package names on your mirror. Install croniter from AUR: `yay -S python-croniter-git` or `paru -S python-croniter-git`.
+Use `pacman -Ss <name>` to confirm package names on your mirror.

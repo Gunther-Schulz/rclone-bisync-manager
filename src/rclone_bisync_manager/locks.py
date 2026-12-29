@@ -88,7 +88,9 @@ def _is_bisync(pid):
 
 
 def _time(text):
-    return datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", text)).timestamp()
+    # Six digits and no "Z": Python 3.10 reads nothing else.
+    text = re.sub(r"\.(\d+)", lambda m: "." + m[1][:6].ljust(6, "0"), text)
+    return datetime.fromisoformat(re.sub("Z$", "+00:00", text)).timestamp()
 
 
 def _at_work(folders):

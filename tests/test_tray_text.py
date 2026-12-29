@@ -27,7 +27,7 @@ def view(error=None, **job):
 
 
 def test_times():
-    assert t.when("2026-12-27T22:05:01.5", NOW) == "22:05" and t.when("2026-12-28T06:00:00", NOW) == "tomorrow 06:00"
+    assert t.when("2026-12-27T22:05:01.500000", NOW) == "22:05" and t.when("2026-12-28T06:00:00", NOW) == "tomorrow 06:00"
     assert t.when("2025-01-03T06:00:00", NOW) == "3 Jan 2025 06:00" and t.when(None, NOW) == ""
 
 

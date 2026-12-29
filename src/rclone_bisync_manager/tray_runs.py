@@ -257,7 +257,8 @@ def search(kept, word, now=None, job=None):
                 rows.append(Row(state, f"{tray_text.when(run.get('ended'), now)}  {tray_text.shorten(run['job'])}: {name}\n"
                                        f"{said(run, what, side, name)}", path, name, run.get("ended") or ""))
     oldest = min((r.get("first") or r.get("started") or "" for _, r in kept), default="")
-    reach = (f"Looked through the runs kept since {tray_text.when(oldest, now)}: {f"of {job} only, " if job else "of each job "}the last {runs.KEEP} in which "
+    whose = f"of {job} only, " if job else "of each job "
+    reach = (f"Looked through the runs kept since {tray_text.when(oldest, now)}: {whose}the last {runs.KEEP} in which "
              f"something happened." if kept else "No run is kept yet. They are written down from the next sync on.")
     if any(r.get("count", 0) > len(r.get("changes") or ()) for _, r in kept):
         reach += f" Of runs with more than {runs.NAMES:,} changes only the first {runs.NAMES:,} are listed."

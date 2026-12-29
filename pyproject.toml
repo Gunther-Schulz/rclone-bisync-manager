@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "rclone-bisync-manager"
 version = "0.4.0b6"
 description = "A daemon-based solution for automated, bidirectional synchronization of files using RClone"
 authors = [{ name = "Gunther Schulz" }]
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.10"
 # For AUR: PKGBUILD uses Arch packages (see ARCH_AND_AUR_DEPENDENCIES.md). For pip on other distros, these are installed from PyPI.
@@ -21,7 +22,6 @@ dependencies = [
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

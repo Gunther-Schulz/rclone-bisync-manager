@@ -13,6 +13,8 @@ from rclone_bisync_manager import status_protocol as sp
 @pytest.fixture
 def lock(tmp_path, monkeypatch):
     monkeypatch.setattr(runs, "get_state_dir", lambda: str(tmp_path / "state"))
+    read = locks._read          # a container may have no machine-id
+    monkeypatch.setattr(locks, "_read", lambda p: "abc" if p == "/etc/machine-id" else read(p))
     path = str(tmp_path / "a..b.lck")
 
     def write(pid, expires=timedelta(days=70000), renewed=timedelta(0), session=path[:-4]):
@@ -130,3 +132,8 @@ def test_the_window_says_what_is_true_now():
     assert job.actions[0][0] == "unlock" and sp.status_to_display_state(status) == sp.DaemonState.SYNC_ISSUES
     q = tray_text.unlock_question("j", status)
     assert q.request == {"unlock": "i"} and "/b/j" in q.text and "r:j" in q.text and "no good run yet" not in job.when
+
+
+@pytest.mark.parametrize("text", ["2026-12-29T07:55:40.5Z", "2026-12-29T07:55:40.500000001Z", "2026-12-29T08:55:40.5+01:00"])
+def test_the_times_rclone_writes(text):
+    assert locks._time(text) == datetime(2026, 12, 29, 7, 55, 40, 500000, timezone.utc).timestamp()
