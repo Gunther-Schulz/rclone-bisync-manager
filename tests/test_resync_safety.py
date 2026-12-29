@@ -51,6 +51,7 @@ class FakeSyncState:
         self.had_files = {"j1": True}
         self.filter_fingerprints = {"j1": "old"}
         self.resync_reasons, self.resync_choices, self.unfinished, self.folders, self.filters_before = {}, {}, {}, {}, {}
+        self.good_starts, self.last_good_times = {}, {}
         self.chosen = lambda *a: None
 
     def update_job_state(self, key, sync_status=None, resync_status=None, last_sync=None):

@@ -1,0 +1,255 @@
+"""Which files a resync brought back (came_back.py): named by rclone's lists, never guessed."""
+import json
+import os
+import time
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from rclone_bisync_manager import came_back, runs, sync, tray_runs, tray_text
+from rclone_bisync_manager.sync_state_store import SyncState
+
+T1, T2 = "2026-12-01T10:00:00.123456789+0000", "2026-12-02T10:00:00.000000000+0000"
+
+
+class Job:
+    """A job with rclone's lists in a folder of its own; `there` and the local folder are what is found now."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.local, self.remote, self.lists = str(tmp_path / "job"), "far:data", tmp_path / "lists"
+        os.makedirs(self.local); self.lists.mkdir()
+        monkeypatch.setattr(runs, "get_state_dir", lambda: str(tmp_path / "state"))
+        monkeypatch.setattr(came_back, "keeps_dates", lambda *a: self.dates)
+        self.dates, self.options, self.state = True, {"workdir": str(self.lists)}, SyncState()
+        self.state.folders["j"] = [self.remote, self.local]
+        self.there = set()
+
+    def list(self, here, there, ending=".lst", name=None):
+        base = name or "far_data.." + self.local.strip("/").replace("/", "_")
+        for n, files in ((1, there), (2, here)):
+            (self.lists / f"{base}.path{n}{ending}").write_text("# bisync\n" + "".join(
+                f"- {size:8} - - {at} {json.dumps(f, ensure_ascii=False)}\n" for f, (size, at) in files.items()))
+
+    def put(self, *names):
+        for n in names:
+            path = os.path.join(self.local, n); os.makedirs(os.path.dirname(path), exist_ok=True); open(path, "w").close()
+
+    def look(self, here=None, asked=False):
+        here = here if here is not None else [os.path.relpath(os.path.join(r, f), self.local) for r, _, fs in os.walk(self.local) for f in fs]
+        return came_back.Look("j", self.remote, self.local, self.options, here, self.there, self.state, asked)
+
+
+@pytest.fixture
+def job(tmp_path, monkeypatch):
+    return Job(tmp_path, monkeypatch)
+
+
+def names(found):
+    return {n[0]: (g["side"], n[1], n[2]) for g in found["groups"] for n in g["names"]}
+
+
+def five(job, size=5):
+    """a gone here, b gone there, c gone on both, d on both, e renamed here to e2."""
+    old = {n: (size + i, T1) for i, n in enumerate("abcde")}
+    job.list(old, old)
+    job.put("b", "d", "e2"); job.there = {"a", "d", "e"}
+    new = {**{n: old[n] for n in "abde"}, "e2": old["e"]}
+    return old, new
+
+
+def test_names_just_what_came_back(job):
+    _, new = five(job)
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    found = look.result(None)
+    assert names(found) == {"a": ("local", False, None), "b": ("remote", False, None), "e": ("local", False, "e2")}
+    assert found["count"] == 3 and found["record"] == "ok" and not found["maybe"]
+    assert not os.path.exists(look._file())
+
+
+def test_the_record_that_an_abort_left_counts(job):
+    old, new = five(job)
+    for f in list(job.lists.iterdir()):
+        f.rename(str(f) + "-err")
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    assert set(names(look.result(None))) == {"a", "b", "e"}
+
+
+def test_what_the_resync_did_not_bring_is_not_named(job):
+    _, new = five(job)
+    look = job.look(); del new["a"], new["b"]; job.put("e"); job.list(new, new)
+    assert set(names(look.result(None))) == {"e"}
+
+
+def test_changed_on_the_side_that_still_had_it(job):
+    _, new = five(job)
+    look = job.look(); job.put("a", "e"); new["a"], new["b"] = (99, T2), (6, T2); job.list(new, new)
+    found = names(look.result(None))
+    assert found["a"][1] is True and found["b"][1] is True
+
+
+@pytest.mark.parametrize("dates,options", [(False, {}), (None, {}), (True, {"compare": "size,checksum"}), (True, {"size_only": None})])
+def test_without_file_times_only_another_size_is_a_change(job, dates, options):
+    _, new = five(job); job.dates = dates; job.options.update(options)
+    look = job.look(); job.put("a", "e"); new["a"], new["b"] = (99, T2), (6, T2); job.list(new, new)
+    found = look.result(None)
+    assert names(found) == {"a": ("local", True, None), "b": ("remote", None, None), "e": ("local", None, None)}
+    assert "cannot be told" in " ".join(tray_text.came_back(found, "far:data"))
+
+
+def test_times_that_a_list_holds_less_exactly_are_the_same():
+    assert came_back._same_time(T1, "2026-12-01T10:00:00.000000000+0000")
+    assert came_back._same_time(T1, "2026-12-01T10:00:00.123000000+0000")
+    assert not came_back._same_time(T1, "2026-12-01T10:00:01.123456789+0000")
+    assert not came_back._same_time(T1, "2026-12-01T10:00:00.123456788+0000")
+
+
+def test_two_files_that_could_be_the_new_name_are_no_answer(job):
+    old, new = five(job); job.put("e3"); new["e3"] = old["e"]
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    assert names(look.result(None))["e"] == ("local", False, None)
+
+
+def test_a_half_copied_file_is_no_new_name(job):
+    old, new = five(job); os.rename(f"{job.local}/e2", f"{job.local}/e.ac63464c.partial"); new["e.ac63464c.partial"] = new.pop("e2")
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    assert names(look.result(None))["e"] == ("local", False, None)
+
+
+def test_a_half_copied_file_is_no_file_that_came_back(job):
+    old = {"big.dat.30c4a418.partial": (5, T1), "d": (6, T1)}
+    job.list(old, old); job.put("d"); job.there = set(old)
+    assert not job.look().missing
+
+
+def test_a_file_that_a_filter_hides_was_not_missing(job):
+    old, new = five(job); job.put("a")
+    look = job.look(here=["b", "d", "e2"]); job.put("e"); job.list(new, new)
+    assert "a" not in names(look.result(None))
+
+
+def test_only_the_case_was_changed_and_the_cloud_takes_both_for_one(job):
+    old = {"Readme": (5, T1), "d": (6, T1)}
+    job.list(old, old); job.put("Readme"); job.there = {"readme"}
+    look = job.look(); job.list(old, old)
+    assert look.missing and names(look.result(None)) == {}
+
+
+def test_a_name_with_accents_that_each_side_spells_its_own_way(job):
+    here, there = "caf\u00e9", "cafe\u0301"
+    job.list({here: (5, T1), "d": (6, T1)}, {there: (5, T1), "d": (6, T1)}); job.put("d"); job.there = {there, "d"}
+    look = job.look(); job.put(there); job.list({there: (5, T1)}, {there: (5, T1)})
+    assert set(names(look.result(None))) == {there}
+
+
+def test_asked_for_by_somebody(job):
+    five(job)
+    look = job.look(asked=True)
+    assert look.result(None) is None and not os.path.exists(look._file())
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_no_record(job, known):
+    if not known:
+        job.state.folders.clear()       # a first sync
+    found = job.look().result(None)
+    assert (found or {}).get("record") == ("gone" if known else None)
+    if known:
+        assert tray_text.came_back(found, "far:data") == ["Nobody can tell whether a deleted file is among them: rclone's record of the last sync is gone."]
+
+
+def test_a_record_that_is_not_this_jobs(job):
+    old, _ = five(job); job.state.folders["j"] = ["far:elsewhere", job.local]
+    assert job.look().result(None)["record"] == "other"
+    job.state.folders["j"] = [job.remote, job.local]
+    for f in list(job.lists.iterdir()):
+        f.unlink()
+    job.list(old, old, name="t_remote_data.." + job.local.strip("/").replace("/", "_"))      # an alias: named after its target
+    found = job.look().result(None)
+    assert found["record"] == "other" and not found["groups"] and "cannot be matched" in tray_text.came_back(found, "r")[0]
+
+
+def test_a_record_from_before_the_last_good_run(job):
+    five(job); job.state.good_starts["j"] = datetime.fromtimestamp(time.time() + 60).isoformat()
+    assert job.look().result(None)["record"] == "other"
+    job.state.good_starts["j"] = datetime.fromtimestamp(time.time() - 60).isoformat()
+    assert job.look().result(None)["record"] == "ok"
+
+
+def test_a_job_that_was_empty_says_nothing(job):
+    job.state.had_files["j"] = False
+    assert job.look().result(None) is None
+
+
+def test_a_resync_that_was_cut_off(job):
+    old, new = five(job)
+    job.look()                          # the first try is killed: a has come back, e has not
+    job.put("a")
+    look = job.look(); job.put("e"); job.list(new, new)
+    found = look.result(None)
+    assert set(names(found)) == {"b", "e"} and found["maybe"] == ["a"]
+    said = " ".join(tray_text.came_back(found, "far:data"))
+    assert "1 file may have come back in a resync that was cut off: a." in said
+
+
+def test_after_a_cut_off_what_is_still_missing_is_known_without_a_record(job):
+    _, new = five(job); job.look()
+    for f in list(job.lists.iterdir()):
+        f.unlink()
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    found = look.result(None)
+    assert found["record"] == "gone" and set(names(found)) == {"a", "b", "e"}
+    assert "another deleted file" in " ".join(tray_text.came_back(found, "far:data"))
+
+
+def test_the_cut_off_try_of_other_folders_says_nothing(job):
+    five(job); path = job.look()._file(); data = json.load(open(path)); data["folders"] = ["x:", "/y"]; json.dump(data, open(path, "w"))
+    job.put("a")
+    assert job.look().maybe == []
+
+
+def test_many_names_are_cut_and_the_number_is_not(job, monkeypatch):
+    monkeypatch.setattr(came_back, "NAMES", 3)
+    old = {f"f{i}": (i, T1) for i in range(9)}
+    job.list(old, old); job.there = set(old); look = job.look(); job.put(*old); job.list(old, old)
+    found = look.result(None)
+    assert found["count"] == found["groups"][0]["count"] == 9 and len(found["groups"][0]["names"]) == 3
+    assert "and 6 more" in "\n".join(tray_runs._back_lines({"remote": "far:data"}, found))
+
+
+def test_no_word_says_that_somebody_deleted_them(job):
+    _, new = five(job)
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    said = " ".join(tray_text.came_back(look.result(None), "far:data"))
+    assert "had been missing on this computer" in said and "you deleted" not in said and "nobody can tell" in said
+
+
+def test_an_error_does_not_stop_the_resync(monkeypatch):
+    monkeypatch.setattr(came_back, "Look", lambda *a: 1 / 0)
+    context = SimpleNamespace(job=None, force_resync=False, recorder=SimpleNamespace(resync={"why": "filters"}))
+    monkeypatch.setattr(sync, "options_for", lambda *a: {}); 
+    back = sync.look_what_is_missing("j", "r:", "/l", context, {"here": [], "there": []})
+    sync.note_what_came_back("j", back, context)
+    assert back is None and context.recorder.resync["back"] == {"record": "error"}
+
+
+def test_the_log_page_names_them_also_when_the_run_failed_afterwards(job):
+    _, new = five(job)
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    run = {"job": "j", "kind": "resync", "started": "2026-12-29T10:00:00", "ended": "2026-12-29T10:01:00", "result": "failed", "error": None,
+           "changes": [], "count": 0, "counts": {}, "local": job.local, "remote": job.remote, "resync": {"why": "filters", "mode": "newer", "back": look.result(None)}}
+    page = tray_runs.describe(run)
+    assert "2 files had been missing on this computer" in page and "    e (now also there as e2)" in page
+
+
+def test_the_job_says_it_for_a_day(job):
+    _, new = five(job)
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    runs.keep({"job": "j", "kind": "resync", "started": "2026-12-29T10:00:00", "ended": "2026-12-29T10:01:00", "result": "ok", "changes": [], "count": 3,
+               "counts": {"new local": 2}, "local": job.local, "remote": job.remote, "resync": {"why": "filters", "back": look.result(None)}})
+    now = datetime(2026, 12, 29, 12)
+    told = runs.brought_back("j", now)
+    assert told["back"]["count"] == 3 and runs.brought_back("j", datetime(2026, 12, 31)) is None
+    view = tray_text.job_view("j", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "last_sync": "2026-12-29T10:01:00", "last_good": "2026-12-29T10:01:00",
+                                    "local": job.local, "remote": job.remote, "brought_back": told}, {}, now)
+    assert view.state == "ok" and "A resync ran at 10:01. 2 files that had been missing on this computer" in view.text

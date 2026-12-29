@@ -21,6 +21,8 @@ class SyncState:
         self.next_run_times = {}
         # job_key -> end of the last run that worked. last_sync_times is the last attempt.
         self.last_good_times = {}
+        # job_key -> start (ISO) of that run. rclone's record of the job is not older. Not recorded before 0.4.0b8.
+        self.good_starts = {}
         # job_key -> hash of everything that affects which files are filtered out. When this
         # changes, previously-synced files drop out of rclone's listings and bisync would read
         # them as deletions -- so the job must resync before it syncs again.
@@ -116,6 +118,7 @@ class SyncStateStore:
                     self.sync_state.unfinished = state.get("unfinished") or {}
                     self.sync_state.folders = state.get("folders") or {}
                     self.sync_state.filters_before = state.get("filters_before") or {}
+                    self.sync_state.good_starts = state.get("good_starts") or {}
                     self.sync_state.waiting = list(state.get("waiting") or [])
                     self.sync_state.resync_choices = state["resync_choices"] if "resync_choices" in state else {
                         k: [mode] for k, mode in state.get("resync_modes", {}).items()}
@@ -160,6 +163,7 @@ class SyncStateStore:
                     "unfinished": self.sync_state.unfinished,
                     "folders": self.sync_state.folders,
                     "filters_before": self.sync_state.filters_before,
+                    "good_starts": self.sync_state.good_starts,
                     "waiting": self.sync_state.waiting,
                     "resync_modes": {k: c[0] for k, c in self.sync_state.resync_choices.items()},     # for a way back,
                 }, f)
@@ -186,6 +190,7 @@ class SyncStateStore:
         self.sync_state.unfinished = {}
         self.sync_state.folders = {}
         self.sync_state.filters_before = {}
+        self.sync_state.good_starts = {}
         self.sync_state.waiting = []
         self.sync_state.resync_choices = {}
 

@@ -203,6 +203,8 @@ def describe(run, now=None):
     about = run.get("resync")
     if about and run["result"] != "failed":
         lines += [*_resync_lines(run, about), ""]
+    if (about or {}).get("back"):
+        lines += _back_lines(run, about["back"])
     found = changes(run)
     if found:
         lines += (["What was done before it ended:", ""] if run["result"] != "ok" else []) + found
@@ -227,6 +229,22 @@ def _resync_lines(run, about):
             f"Where a file differed, {winner} stayed{date}. A file that was on one side only was copied to the other, also one that "
             f"had been deleted or renamed.",
             *(f"The replaced versions are in {p}" for p in about.get("kept") or ())]
+
+
+def _back_lines(run, back):
+    """Each file that came back, also of a run that failed after its resync."""
+    lines, remote = [], run.get("remote")
+    for g in back.get("groups") or ():
+        n = g["count"]
+        lines += [f"{tray_text.files(n)} had been missing on {place(run, g['side'])} since the sync of {tray_text.when(g['since'])}, and "
+                  f"{'is' if n == 1 else 'are'} back:", *(f"    {tray_text._back_name(e, g['side'], remote)}" for e in g["names"]),
+                  *([f"    … and {n - len(g['names']):,} more, whose names are not kept"] if n > len(g["names"]) else []), ""]
+    n = back.get("maybe_count")
+    if n:
+        lines += [f"{tray_text.files(n)} may have come back in a resync that was cut off:", *(f"    {x}" for x in back["maybe"]),
+                  *([f"    … and {n - len(back['maybe']):,} more, whose names are not kept"] if n > len(back["maybe"]) else []), ""]
+    rest = tray_text.came_back({**back, "groups": [], "maybe_count": 0}, remote) if not (lines and back["record"] == "ok") else []
+    return lines + [x for line in rest for x in (line, "")]
 
 
 _UNNAMED = ("rclone did not name the files: log_level, quiet or use_json_log in the config file keeps it from that. "

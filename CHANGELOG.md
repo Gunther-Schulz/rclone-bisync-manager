@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **After a resync that a planned run did by itself, the notification, the job in the window and the Log page name the files that came back**: those that had been on both sides at the last sync and were missing on one since. With each: whether it was changed meanwhile, and the new name where it had been renamed. So far only their number was said. The program cannot know why a file was missing (deleted, renamed, or a drive that was away), and says so. Where rclone's record of the last sync is gone or cannot be matched to the job (a remote of type `alias`), it says that nobody can tell. Nothing about the resync itself has changed.
+
 ## [0.4.0b7] - Beta (2026-12-29)
 
 **Files could be lost: look at your config and your environment if you use 0.4.0b6 or older.** These options of rclone undo a guard, and nothing said so. Who has none of them is not concerned.

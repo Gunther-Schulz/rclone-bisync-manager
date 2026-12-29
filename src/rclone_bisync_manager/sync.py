@@ -13,7 +13,7 @@ from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
 )
 from rclone_bisync_manager.config import crossing_filters, options_for
-from rclone_bisync_manager import locks, runs, standstill, tray_link
+from rclone_bisync_manager import came_back, locks, runs, standstill, tray_link
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain
 from rclone_bisync_manager.utils import note_changed_filters, rules_file_problem
@@ -481,7 +481,7 @@ def _perform(key, context):
 
     if context is None:
         raise ValidationError("perform_sync_operations requires context.")
-    value = context.job
+    value, started = context.job, datetime.now()
     local_path = os.path.join(context.local_base_path, value.local)
     remote_path = f"{value.rclone_remote}:{value.remote}"
 
@@ -687,6 +687,7 @@ def _perform(key, context):
                                               last_sync=datetime.now())
             if bisync_result == "COMPLETED":
                 store.sync_state.folders[key] = [remote_path, local_path]
+                store.sync_state.good_starts[key] = started.isoformat()
             store.save()
         return bisync_result == "COMPLETED"
     except Exception as e:
@@ -921,7 +922,7 @@ def resync(key, remote_path, local_path, context):
     if not context.dry_run and (not context.force_resync or getattr(context, "resync_mode", None) in BY_DATE):
         wait_for_a_choice(key, remote_path, local_path, context)
     safety = resync_safety_args(key, local_path, context)
-    first = not expects_files(key, context)
+    first, back, seen = not expects_files(key, context), None, {}
     if not context.dry_run:
         try:
             report_cut_off(key, local_path, context, stamp)
@@ -929,7 +930,8 @@ def resync(key, remote_path, local_path, context):
             msg = f"Not started, nothing was changed: the backups of an earlier resync cannot be put away ({e})."
             tell_once(key, f"{key}: the resync did not start", msg)
             raise SyncError(msg)
-        copies, hidden, local_backup = keep_versions(key, remote_path, local_path, context, stamp)
+        copies, hidden, local_backup = keep_versions(key, remote_path, local_path, context, stamp, seen)
+        back = look_what_is_missing(key, remote_path, local_path, context, seen)
         if has_files(local_path) and (copies or _configured(context, "backup_dir1") is not None):
             first = False       # files on both sides: the whole cache may be lost, and deleted files come back
     rclone_args = ['rclone', 'bisync', remote_path, local_path, '--resync']
@@ -948,9 +950,37 @@ def resync(key, remote_path, local_path, context):
 
     if not context.dry_run:
         drop_unneeded(hidden, local_path, local_backup)
+        if sync_result == "COMPLETED":
+            note_what_came_back(key, back, context)
         report_resync(key, local_path, context, sync_result, copies, stamp,
                       _resync_reason_of(said, first), first)
     return sync_result, result.returncode
+
+
+def look_what_is_missing(key, remote_path, local_path, context, seen):
+    """While rclone's record of the last good run is still there. The resync does not wait for it or fail by it."""
+    try:
+        return came_back.Look(key, remote_path, local_path, options_for('bisync', context, context.job), seen["here"], seen["there"],
+                              (context.state_store or get_sync_state_store()).sync_state, context.force_resync)
+    except Exception as e:
+        log_error(f"Which files the resync of {key} brings back cannot be told: {e}")
+        return None
+
+
+def note_what_came_back(key, back, context):
+    recorder = getattr(context, "recorder", None)
+    if recorder is None or not getattr(recorder, "resync", None):
+        return
+    try:
+        found = back.result(lambda args: run_rclone_command(args, context)) if back else {"record": "error"}
+    except Exception as e:
+        log_error(f"Which files the resync of {key} brought back cannot be told: {e}")
+        found = {"record": "error"}
+    if found and not (context.force_resync and found["record"] == "error"):
+        recorder.resync["back"] = found
+        for group in found.get("groups") or ():
+            log_message(f"Resync of {key} brought back what was missing on the {group['side']} side since {group['since']}: "
+                        + ", ".join(printable(n[0]) for n in group["names"]))
 
 
 def cannot_look(key, error):
@@ -1001,10 +1031,10 @@ def wait_for_a_choice(key, remote_path, local_path, context):
     raise SyncError(msg)
 
 
-def keep_versions(key, remote_path, local_path, context, stamp):
+def keep_versions(key, remote_path, local_path, context, stamp, seen=None):
     """Look at both sides, then save what the resync may replace and rclone will not back up: the
     remote's versions, and local files hidden by a filter. Raises when that cannot be done: then there
-    is no resync. Returns (folder of the remote's versions or None, saved hidden local files, their folder)."""
+    is no resync. `seen` is given all names of both sides. Returns (folder of the remote's versions or None, saved hidden local files, their folder)."""
     options = options_for('resync', context, context.job)
 
     def run(args):
@@ -1018,6 +1048,8 @@ def keep_versions(key, remote_path, local_path, context, stamp):
     if bool(remote_files) != bool(local_files) and _must_have_files(key, "local" if remote_files else "remote", context):
         refuse_missing_side(key, local_path if remote_files else remote_path)
 
+    if seen is not None:
+        seen.update(here=local_files, there=remote_files)
     root = backup_folder(key, local_path, context)
     names = [] if _configured(context, "backup_dir1") is not None else on_both_sides(remote_files, local_files)
     folder = os.path.join(root, "remote-pending") if root else None
@@ -1025,6 +1057,8 @@ def keep_versions(key, remote_path, local_path, context, stamp):
     try:
         if crossing_filters(options):
             everything = list_files(remote_path, without_filters(options), run)
+            if seen is not None:
+                seen["there"] = everything
             names += on_both_sides(missing_from(everything, remote_files), local_files)
         if names and not folder:
             raise SyncError("every local folder for them lies inside a synced folder or cannot be written to")
@@ -1053,8 +1087,12 @@ NOTHING_MISSING = "No file was missing on either of them."
 
 def _brought_back(context):
     """How many files a resync copied to the side that lacked them: new ones, and those that had been deleted."""
-    plain = "What was missing on one of them was copied from the other."
+    from rclone_bisync_manager.tray_text import came_back as in_words
+
     recorder = getattr(context, "recorder", None)
+    found = (getattr(recorder, "resync", None) or {}).get("back")
+    back = " ".join(in_words(found, f"{context.job.rclone_remote}:{context.job.remote}")) if found else ""
+    plain = f"What was missing on one of them was copied from the other. {back}".rstrip()
     try:
         if recorder is None or recorder.shown is False:
             return plain
@@ -1065,9 +1103,11 @@ def _brought_back(context):
     here, there = counts.get("new local", 0), counts.get("new remote", 0)
     said = " and ".join(f"{n} file{'' if n == 1 else 's'} to {place}" for n, place in ((here, "this computer"), (there, "the other side")) if n)
     if not here and not there:
-        return NOTHING_MISSING
-    return (f"What was on one side only was copied: {said}. "
-            f"The Log page names them. If you had deleted or renamed one of them since the last sync, it is back under its old name.")
+        return f"{NOTHING_MISSING} {back}" if found and found.get("maybe_count") else NOTHING_MISSING
+    copied = f"What was on one side only was copied: {said}. "
+    if back:
+        return copied + back
+    return (f"{copied}The Log page names them. If you had deleted or renamed one of them since the last sync, it is back under its old name.")
 
 
 def put_away_earlier(root):

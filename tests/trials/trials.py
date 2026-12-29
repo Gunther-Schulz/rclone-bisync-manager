@@ -1854,6 +1854,85 @@ def store_away(w, kind):
     w.expect(same(w, far, "once it is back")["f01"] == b"f01 changed meanwhile\n", "the change is carried over")
 
 
+def last_back(w):
+    """What the newest kept run says about files that came back; prints what the user is shown of it."""
+    code = ("import json; from rclone_bisync_manager import runs, tray_runs; r = runs.read(runs.files(runs.folder('job'))[-1]); "
+            "print(json.dumps([(r.get('resync') or {}).get('back'), tray_runs.describe(r).split('— What rclone')[0]]))")
+    back, page = json.loads(subprocess.run(["/venv/bin/python3", "-c", code], env=w.env, capture_output=True, text=True).stdout)
+    print("\n".join("  log page: " + x for x in page.splitlines()))
+    said = w.read(f"{ROOT}/notify.log").splitlines()[-1:]
+    print("  told:", *said)
+    return back, page, " ".join(said)
+
+
+def back_names(back):
+    return {n[0]: (g["side"], n[1], n[2]) for g in (back or {}).get("groups") or () for n in g["names"]}
+
+
+def came_back(w, kind):
+    """Deleted, renamed, changed meanwhile, on either side; then the filters change, and a planned run resyncs."""
+    w.serve(kind, "--dir-cache-time", "1s"); w.seed()
+    os.remove(f"{w.local}/f01"); os.remove(f"{w.remote}/f02"); os.remove(f"{w.local}/f05"); os.remove(f"{w.remote}/f05")
+    os.rename(f"{w.local}/f03", f"{w.local}/f03 renamed"); os.rename(f"{w.remote}/f06", f"{w.remote}/f06 renamed there")
+    os.remove(f"{w.local}/f04"); w.want("f04", w.put(w.remote, "f04", "f04 worked on there meanwhile", 100))
+    if kind == "sftp": os.rename(f"{w.local}/f07", f"{w.local}/F07")      # without file times such a job waits for a choice
+    shutil.rmtree(f"{w.local}/sub")
+    w.put(w.local, "new", "new", 100); w.put(w.remote, "new there", "new there", 100); time.sleep(3)
+    w.job["rclone_options"] = {"exclude": ["*.other"]}; w.sync()
+    back, page, told = last_back(w); names = back_names(back); dates = kind == "sftp"
+    w.expect(names == {"f01": ("local", False if dates else None, None), "f02": ("remote", False if dates else None, None),
+                       "f03": ("local", False if dates else None, "f03 renamed" if dates else None),
+                       "f06": ("remote", False if dates else None, "f06 renamed there" if dates else None),
+                       "f04": ("local", True, None), **({"f07": ("local", False, "F07")} if dates else {}),
+                       "sub/deep/x01": ("local", False if dates else None, None)}, f"just these came back: {names}")
+    w.expect("f01" in told and "f02" in told and "had been missing" in told and "f05" not in told + page, "told, and on the Log page")
+    w.sync(); w.sync(); w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"} and w.names(w.local) == w.names(w.remote), "and goes on")
+    w.sync("--resync", "job"); os.remove(f"{w.local}/f01"); w.sync("--resync", "job")
+    w.expect("f01" in w.names(w.local) and last_back(w)[0] is None, "after a resync that was asked for no names")
+
+
+def came_back_nobody_knows(w, how):
+    """The record is gone, or is another one's."""
+    if how != "alias":
+        w.serve("sftp", "--dir-cache-time", "1s")
+    w.seed(); lists = w.env["XDG_CACHE_HOME"] + "/rclone/bisync"
+    os.remove(f"{w.local}/f01")
+    if how == "gone": shutil.rmtree(lists)
+    if how == "old":
+        for n in os.listdir(lists): os.utime(f"{lists}/{n}", (OLD, OLD))
+    w.job["rclone_options"] = {"exclude": ["*.other"]}; w.sync()
+    back, _, told = last_back(w)
+    w.expect("f01" in w.names(w.local) and back["record"] == ("gone" if how == "gone" else "other") and not back["groups"]
+             and ("is gone." if how == "gone" else "cannot be matched") in told, "says that nobody can tell")
+
+
+def came_back_cut_off(w, how):
+    """The resync is killed on its way, and done again: with the files it had brought back, or with a drive mounted in between."""
+    w.serve("sftp", "--dir-cache-time", "1s"); w.seed()
+    for n in ("f01", "f02"): os.remove(f"{w.local}/{n}")
+    w.put(w.remote, "big.dat", "big", 100, 6_000_000); w.put(w.remote, "zz.dat", "zz", 100, 6_000_000); time.sleep(3)
+    w.job["rclone_options"] = {"exclude": ["*.other"]}; w.slow(); p = w.cli("sync", "job", wait=False)
+    note = lambda: any("came-back.json" in fs for _, _, fs in os.walk(w.env["XDG_STATE_HOME"]))
+    for _ in range(400):
+        if note() and (how == "before" or "f01" in w.names(w.local)): break
+        time.sleep(0.05)
+    w.expect(note(), "written down before the resync"); time.sleep(0 if how == "before" else 1)
+    p.kill(); subprocess.run(["pkill", "-9", "-x", "rclone"]); time.sleep(1); w.slow(False); w.server_dies(); w.serve("sftp", "--dir-cache-time", "1s")
+    print("  here after the kill:", w.names(w.local)); was = {"f01", "f02"} & {*w.names(w.local)} or {"f01"}
+    if how == "before":
+        w.put(w.local, "f01", "f01 first", 1)      # as if a drive had been mounted
+    w.sync(); w.sync() if w.state()["resync"] != "COMPLETED" else None
+    back, page, told = last_back(w)
+    w.expect(was <= {*back["maybe"]} and {*back["maybe"], *back_names(back)} == {"f01", "f02"} and "may have come back" in told + page, f"what was there already is only said to be possible: {back}")
+    w.expect(not any(n[2] for g in back["groups"] for n in g["names"]), "a half copied file is no new name")
+    w.expect(not note(), "and then no longer noted")
+
+
+for _how in ("sftp", "webdav"): CASES[f"came-back-{_how}"] = lambda w, h=_how: came_back(w, h)
+for _how in ("gone", "old", "alias"): CASES[f"came-back-record-{_how}"] = lambda w, h=_how: came_back_nobody_knows(w, h)
+for _how in ("before", "after"): CASES[f"came-back-cut-{_how}"] = lambda w, h=_how: came_back_cut_off(w, h)
+
+
 for _f in (store_everyday, store_conflict, store_deletions, store_resync, store_resync_here, store_resync_there, store_cut_off, store_away):
     for _kind in ("sftp", "webdav", "s3", "crypt", "crypt-s3", "crypt-webdav"):
         CASES[f"{_f.__name__[6:].replace('_', '-')}-on-{_kind}"] = lambda w, f=_f, k=_kind: f(w, k)

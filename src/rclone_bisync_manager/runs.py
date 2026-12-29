@@ -311,6 +311,32 @@ def deleted_lately(key, now=None):
         return None
 
 
+_BACK = {}       # folder of a job: (its kept runs, what the newest resync brought back)
+
+
+def brought_back(key, now=None):
+    """{at, back}: what the newest resync said about files that came back (came_back.Look.result), if that was within a day."""
+    place = folder(key)
+    kept = files(place)
+    if _BACK.get(place, (None,))[0] != kept:
+        found = None
+        for path in reversed(kept):
+            run = read(path) or {}
+            if run.get("kind") == "resync" and run.get("result") != "cut" and not run.get("dry"):
+                back = (run.get("resync") or {}).get("back")
+                copied = any((run.get("counts") or {}).get(f"new {side}") for side in ("local", "remote")) or not run.get("named", True)
+                if back and (back.get("count") or back.get("maybe_count") or back["record"] != "ok" and copied):
+                    found = {"at": run.get("ended"), "back": {**back, "maybe": back.get("maybe", [])[:5], "groups": [
+                        {**g, "names": g["names"][:5]} for g in back.get("groups") or ()]}}
+                break
+        _BACK[place] = (kept, found)
+    found = _BACK[place][1]
+    try:
+        return found if found and (now or datetime.now()) - datetime.fromisoformat(found["at"]) < timedelta(days=1) else None
+    except (TypeError, ValueError):
+        return None
+
+
 # -- while a job runs
 CURRENT = None      # the recorder of the run that is going on in this process
 

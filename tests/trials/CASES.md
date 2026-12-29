@@ -104,3 +104,6 @@ What each one expects stands in its description in `trials.py`.
 | emptied-on-purpose | what the README says to do when a folder was emptied on purpose |
 | server-goes-in-the-middle | the server goes away during a run, a resync is owed after it: told once, nothing lost |
 | dry-run-by-hand | `-d` with sync and with a daemon changes nothing; add-sync refuses it |
+| came-back-sftp, -webdav | after a planned resync just the files that came back are named: deleted, renamed, changed meanwhile, on either side; with and without file times; none after a resync that was asked for |
+| came-back-record-gone, -old, -alias | no record of the last sync, or one that is not this job's: says that nobody can tell |
+| came-back-cut-before, -after | the resync is killed and done again: what was there already is only called possible |

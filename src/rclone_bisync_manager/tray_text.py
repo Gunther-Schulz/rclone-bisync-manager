@@ -116,7 +116,7 @@ def _dry(key, job, status, now):
     """Whatever an earlier run left behind: "In sync" would be untrue as long as nothing is carried over."""
     rest = _at_rest(key, {**job, sp.JOB_ERROR: job.get(sp.JOB_ERROR) if (job.get(sp.JOB_ERROR) or {}).get("live") else None, sp.RESYNC_REASON: None,
                           sp.SYNC_STATUS: "COMPLETED", sp.RESYNC_STATUS: "COMPLETED", sp.CUT_OFF: None, sp.HASH_WARNINGS: None, sp.MOVED: None,
-                          sp.KEPT_TWICE: [], sp.DELETED: None}, status, now)
+                          sp.KEPT_TWICE: [], sp.DELETED: None, sp.BROUGHT_BACK: None}, status, now)
     if rest.state != "ok":
         return rest
     view = _fresh(key, job, now)
@@ -351,6 +351,9 @@ def _what_else(view, job, now):
             names = ", ".join(gone_too["names"]) + (" …" if n > len(gone_too["names"]) else "") if only else ""
             more.append(f"{files(n)} {'was' if n == 1 else 'were'} deleted {'on' if side == 'remote' else 'in'} {place} at {when(gone_too['at'], now)}, because "
                         f"{'it was' if n == 1 else 'they were'} gone {other}{': ' if names else '.'}{names}{'. ' if names else ' '}A renamed file is told so too, under its old name.")
+    if job.get(sp.BROUGHT_BACK):
+        told = job[sp.BROUGHT_BACK]
+        more.append(f"A resync ran at {when(told['at'], now)}. " + " ".join(came_back(told["back"], view.remote, now=now)))
     if job.get(sp.MISSED):
         view.missed = when(job[sp.MISSED], now)
         more.append(f"The run planned for {view.missed} did not take place: this program or the computer was off.")
@@ -359,6 +362,38 @@ def _what_else(view, job, now):
                     "What helps: two lines in rclone_options of the config file, \"compare: size,checksum\" and \"download_hash: null\". Every file is then "
                     "downloaded at every run to compare it. Where files differ already, the job then asks once which side stays.")
     view.text = "\n".join(x for x in (*more, view.text) if x)
+
+
+def _back_name(entry, side, remote):
+    name, changed, renamed = entry
+    more = ([f"now also there as {renamed}"] if renamed else []) + ([f"changed since {f'on {remote}' if side == 'local' else 'on this computer'}"] if changed else [])
+    return name + (f" ({', '.join(more)})" if more else "")
+
+
+def came_back(back, remote, some=5, now=None):
+    """Sentences on the files a resync brought back (came_back.Look.result), with `some` names of each kind."""
+    if back["record"] == "error":
+        return ["Which of them had been missing since the last sync could not be looked up; the program's log says why."]
+    said, unsure = [], False
+    for g in back.get("groups") or ():
+        n, side = g["count"], g["side"]
+        at = when(g["since"], now)
+        said.append(f"{files(n)} that had been missing {'on this computer' if side == 'local' else f'on {remote}'} since the sync of {at} "
+                    f"{'is' if n == 1 else 'are'} back: {', '.join(_back_name(e, side, remote) for e in g['names'][:some])}{' …' if n > some else '.'}")
+        unsure = unsure or any(changed is None for _, changed, _ in g["names"])
+    if said:
+        said.append("Whether deleted, renamed, or on a drive that was away, nobody can tell. The Log page names them.")
+        if unsure:
+            said.append(f"Whether {'the others' if any(e[1] for g in back['groups'] for e in g['names']) else 'they'} were changed meanwhile cannot be told: this job does not compare file times, or a side keeps none.")
+    n = back.get("maybe_count")
+    if n:
+        said.append(f"{files(n)} may have come back in a resync that was cut off: {', '.join(back['maybe'][:some])}{' …' if n > some else '.'}")
+    if back["record"] in ("gone", "other"):
+        said.append(f"Nobody can tell whether {'another' if said else 'a'} deleted file is among them: rclone's record of the last sync "
+                    + ("is gone." if back["record"] == "gone" else "cannot be matched to this job."))
+    elif back["record"] == "ok" and not said and not back.get("groups"):
+        said.append(f"By rclone's record of the sync of {when(back['since'], now)}, none of them had been missing since.")
+    return said
 
 
 def _is_back(view, plan, waits):

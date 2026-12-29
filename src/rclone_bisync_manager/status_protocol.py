@@ -42,6 +42,7 @@ JOB_ERROR = "error"            # {kind, side, message, timestamp, back} of the l
 RESYNC_REASON = "resync_reason"    # why a resync is owed (tray_text.WHY), None: none is owed, or the first sync
 KEPT_TWICE = "kept_twice"      # files that lie there in two versions, since both sides had changed them (runs.kept_twice)
 DELETED = "deleted"            # what the runs of the last day deleted: {at, local, remote: numbers, names}, or None (runs.deleted_lately)
+BROUGHT_BACK = "brought_back"  # what a resync of the last day brought back: {at, back}, or None (runs.brought_back)
 DRY_RUN = "dry_run"        # nothing is really synced
 MOVED = "moved"                # the config names other folders than those of the last good run
 CUT_OFF = "cut_off"            # start of the last run, if that was cut off before its end
