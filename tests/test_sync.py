@@ -87,11 +87,12 @@ def test_a_cloud_without_file_times_is_told_once(tmp_path, monkeypatch):
     empty = SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={}, rclone_remote="mega", remote="m", local="l")
     context = SimpleNamespace(job=empty, rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None)
     blind = "NOTICE: WARNING: Modtime compare was requested but at least one remote does not support it. It is recommended\n"
-    plain = "INFO  : Setting --ignore-listing-checksum as neither --checksum nor --compare checksum are set.\n"
+    empty.rclone_options = {"compare": "size,modtime,checksum"}
     sync.report_no_times("j", blind, context)                                   # the checksum sees the change
     assert not said and not runs.no_times("j")
     sync.report_no_times("j", blind + "Path1 and Path2 have no hashes in common; falling back\n", context)
-    sync.report_no_times("j", plain + blind, context)
+    empty.rclone_options = {"log_level": "NOTICE"}
+    sync.report_no_times("j", blind, context)
     assert len(said) == 1 and "mega" in said[0][1] and runs.no_times("j") and not runs.files(runs.folder("j"))
     sync.report_no_times("j", "", context)                                       # the config was changed
     assert not runs.no_times("j")

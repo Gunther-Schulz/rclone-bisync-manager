@@ -90,9 +90,11 @@ def coarse_times(remote_path, local_path, options):
     with "all files were changed", or a file deleted on the other side comes back. Told of it (--modify-window) it does neither."""
     if options.get('modify_window') or os.environ.get('RCLONE_MODIFY_WINDOW') or 'modtime' not in str(options.get('compare') or 'modtime'):
         return None
-    path, found = listing_file(remote_path, local_path, options, ('.path2.lst', '.path2.lst-err')), None
+    path, found = listing_file(remote_path, local_path, options, ('.path2.lst', '.path2.lst-err')), []
+    fine = False
     for name, (size, at) in (read_listing(path) if path else {}).items():
         if at[23:] != "000000+0000":        # finer than a thousandth: nothing was cut off
+            fine = True
             continue
         try:
             s = os.stat(os.path.join(local_path, name))
@@ -101,10 +103,12 @@ def coarse_times(remote_path, local_path, options):
             continue
         if off and str(s.st_size) == size:
             if at[20:23] == "000" and off < 10**9:
-                return "1s"
-            if off < 10**6:
-                found = "1ms"
-    return found
+                found.append("1s")
+            elif off < 10**6:
+                found.append("1ms")
+    if len(found) == 1 and fine:
+        return None     # one file among others that are exact: changed within the second it had
+    return max(found, key=len, default=None) and ("1s" if "1s" in found else "1ms")
 
 
 def had_files(remote_path, local_path, options, exact_only=False):

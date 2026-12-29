@@ -87,6 +87,12 @@ def _run_tracked(command: List[str], timeout: Optional[float] = None,
     return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
 
 
+def current_pid() -> Optional[int]:
+    """The rclone that works for a sync now, if any."""
+    with _current_child_lock:
+        return _current_child.pid if _current_child is not None and _current_child.returncode is None else None
+
+
 def terminate_current_child(grace_seconds: float = 30) -> bool:
     """Terminate the running rclone, if any. Returns True if one was signalled.
 

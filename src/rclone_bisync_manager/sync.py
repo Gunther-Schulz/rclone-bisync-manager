@@ -406,7 +406,7 @@ def perform_sync_operations(key, context=None):
     try:
         if recorder is not None:
             context.recorder = recorder
-            watched = standstill.watch(recorder, f"{context.job.rclone_remote}:{context.job.remote}", options_for("bisync", context, context.job))
+            watched = standstill.watch(recorder, f"{context.job.rclone_remote}:{context.job.remote}")
         good = _perform(key, context)
         return good
     except Exception as e:
@@ -761,9 +761,10 @@ def report_no_times(key, output, context):
     """The other side keeps no file times, and nothing else tells rclone that a file of the same size was changed. The run then ends
     well without it. Told once for each job; the window goes on saying it."""
     try:
+        options = options_for('bisync', context, context.job)
         blind = "Modtime compare was requested but at least one remote does not support it" in output and (
-            "have no hashes in common" in output or "neither --checksum nor --compare checksum are set" in output)
-        if not blind and runs.names_shown(options_for('bisync', context, context.job)) is False:
+            "have no hashes in common" in output or "checksum" not in options and "checksum" not in str(options.get("compare")))
+        if not blind and ("quiet" in options or str(options.get("log_level") or "").upper() in ("WARNING", "ERROR", "CRITICAL", "EMERGENCY", "ALERT")):
             return      # rclone was told to say less
         if runs.no_times(key, blind):
             notify_user(f"{key}: some changes are not seen", f"{_remote(context).partition(':')[0]} keeps no times of files. A file that you change without a change of its size, "

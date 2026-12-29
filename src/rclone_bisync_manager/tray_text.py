@@ -154,12 +154,12 @@ def _syncing(key, job, status, now):
     since = f"since {when(p['since'], now)}" if p.get("since") else f"for {(p.get('still') or 0) // 60} min"      # an older daemon
     if answers is False:
         view.title, view.short = f"Waiting for the other side{_since(p.get('since'), now)}", AWAY
-        view.text += (f". Nothing has moved {since}: {there} does not answer. rclone waits, and goes on by itself when it can be reached. "
+        view.text += (f". Nothing has moved {since}: {there} does not answer. rclone goes on trying to reach it. "
                       f"The other jobs wait meanwhile")
     elif (p.get("still") or 0) >= STILL:
-        why = (f", but {there} answers: a very large file, a slow line, or the other side is at work" if answers else
+        why = (f", but {there} can be reached: a very large file, a slow line, or the other side is at work" if answers else
                f": a very large file, or {there} does not answer")
-        view.text += (f". rclone has reported nothing {since}, so it cannot be told whether files move" + (f"; {there} answers" if answers else "")
+        view.text += (f". rclone has reported nothing {since}, so it cannot be told whether files move" + (f"; {there} can be reached" if answers else "")
                       if p.get("silent") else f". Nothing has moved {since}{why}") + ". The other jobs wait meanwhile"
     if answers is False or (p.get("still") or 0) >= STILL:
         view.actions = [("stop_run", "Stop this run…")]

@@ -1,46 +1,64 @@
 """A run in which nothing moves. rclone does not fail when the connection is gone, it waits, and the other jobs with it. So the run
-is watched whether a window is open or not; where nothing has moved for a while, the other side is asked by an rclone of its own.
-Only one that gives no answer is told: a slow line, a huge file or a server at work look the same from here. The sync is never touched."""
+is watched whether a window is open or not; where nothing has moved for a while, the addresses it was connected to are tried.
+Only if none can be reached is it told: a slow line, a huge file or a server at work look the same from here. The sync is never touched."""
 
 import logging
 import os
-import re
 import shutil
 import signal
+import socket
 import subprocess
-import tempfile
+import sys
 import threading
 import time
 import uuid
 
 from rclone_bisync_manager import tray_link
 from rclone_bisync_manager.logging_utils import log_error, log_message
-from rclone_bisync_manager.reasons import NO_NETWORK
-from rclone_bisync_manager.resync_backup import _for_copy, option_args, without_filters
+from rclone_bisync_manager.subprocess_executor import current_pid
 
 STILL = 120         # seconds without a movement after which the other side is asked
 TOLD = 300          # and after which it is told that it does not answer
 LOOK = 10
 AGAIN = 60          # after a question without an answer; two of them, and it is told
 LATER = 300         # after one with an answer
-WAIT = 60           # an answer may take so long: the line can be full of the run's own files
+WAIT = 10           # for each address; the line can be full of the run's own files
+KNOWN = 5           # addresses, the last ones used
 
 
-def answers(remote, options, wait=WAIT):
-    """Does the other side answer? Whatever it says is an answer, "no such folder" and "no" too."""
-    options = {k: v for k, v in _for_copy(without_filters(options)).items()
-               if not k.startswith(("log", "stats", "use_json_log", "verbose", "quiet", "retries", "low_level", "timeout", "contimeout"))}
-    command = ["rclone", "lsjson", "--stat", remote, *option_args(options), "--retries=1", "--low-level-retries=1", "--contimeout=20s",
-               "--timeout=40s", "--ask-password=false", "--log-file="]
-    with tempfile.TemporaryFile("w+", errors="replace") as said:
-        p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=said, start_new_session=True)
+def peers(pid):
+    """[(family, address, port)] that a process is connected to, or tries to be, by the kernel's lists. No answer: []."""
+    found, own = [], set()
+    try:
+        for n in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                own.add(os.readlink(f"/proc/{pid}/fd/{n}"))
+            except OSError:
+                pass        # just closed
+        for name, family in (("tcp", socket.AF_INET), ("tcp6", socket.AF_INET6)):
+            with open(f"/proc/{pid}/net/{name}") as f:
+                for line in f.readlines()[1:]:
+                    x = line.split()
+                    host, port = x[2].split(":")
+                    if f"socket:[{x[9]}]" in own and int(port, 16):
+                        raw = b"".join(int(host[i:i + 8], 16).to_bytes(4, sys.byteorder) for i in range(0, len(host), 8))
+                        found.append((family, socket.inet_ntop(family, raw), int(port, 16)))
+    except (OSError, ValueError, IndexError):       # it has ended
+        pass
+    return found
+
+
+def answers(known):
+    """Can one of these addresses be connected to? Only that: no login and no listing, which could disturb the running rclone."""
+    for family, host, port in known:
         try:
-            code = p.wait(wait)
-        except subprocess.TimeoutExpired:
-            p.kill()        # not waited for: on a network drive that is away it may hang even then
-            return False
-        said.seek(0)
-        return code == 0 or not re.search(NO_NETWORK, said.read(), re.IGNORECASE)
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(WAIT)
+                s.connect((host, port))
+                return True
+        except OSError:
+            pass
+    return False
 
 
 class Notice:
@@ -49,8 +67,7 @@ class Notice:
     def __init__(self, key, remote, since):
         self.id, self.sender = uuid.uuid4().hex, None
         title = f"{key}: the other side does not answer"
-        body = (f"Nothing has moved since {since[11:16]}. The run waits, and goes on by itself once {remote} can be reached. The other jobs wait "
-                f"meanwhile. This message then goes away.")
+        body = (f"Nothing has moved since {since[11:16]}. rclone goes on trying to reach {remote}. The other jobs wait meanwhile.")
         log_message(f"NOTIFY: {title} -- {body}", logging.WARNING)
         if tray_link.send({"tell": {"title": title, "body": body, "job": key, "id": self.id}}) or not shutil.which("notify-send"):
             return
@@ -82,8 +99,8 @@ def tell(key, remote, since):
 class Watch:
     """Of one run, from its recorder. Its errors never reach the sync."""
 
-    def __init__(self, recorder, remote, options):
-        self.recorder, self.remote, self.options = recorder, remote, options
+    def __init__(self, recorder, remote):
+        self.recorder, self.remote, self.known = recorder, remote, []
         self.over, self.misses, self.next, self.note = threading.Event(), 0, 0.0, None
         self.lock = threading.Lock()
 
@@ -101,20 +118,23 @@ class Watch:
 
     def look(self):
         r = self.recorder
+        pid = current_pid()
+        for peer in peers(pid) if pid else ():
+            self.known = [peer, *(k for k in self.known if k != peer)][:KNOWN]
         p = r.progress()
         if p["still"] < STILL and not self.misses:      # once a question had no answer, it is asked on: rclone's own next try looks like a movement
             r.answers = None
             return
-        if time.monotonic() < self.next:
+        if time.monotonic() < self.next or not self.known:      # an ssh of its own, a network drive: it cannot be told
             return
-        up = answers(self.remote, self.options)
+        up = answers(self.known)
         with self.lock:
             if self.over.is_set():
                 return
             self.next = time.monotonic() + (LATER if up else AGAIN)
             if up:
                 if self.note:
-                    log_message(f"{r.key}: {self.remote} answers again.")
+                    log_message(f"{r.key}: {self.remote} can be reached again.")
                 self.misses = 0
                 r.away, r.answers = None, True
                 self._take_back()
@@ -139,8 +159,8 @@ class Watch:
             self._take_back()
 
 
-def watch(recorder, remote, options):
+def watch(recorder, remote):
     try:
-        return Watch(recorder, remote, options).start() if recorder is not None else None
+        return Watch(recorder, remote).start() if recorder is not None else None
     except Exception as e:
         log_error(f"The run of {recorder.key} is not watched: {e}")

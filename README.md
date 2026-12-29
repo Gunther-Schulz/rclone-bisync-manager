@@ -98,7 +98,7 @@ Trials on made-up files with rclone 1.76.1 (`tests/trials/`): first sync, change
 Known weak spots are under [What it does not protect you from](#what-it-does-not-protect-you-from). Two that came up with these storages:
 
 - **Crypt has no checksums**, and WebDAV with `vendor = other` has no file times. With both together a change that leaves the size as it was is not seen.
-- **A server that does not answer in the middle of a run** is tried again by rclone for many minutes, and the job stands still for that long. The window then says since when, and after five to nine minutes there is one notification, which goes away when the server answers again. `low_level_retries` in `rclone_options` makes the wait shorter.
+- **A server that does not answer in the middle of a run** is tried again by rclone for many minutes, and the job stands still for that long. The window then says since when, and after five to seven minutes there is one notification, which is taken back when the server can be reached again (with notify-send 0.8 or newer). `low_level_retries` in `rclone_options` makes the wait shorter.
 
 **Do you use it with something in the right column?** Please [open an issue](https://github.com/Gunther-Schulz/rclone-bisync-manager/issues) and say what you use, your rclone version, and whether it works; that helps as much as a bug report.
 

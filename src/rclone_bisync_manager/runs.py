@@ -49,7 +49,7 @@ class Words:
     def __init__(self):
         self.changes, self.count, self.counts = [], 0, {}      # counts: of each kind and side, "new local"
         self.queued = self.copied = self.listed = 0
-        self.sent, self.checked, self.fast = None, 0, False     # of rclone's report, once a minute unless the config says otherwise
+        self.sent, self.checked, self.fast, self.speed = None, 0, False, 0     # of rclone's report, once a minute unless the config says otherwise
         self.reported = None
         self.started = self.failed_lines = False
         self.links = []         # left out by rclone
@@ -79,8 +79,10 @@ class Words:
         if m:
             self.checked = int(m[1])
         m = _SENT.match(line)
-        if m:       # a large number moves in large steps, so the speed counts too; it fades away within minutes
-            self.sent, self.fast, self.reported = m[1], bool(m[3]) and float(m[2]) > 0, time.monotonic()
+        if m:       # a large number moves in large steps, so the speed counts too, but not while it only fades away
+            speed = float(m[2]) * 1024 ** " kMGTP".replace("k", "K").find(m[3][:1].upper() or " ")
+            self.fast, self.speed = speed >= max(1024, self.speed), speed
+            self.sent, self.reported = m[1], time.monotonic()
         m = _LINE.match(line)
         if not m:
             return

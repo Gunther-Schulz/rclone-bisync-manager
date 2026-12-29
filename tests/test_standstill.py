@@ -1,7 +1,5 @@
 """A run in which nothing moves: seen without anybody looking, told once where the other side does not answer, taken back."""
 import os
-import signal
-import subprocess
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -10,6 +8,7 @@ import pytest
 
 from rclone_bisync_manager import reasons, runs, standstill, tray_link, tray_text
 from rclone_bisync_manager import status_protocol as sp
+from conftest import REAL
 from test_runs import context
 
 STATS = """Transferred:   	    {} / 9.5 GiB, 8%, {}, ETA 1h2m
@@ -57,6 +56,11 @@ def test_bytes_that_move_are_movement(run):
     assert p["still"] == 7 * 60 and not p["silent"]
 
 
+def test_a_speed_that_only_fades_away_is_no_movement(run):
+    run.minutes(1, "900 MiB", "2.1 MiB/s")
+    assert run.minutes(1, "900 MiB", "90.2 KiB/s")["still"] == 60 and run.minutes(1, "900 MiB", "3.2 KiB/s")["still"] == 120
+
+
 def test_the_time_of_the_last_movement_is_kept(run):
     run.minutes(1, "900 MiB")
     before = run.progress()["since"]
@@ -81,9 +85,9 @@ class Said:
 
 @pytest.fixture
 def watch(run, monkeypatch):
-    said, w = Said(), standstill.Watch(run, "nas:m", {})
+    said, w = Said(), standstill.Watch(run, "nas:m")
     monkeypatch.setattr(standstill, "tell", said.tell)
-    w.up, w.asked = True, 0
+    w.up, w.asked, w.known = True, 0, [(2, "10.0.0.1", 443)]
 
     def answers(*_):
         w.asked += 1
@@ -149,34 +153,34 @@ def test_a_silent_rclone_is_watched_too(run, watch):
     assert len(watch.said.told) == 1
 
 
-@pytest.mark.parametrize("code, words, expected", [
-    (0, "", True), (3, "Failed to lsjson: directory not found", True),
-    (1, 'CRITICAL: Failed to create file system for "h:x": Get "https://a/": couldn\'t fetch token: Post "https://b/": dial tcp: lookup b: '
-        "Temporary failure in name resolution", False),
-    (1, "CRITICAL: Failed: 401 Unauthorized", True), (1, "CRITICAL: 421 There are too many connections", True),
-    (1, 'CRITICAL: Propfind "http://10.0.0.1/": net/http: timeout awaiting response headers', False),
-    (1, 'CRITICAL: Propfind "http://10.0.0.1/": context deadline exceeded', False)])
-def test_what_counts_as_an_answer(monkeypatch, tmp_path, code, words, expected):
-    fake = tmp_path / "rclone"
-    fake.write_text(f"#!/bin/sh\ncat >&2 <<'X'\n{words}\nX\nexit {code}\n")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    assert standstill.answers("nas:m", {"filters_file": "/x", "config": "/c"}) is expected
+def test_the_addresses_of_a_process_and_whether_they_answer(monkeypatch):
+    import socket
+    monkeypatch.setattr(socket, "socket", REAL)         # to a server of this test only
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as c:
+            c.connect(("127.0.0.1", port))
+            assert (socket.AF_INET, "127.0.0.1", port) in standstill.peers(os.getpid())
+        assert standstill.answers([(socket.AF_INET, "127.0.0.1", port)]) is True
+    assert standstill.answers([(socket.AF_INET, "127.0.0.1", port)]) is False
+    assert standstill.peers(2 ** 30) == []
 
 
-def test_a_question_that_hangs_is_no_answer(monkeypatch, tmp_path):
-    fake = tmp_path / "rclone"
-    fake.write_text("#!/bin/sh\nexec sleep 30\n")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    begun = time.monotonic()
-    assert standstill.answers("nas:m", {}, wait=0.3) is False and time.monotonic() - begun < 5
+def test_without_a_known_address_nothing_is_claimed(run, watch):
+    watch.known, watch.up = [], False
+    watch.minutes(30)
+    assert not watch.said.told and run.progress()["answers"] is None and not watch.asked
 
 
 def test_a_token_that_cannot_be_renewed_without_a_network_is_no_refused_login():
     said = ("2026/12/29 10:44:22 CRITICAL: Failed to create file system for \"h:x\": Get \"https://a/\": couldn't fetch token: "
             "Post \"https://b/token\": dial tcp: lookup b: Temporary failure in name resolution")
     assert reasons.kind_of(reasons.cause(said)) == "network"
+    for end in ("EOF", "context deadline exceeded (Client.Timeout exceeded while awaiting headers)", "dial udp 1.1.1.1:53: connect: network is down"):
+        assert reasons.kind_of(reasons.cause(f"CRITICAL: couldn't fetch token: Post \"https://b/token\": {end}")) == "network"
+    assert reasons.kind_of(reasons.cause(said + "\nERROR : /b/m/x: no space left on device")) == "full"
     assert reasons.kind_of(reasons.cause("CRITICAL: couldn't fetch token: invalid_grant: maybe token expired?")) == "login"
 
 
@@ -208,10 +212,10 @@ def view(**progress):
 
 def test_the_window_says_since_when_and_why():
     away, status, jobs = view(answers=False)
-    assert "nas:m does not answer" in away.text and "since 10:52" in away.text and "by itself" in away.text and ("stop_run", "Stop this run…") in away.actions
+    assert "nas:m does not answer" in away.text and "since 10:52" in away.text and "trying" in away.text and ("stop_run", "Stop this run…") in away.actions
     assert tray_text.overall(status, jobs) == "Waiting for the other side" and "waits for the other side" in tray_text.headline(status, jobs)
     there = view(answers=True)[0]
-    assert "since 10:52" in there.text and "nas:m answers" in there.text and "does not answer" not in there.text
+    assert "since 10:52" in there.text and "nas:m can be reached" in there.text and "does not answer" not in there.text
     silent = view(answers=True, silent=True)[0]
     assert "Nothing has moved" not in silent.text and "cannot be told" in silent.text
     assert "10:52" not in view(still=100)[0].text and "10:52" in view(still=10, answers=False)[0].text

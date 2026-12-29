@@ -33,15 +33,16 @@ BY_HAND = ("no_remote", "login", "password")
 
 NO_NETWORK = (r"no such host|connection refused|network is unreachable|no route to host|name resolution|connection timed out|"
               r"i/o timeout|connection reset|connection lost|TLS handshake timeout|dial tcp|unexpected EOF|broken pipe|deadline exceeded|"
-              r"timeout awaiting")
+              r"timeout awaiting|Client\.Timeout|dial udp|network is down")
 
 # What rclone and the servers say, in the order in which it counts.
 _SAID = (
-    ("network", rf"couldn't fetch token: .*(?:{NO_NETWORK})"),     # a login that ran out while the network was away is not a refused one
     ("no_remote", r"didn't find section in config file"),
     ("password", r"decrypt configuration|unable to decrypt|RCLONE_CONFIG_PASS|config(?:uration)? password"),
     ("remote_full", r"insufficient storage|quota ?exceeded|quotaExceeded|not enough (?:quota|space)|507 "),
     ("full", r"no space left on device|disk quota exceeded"),
+    ("network", rf"couldn't fetch token: .*(?:{NO_NETWORK}|EOF)"),     # a login that ran out while the network was away is not a refused one
+    ("server", r"couldn't fetch token: .*\b50[0-4]\b"),
     ("login", r"invalid_grant|couldn't fetch token|token (?:has )?expired|\b401 |error 401\b|invalid authentication credentials|unauthorized|unauthenticated|unable to authenticate|"
               r"invalidaccesskeyid|signaturedoesnotmatch|authentication ?failed|login incorrect|empty token found"),
     ("network", NO_NETWORK),

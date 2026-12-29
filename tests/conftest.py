@@ -13,6 +13,7 @@ import pytest  # noqa: E402
 from rclone_bisync_manager import runtime_paths  # noqa: E402
 
 FOREIGN = []
+REAL = socket.socket
 
 
 def refuse_foreign(address):
