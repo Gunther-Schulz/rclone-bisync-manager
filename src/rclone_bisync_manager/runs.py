@@ -19,6 +19,7 @@ from rclone_bisync_manager.logging_utils import log_error, log_message
 KEEP = 20               # runs per job in which something happened
 KEEP_TWICE = 100        # and older ones up to so many, while a file of theirs still lies there in two versions
 NAMES = 5000            # changes listed per run; their number is always the whole
+SILENT = 150            # seconds; rclone reports once a minute, unless the config keeps it from that
 WORDS = 200_000         # characters of rclone's words per run
 # What matters for a question about a run. Other options are named without their value: it may be a password.
 TELLING = ("compare", "conflict_resolve", "conflict_loser", "conflict_suffix", "max_delete", "resync_mode", "resilient",
@@ -36,6 +37,8 @@ _LINK = re.compile(r"^(.*): Can't follow symlink without")
 _MOVED = re.compile(r"^(.*): Moved \(server-side\)(?: to: .*)?$|^(.*): Moved into backup dir$")
 _DELETED = re.compile(r"^(.*): Deleted$")
 _LISTED = re.compile(r"^Checks:.*\bListed (\d+)")
+_CHECKED = re.compile(r"^Checks:\s+(\d+) /")
+_SENT = re.compile(r"^Transferred:\s+([\d.]+ \S*B) / .*?, ([\d.]+) (\S*)B/s")
 SIDE = {"1": "remote", "2": "local"}
 
 
@@ -46,6 +49,8 @@ class Words:
     def __init__(self):
         self.changes, self.count, self.counts = [], 0, {}      # counts: of each kind and side, "new local"
         self.queued = self.copied = self.listed = 0
+        self.sent, self.checked, self.fast = None, 0, False     # of rclone's report, once a minute unless the config says otherwise
+        self.reported = None
         self.started = self.failed_lines = False
         self.links = []         # left out by rclone
         self._side, self._roots, self._moved, self._seen = None, {}, set(), set()
@@ -70,6 +75,12 @@ class Words:
         m = _LISTED.match(line)
         if m:
             self.listed = max(self.listed, int(m[1]))
+        m = _CHECKED.match(line)
+        if m:
+            self.checked = int(m[1])
+        m = _SENT.match(line)
+        if m:       # a large number moves in large steps, so the speed counts too; it fades away within minutes
+            self.sent, self.fast, self.reported = m[1], bool(m[3]) and float(m[2]) > 0, time.monotonic()
         m = _LINE.match(line)
         if not m:
             return
@@ -259,6 +270,21 @@ def kept_twice(key, local):
     return [list(names) for names in _TWICE[place][1] if _lie_there(names, local)]
 
 
+def no_times(key, now=None):
+    """Are changes that leave the size of a file as it was not seen in this job? Set with `now`; returns whether that is news."""
+    path = os.path.join(folder(key), "no-times")
+    known = os.path.exists(path)
+    if now is None or now == known:
+        return known if now is None else False
+    if now:
+        os.makedirs(folder(key), mode=0o700, exist_ok=True)
+        with open(path, "w"):
+            pass
+    else:
+        os.unlink(path)
+    return now
+
+
 _GONE = {}       # folder of a job: (its kept runs, what the newest one that deleted files did)
 
 
@@ -310,7 +336,8 @@ class Recorder:
         self.resync = None      # {why, mode, kept}: what the sync says about its resync
         self.log_path = context.rclone_log_file_path if context.redirect_rclone_log_output else None
         self.log_at, self.live, self.broken, self.length = None, None, False, 0
-        self.started = datetime.now()
+        self.started, self.begun = datetime.now(), time.monotonic()
+        self.moved = (None, self.begun, self.started.isoformat(timespec="seconds"))     # what progress() saw last, and since when
         options = options_for("bisync", context, context.job)
         self.shown = names_shown(options)
         self.about = {"local": os.path.join(context.local_base_path, context.job.local),
@@ -393,15 +420,17 @@ class Recorder:
                     self.hear(line)
         self._safely(act)
 
-    moved = (None, 0.0)        # what progress() said last, and since when
+    away = answers = None      # since when the other side does not answer; whether it did when it was asked (see standstill.py)
 
     def progress(self):
         self.catch_up()
         w = self.words
-        now = (w.copied, w.queued, w.listed)
-        if now != self.moved[0]:
-            self.moved = (now, time.monotonic())
-        return {"kind": self.kind, "copied": w.copied, "queued": w.queued, "listed": w.listed, "copying": w._side is not None, "still": int(time.monotonic() - self.moved[1])}
+        now, at = (w.copied, w.queued, w.listed, w.sent, w.checked, w.count), time.monotonic()
+        if now != self.moved[0] or w.fast and at - (w.reported or 0) < SILENT:
+            self.moved = (now, at, datetime.now().isoformat(timespec="seconds"))
+        return {"kind": self.kind, "copied": w.copied, "queued": w.queued, "listed": w.listed, "copying": w._side is not None,
+                "still": int(at - self.moved[1]), "since": self.away or self.moved[2], "answers": False if self.away else self.answers,
+                "silent": at - (w.reported or self.begun) > SILENT}
 
     def end(self, result, error=None):
         self.catch_up()

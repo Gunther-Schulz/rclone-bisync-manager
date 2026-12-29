@@ -13,12 +13,12 @@ from rclone_bisync_manager.subprocess_executor import (
     verify_required_tools,
 )
 from rclone_bisync_manager.config import crossing_filters, options_for
-from rclone_bisync_manager import locks, runs, tray_link
+from rclone_bisync_manager import locks, runs, standstill, tray_link
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain
 from rclone_bisync_manager.utils import note_changed_filters, rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
-from rclone_bisync_manager.deletions import Watch, had_files, has_files_now, listings_folder, same_listing_name
+from rclone_bisync_manager.deletions import Watch, coarse_times, had_files, has_files_now, listings_folder, same_listing_name
 from rclone_bisync_manager.resync_backup import (
     copy_down, drop_unneeded, files_in, hidden_here, list_files, missing_from, on_both_sides, option_args,
     printable, save_hidden_local, settle, without_filters,
@@ -401,11 +401,12 @@ def perform_sync_operations(key, context=None):
     recorder = runs.begin(key, context) if context is not None else None
     if context is not None:
         (context.state_store or get_sync_state_store()).remotes[os.path.join(context.local_base_path, context.job.local)] = _remote(context)
-    good = False
+    good, watched = False, None
     note_run(key, context, begins=True)
     try:
         if recorder is not None:
             context.recorder = recorder
+            watched = standstill.watch(recorder, f"{context.job.rclone_remote}:{context.job.remote}", options_for("bisync", context, context.job))
         good = _perform(key, context)
         return good
     except Exception as e:
@@ -418,6 +419,8 @@ def perform_sync_operations(key, context=None):
         record_failure(key, context, STOPPED)
         raise
     finally:
+        if watched is not None:
+            watched.end()
         if good or not _shutting_down():
             note_run(key, context, begins=False)
         runs.end(recorder, "ok" if good else "stopped" if _shutting_down() else "failed",
@@ -722,12 +725,19 @@ def bisync(key, remote_path, local_path, context):
 
     rclone_args = ['rclone', 'bisync', remote_path, local_path]
     rclone_args.extend(get_rclone_args('bisync', context))
+    window = coarse_times(remote_path, local_path, options_for('bisync', context, context.job))
+    if window:
+        log_message(f"rclone's record of {key} holds the times of the files here less exactly than they are, as after a resync that took "
+                    f"the version on the remote: --modify-window {window} for this run.")
+        rclone_args.extend(['--modify-window', window])
     watch = None if context.dry_run else watch_deletions(local_path, context)
 
     result = run_rclone_command(rclone_args, context)
     output = run_output(result, context, run_start)
 
     check_for_hash_warnings(key, context)
+    if result.returncode in (0, 9) and not context.dry_run:
+        report_no_times(context.job_key, output, context)
 
     sync_result = handle_rclone_exit_code(
         result.returncode, local_path, "Bisync", store=context.state_store or get_sync_state_store(),
@@ -745,6 +755,21 @@ def watch_deletions(local_path, context):
     except OSError as e:
         log_error(f"Deletions of this run are not counted: {e}")
         return None
+
+
+def report_no_times(key, output, context):
+    """The other side keeps no file times, and nothing else tells rclone that a file of the same size was changed. The run then ends
+    well without it. Told once for each job; the window goes on saying it."""
+    try:
+        blind = "Modtime compare was requested but at least one remote does not support it" in output and (
+            "have no hashes in common" in output or "neither --checksum nor --compare checksum are set" in output)
+        if not blind and runs.names_shown(options_for('bisync', context, context.job)) is False:
+            return      # rclone was told to say less
+        if runs.no_times(key, blind):
+            notify_user(f"{key}: some changes are not seen", f"{_remote(context).partition(':')[0]} keeps no times of files. A file that you change without a change of its size, "
+                        "on either side, is therefore not synced, and the run still counts as good. The window says what you can do.", key)
+    except OSError as e:
+        log_error(f"It could not be noted that the remote of {key} keeps no file times: {e}")
 
 
 def report_two_versions(key):

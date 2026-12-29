@@ -98,7 +98,7 @@ Trials on made-up files with rclone 1.76.1 (`tests/trials/`): first sync, change
 Known weak spots are under [What it does not protect you from](#what-it-does-not-protect-you-from). Two that came up with these storages:
 
 - **Crypt has no checksums**, and WebDAV with `vendor = other` has no file times. With both together a change that leaves the size as it was is not seen.
-- **An S3 server that does not answer** is tried again by rclone for many minutes, and the job stands still for that long. `low_level_retries` in `rclone_options` makes it shorter.
+- **A server that does not answer in the middle of a run** is tried again by rclone for many minutes, and the job stands still for that long. The window then says since when, and after five to seven minutes there is one notification, which goes away when the server answers again. `low_level_retries` in `rclone_options` makes the wait shorter.
 
 **Do you use it with something in the right column?** Please [open an issue](https://github.com/Gunther-Schulz/rclone-bisync-manager/issues) and say what you use, your rclone version, and whether it works; that helps as much as a bug report.
 
@@ -274,7 +274,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 
 | Guard | Default | What it does |
 |-------|---------|--------------|
-| `max_delete` | **50** (rclone's default) | **A PERCENTAGE, not a file count.** If more than this share of files on either side would be deleted, rclone aborts the run without changing anything. This is what saves you when a drive fails to mount and a folder suddenly looks empty. Setting `max_delete: 5` means 5%, not 5 files. |
+| `max_delete` | **50** (rclone's default) | **From which share of deleted files on you are asked first.** A percentage, not a number of files: with `max_delete: 5`, more than 5 % gone on either side stops the run before anything is changed, and the window shows the files and asks. In a small folder one file can be more than that. This is also what saves you when a drive fails to mount and a folder suddenly looks empty. |
 | `check_access` | off | Requires an `RCLONE_TEST` marker on both sides before syncing. A second, stricter layer — see [Setting up a sync target](#setting-up-a-sync-target). |
 | Filter-change resync | always on | Changing what you filter (the filters file, or any `exclude`/`include`/`min-size`/`max-age` option) makes previously-synced files drop out of rclone's listings — which bisync would read as deletions and propagate. Affected jobs are forced to resync first. |
 | `--force-bisync` | off | **Turns `max_delete` OFF.** Deletions become unlimited. Only use it when you have decided that a large deletion is correct. |
@@ -295,12 +295,16 @@ A folder from which *every* file is gone looks the same as a drive that is not m
 
 If you do not need the job any more, set `active: false` for it in the config file instead.
 
+### A run that was cut off, and rclone's lock
+
+rclone leaves a lock behind when it is killed. After a crash or a power cut the manager clears it by itself, because it can prove that the rclone of then has ended. **In a container that is killed and started again it cannot** (the computer ran on, and from inside nothing tells whether the old container has ended): the job waits, and the window has a button for it. There, set `max_lock: 15m` in `rclone_options`: rclone renews its lock while it works, and one left behind runs out after that time. It is not on by default, because time proves nothing: rclone takes over a lock that has run out also from a run that still goes on, for example one that was frozen, and it goes on less gently from such a run than from a lock the manager has cleared.
+
 ### What it does not protect you from
 
 - **Size and age filters** (`max_size`, `min_age` and the like, also `exclude_if_present` with the marker on one side only). A file that crosses the limit on one side counts as deleted for rclone: it can be deleted on the other side, or be overwritten by the other side's version, without a backup. The manager warns about such filters when it reads the config. Filter by name (`exclude`) where you can.
 - **A drive that is only partly there.** Fewer missing files than `max_delete` allows are deleted on the other side like any deletion. You get a notification when a run deleted many files; set `max_delete` low (e.g. `5`).
 - **A connection lost in the middle of a copy.** The job then says "Needs a resync", also with `resilient`, and a notification tells you. It is not tried again after a few minutes: it waits for its next planned run, which does the resync by itself, or for you, in the window. A resync brings back files you had deleted since the last good run. If the other side cannot be reached when a run begins, nothing was changed and, with `resilient`, no resync is needed: the job is tried again by itself after 5, 15 and 60 minutes.
-- **WebDAV servers without file times** (`vendor = other`). A change that leaves the size as it was is not seen; see [WebDAV](#5-webdav-options-it-needs).
+- **Clouds that keep no file times:** Mega, Seafile, Zoho, 1Fichier, PikPak, Premiumize, Internxt, FileLu, Huawei, QingStor, SugarSync, WebDAV with `vendor = other`, some FTP servers (rclone's list: [Overview](https://rclone.org/overview/#features), column ModTime). A file changed without a change of its size is **not synced, in either direction, and the run still counts as good**; a later change on the other side replaces it. The window says so for such a job. `compare: size,checksum` with `download_hash: null` in `rclone_options` cures it, and downloads every file at every run; if files differ already, the job then stops once and asks which side stays. See [WebDAV](#5-webdav-options-it-needs).
 - **Filters in rclone's environment variables** (`RCLONE_MAX_SIZE`, `RCLONE_FILTERS_FILE` and the like). The manager does not read them: it does not warn about them, and a changed one leads to no resync. Put filters into the config.
 - **A setting changed and later changed back**: a job's remote, `local_base_path`, `workdir`, or an option like `copy_links`. rclone then goes on from the record it had before the first change. A file that was deleted meanwhile and put back with its old date is deleted again, without a word.
 - **Jobs that swap names, or a job pointed at other folders and back, while a drive is not mounted**, and **`~/.cache` emptied while a drive is not mounted, if the list of runs on the Log page (`~/.local/state/rclone-bisync-manager/runs`) does not know the job with these two folders either**: emptied too, or the job was renamed since. The empty folder can then be refilled from the other side, and when the drive comes back its old files overwrite newer ones and new files are deleted.
@@ -330,13 +334,21 @@ sync_jobs:
     remote: backup/documents
     schedule: "0 * * * *"
 rclone_options:
-  max_delete: 5     # percent of the files; rclone's default of 50 lets a run delete up to half of a folder without a question
+  max_delete: 5         # percent: more than this gone on one side, and you are asked first
+  retries_sleep: 30s    # else a file that is still being written leads to a resync
   log_level: INFO
   exclude: ["*.tmp", "*.log"]
 bisync_options:
   conflict_resolve: newer
   conflict_loser: num
 ```
+
+Options that need care:
+
+- **`checksum` in `compare`** reads every file in full at every run, on this computer and mostly on the other side too. Only for small folders that matter. Without it a change that leaves size *and* time as they were is not seen, as with rclone itself.
+- **`track_renames` together with `track_renames_strategy: modtime,leaf`: do not.** It takes files for the same if name, size and time (to the second) agree. When folders are moved that each hold, say, a `layer.dbf` of the same size and second, their contents can end up swapped on the other side, without an error.
+- **`max_delete_renames_aware` together with `track_renames`** reads every file at every run, like `checksum`. Not for large folders.
+- **`exclude`:** what fits a pattern is not synced, and nobody tells you. Lock files of programs (`"~$*"`, `".~lock.*#"`, `"*.dwl"`) belong there: they say "open on that computer", are wrong elsewhere, and count as deletions when they go. Changing the list makes the jobs resync, and a resync brings back what was deleted since the last good run: sync first, then change it.
 
 ---
 
@@ -407,7 +419,7 @@ rclone_options:
   modify_window: 1s
 ```
 
-For servers that keep no file times (`vendor = other` in the rclone config) instead:
+For servers that keep no file times (`vendor = other` in the rclone config; the other clouds of that kind are [here](#what-it-does-not-protect-you-from)) instead:
 
 ```yaml
 rclone_options:
@@ -415,8 +427,8 @@ rclone_options:
   download_hash: null
 ```
 
-- **`modify_window: 1s`:** WebDAV keeps file times in whole seconds. After a resync rclone notes the server's times for the local files too, takes all of them for changed at the next run and stops with "all files were changed".
-- **`download_hash`:** with `vendor = other` rclone cannot tell a changed file of the same size from an unchanged one. It is not copied, and a later change on the other side overwrites it without a word. With `download_hash` rclone reads every file at every run to compare them, which takes time and traffic (a resync reads them twice: once to keep the versions it replaces). `owncloud` as vendor keeps times and does not need it.
+- **`modify_window: 1s`:** WebDAV keeps file times in whole seconds, as SFTP and others do. After a resync in which the remote's version wins, rclone notes the server's times for the local files too, takes all of them for changed at the next run and stops with "all files were changed". The manager sees that and passes the option for such a run by itself; set it for every other case.
+- **`download_hash`:** with `vendor = other` rclone cannot tell a changed file of the same size from an unchanged one. It is not copied, and a later change on the other side overwrites it without a word. With `download_hash` rclone reads every file at every run to compare them, which takes time and traffic (a resync reads them twice: once to keep the versions it replaces). `owncloud` as vendor keeps times and does not need it. Leave it out only where the cloud gives checksums of its own (`rclone hashsum MD5 remote:folder` shows them): without any, the job stops with "every file was changed".
 - **No `modtime` in `compare` there:** such a server gives the time of the upload as the time of the file. With `modtime` in it, files uploaded with older dates count as changed at the next run, which stops with "all files were changed".
 - **A resync cannot tell the newer version there:** see "Resync keeps the newer file" under [Safety](#safety-what-stops-a-bad-sync-from-deleting-your-files).
 

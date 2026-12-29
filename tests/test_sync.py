@@ -77,3 +77,21 @@ def test_sync_command_fails_when_one_job_fails_and_still_runs_the_others(monkeyp
     assert ran == ["a", "b", "c"] and "not synced: a, b" in capsys.readouterr().out
     config._config.sync_jobs = {"c": jobs["c"]}
     assert commands.run_sync(SimpleNamespace(), config) == 0
+
+
+def test_a_cloud_without_file_times_is_told_once(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from rclone_bisync_manager import runs, sync
+    said = []
+    monkeypatch.setattr(sync, "notify_user", lambda *a: said.append(a))
+    empty = SimpleNamespace(rclone_options={}, bisync_options={}, resync_options={}, rclone_remote="mega", remote="m", local="l")
+    context = SimpleNamespace(job=empty, rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None)
+    blind = "NOTICE: WARNING: Modtime compare was requested but at least one remote does not support it. It is recommended\n"
+    plain = "INFO  : Setting --ignore-listing-checksum as neither --checksum nor --compare checksum are set.\n"
+    sync.report_no_times("j", blind, context)                                   # the checksum sees the change
+    assert not said and not runs.no_times("j")
+    sync.report_no_times("j", blind + "Path1 and Path2 have no hashes in common; falling back\n", context)
+    sync.report_no_times("j", plain + blind, context)
+    assert len(said) == 1 and "mega" in said[0][1] and runs.no_times("j") and not runs.files(runs.folder("j"))
+    sync.report_no_times("j", "", context)                                       # the config was changed
+    assert not runs.no_times("j")

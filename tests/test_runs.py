@@ -157,7 +157,7 @@ def test_a_log_file_of_its_own_is_read_as_it_grows(tmp_path):
     r.before(["rclone", "bisync"])
     with open(log, "a") as f:
         f.write("".join(T + x + "\n" for x in SYNC[:10]) + "half a li")
-    assert r.progress() == {"kind": "sync", "copied": 1, "queued": 3, "listed": 0, "copying": True, "still": 0}
+    assert r.progress().items() >= {"kind": "sync", "copied": 1, "queued": 3, "listed": 0, "copying": True, "still": 0}.items()
     with open(log, "a") as f:
         f.write("ne\n" + "".join(T + x + "\n" for x in SYNC[10:]))
     r.end("ok")

@@ -1,6 +1,7 @@
 """A run that deletes many files says so."""
 
 import os
+from datetime import datetime, timezone
 
 import pytest
 
@@ -109,3 +110,25 @@ def test_the_listing_is_found_with_an_option_for_local_folders(tmp_path):
     write(tmp_path / "r_docs..local__l_docs.path2.lst", FILES)
     assert listing_file("r:docs", "/l/docs", {"workdir": str(tmp_path)}, exact_only=True)
     assert listing_file("r:docs", "/x/docs", {"workdir": str(tmp_path)}) is None
+
+
+@pytest.mark.parametrize("listed, real, options, expected", [
+    (".000000000", 456_700_000, {}, "1s"), (".456000000", 456_700_000, {}, "1ms"),
+    (".000000000", 0, {}, None), (".456700000", 456_700_000, {}, None),
+    (".456700000", 956_700_000, {}, None),                  # changed twice within a second
+    (".000000000", 456_700_000, {"modify_window": "2s"}, None), (".000000000", 456_700_000, {"compare": "size,checksum"}, None)])
+def test_times_that_the_remote_keeps_less_exactly(tmp_path, listed, real, options, expected):
+    from rclone_bisync_manager.deletions import coarse_times
+    local, work = tmp_path / "l", tmp_path / "w"
+    local.mkdir()
+    work.mkdir()
+    (local / "f").write_text("x")
+    at = 1_796_292_000
+    os.utime(local / "f", ns=(0, at * 10**9 + real))
+    stamp = datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    name = f"nas_m..{str(local).strip('/').replace('/', '_')}.path2.lst"
+    (work / name).write_text(f'# bisync listing v1\n-        1 - - {stamp}{listed}+0000 "f"\n-        1 - - {stamp}.000000000+0000 "gone"\n')
+    assert coarse_times("nas:m", str(local), {"workdir": str(work), **options}) == expected
+    (local / "f").write_text("xy")          # really changed
+    os.utime(local / "f", ns=(0, at * 10**9 + real))
+    assert coarse_times("nas:m", str(local), {"workdir": str(work), **options}) is None

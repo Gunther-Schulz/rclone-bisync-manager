@@ -8,6 +8,7 @@ import json
 import os
 import re
 import unicodedata
+from datetime import datetime
 
 MANY = 50           # files; from here on a run is worth a notice in a job of any size
 AT_LEAST = 3
@@ -81,6 +82,29 @@ def read_folders(path):
                 except ValueError:
                     pass
     return folders
+
+
+def coarse_times(remote_path, local_path, options):
+    """"1s" or "1ms" where rclone's listing holds the times of the files here only as exactly as the remote keeps them, else None.
+    So it is after a resync that took the remote's times. rclone then takes files that nobody touched for changed: it stops
+    with "all files were changed", or a file deleted on the other side comes back. Told of it (--modify-window) it does neither."""
+    if options.get('modify_window') or os.environ.get('RCLONE_MODIFY_WINDOW') or 'modtime' not in str(options.get('compare') or 'modtime'):
+        return None
+    path, found = listing_file(remote_path, local_path, options, ('.path2.lst', '.path2.lst-err')), None
+    for name, (size, at) in (read_listing(path) if path else {}).items():
+        if at[23:] != "000000+0000":        # finer than a thousandth: nothing was cut off
+            continue
+        try:
+            s = os.stat(os.path.join(local_path, name))
+            off = abs(s.st_mtime_ns - int(datetime.fromisoformat(at[:19] + "+00:00").timestamp()) * 10**9 - int(at[20:23]) * 10**6)
+        except (OSError, ValueError):
+            continue
+        if off and str(s.st_size) == size:
+            if at[20:23] == "000" and off < 10**9:
+                return "1s"
+            if off < 10**6:
+                found = "1ms"
+    return found
 
 
 def had_files(remote_path, local_path, options, exact_only=False):

@@ -140,16 +140,28 @@ def _fresh(key, job, now):
                job.get(sp.REMOTE) or "", job.get(sp.LAST_GOOD) or "")
 
 
+AWAY = "waits for the other side"
+
+
 def _syncing(key, job, status, now):
     from rclone_bisync_manager.tray_runs import progress
     view = _fresh(key, job, now)
     view.state, view.title, view.short = "run", "Syncing" + _since(status.get(sp.SYNC_STARTED), now), "syncing"
     doing = progress(status.get(sp.PROGRESS))
     view.text = doing[:1].upper() + doing[1:]
-    still = (status.get(sp.PROGRESS) or {}).get("still") or 0
-    if still >= STILL:
-        view.text += (f". Nothing has moved for {still // 60} min: a very large file, or {job.get(sp.REMOTE)} does not answer. The other jobs "
-                      f"wait meanwhile")
+    p = status.get(sp.PROGRESS) or {}
+    there, answers = job.get(sp.REMOTE), p.get("answers")
+    since = f"since {when(p['since'], now)}" if p.get("since") else f"for {(p.get('still') or 0) // 60} min"      # an older daemon
+    if answers is False:
+        view.title, view.short = f"Waiting for the other side{_since(p.get('since'), now)}", AWAY
+        view.text += (f". Nothing has moved {since}: {there} does not answer. rclone waits, and goes on by itself when it can be reached. "
+                      f"The other jobs wait meanwhile")
+    elif (p.get("still") or 0) >= STILL:
+        why = (f", but {there} answers: a very large file, a slow line, or the other side is at work" if answers else
+               f": a very large file, or {there} does not answer")
+        view.text += (f". rclone has reported nothing {since}, so it cannot be told whether files move" + (f"; {there} answers" if answers else "")
+                      if p.get("silent") else f". Nothing has moved {since}{why}") + ". The other jobs wait meanwhile"
+    if answers is False or (p.get("still") or 0) >= STILL:
         view.actions = [("stop_run", "Stop this run…")]
     if key in (status.get(sp.QUEUED_PATHS) or []):
         view.text = f"{view.text}. Runs once more afterwards.".lstrip(". ")
@@ -342,6 +354,10 @@ def _what_else(view, job, now):
     if job.get(sp.MISSED):
         view.missed = when(job[sp.MISSED], now)
         more.append(f"The run planned for {view.missed} did not take place: this program or the computer was off.")
+    if job.get(sp.NO_TIMES):
+        more.append(f"{view.remote.partition(':')[0]} keeps no times of files, so a change that leaves the size of a file as it was is not seen and not synced. "
+                    "What helps: two lines in rclone_options of the config file, \"compare: size,checksum\" and \"download_hash: null\". Every file is then "
+                    "downloaded at every run to compare it. Where files differ already, the job then asks once which side stays.")
     view.text = "\n".join(x for x in (*more, view.text) if x)
 
 
@@ -483,7 +499,7 @@ def overall(status, jobs, starting=False, silent=None, now=None, fresh=False):
     to say of a job stands in its own line."""
     if status and any(j.state == "run" for j in jobs) and not (status.get(sp.PAUSED) or status.get(sp.CONFIG_REFUSED)) \
             and not any(j.state in NEEDS_USER for j in jobs) and not status.get(sp.SHUTTING_DOWN):
-        return "Syncing"
+        return "Waiting for the other side" if any(j.short == AWAY for j in jobs) else "Syncing"
     if fresh and not starting:
         return "Nothing is set up yet"
     held = sum(j.state == "queue" and j.held for j in jobs)
@@ -507,7 +523,7 @@ def _parts(status, jobs, starting=False, silent=None, now=None):
         return ["The config file has an error" if status.get(sp.CONFIG_ERROR_MESSAGE) else "The daemon is starting"]
     count = sum(j.state in NEEDS_USER for j in jobs)
     pause = paused(status)
-    running = next((j.key for j in jobs if j.state == "run"), None)
+    running = next((j for j in jobs if j.state == "run"), None)
     parts = []
     if status.get(sp.CONFIG_REFUSED):
         parts.append("The changed config has an error")
@@ -518,7 +534,7 @@ def _parts(status, jobs, starting=False, silent=None, now=None):
     if status.get(sp.CONFIG_CHANGED_ON_DISK) and not status.get(sp.CONFIG_REFUSED):
         parts.append("The config file was changed")
     if running:
-        parts.append(f"{shorten(running)} is syncing")
+        parts.append(f"{shorten(running.key)} {AWAY if running.short == AWAY else 'is syncing'}")
     held = [j for j in jobs if j.state == "queue" and j.held]
     if held:
         parts.append(f"{shorten(held[0].key)}: {held[0].short}" if len(held) == 1 else f"{len(held)} jobs wait and go on by themselves")

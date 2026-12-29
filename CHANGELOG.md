@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A connection that goes away in the middle of a run is told.** rclone does not fail then, it waits, and the other jobs with it. The window says since when nothing has moved and that the other side does not answer; after five to seven minutes there is one notification, which goes away by itself when it answers again. A slow line, one very large file or a server at work raises no notification.
+- **Clouds that keep no file times** (Mega, Seafile, Zoho, WebDAV `other`, some FTP): a file changed without a change of its size is not synced, and the run counts as good. The window now says so at such a job, with what helps, and one notification does.
+
+### Fixed
+
+- "Nothing has moved for 5 minutes" counted only while a window was open, and it was also said while one large file was moving.
+- **A login that had to be renewed while the network was away was called a refused login**, and the job waited for you instead of trying again by itself.
+
+- **A resync in which the version on the remote wins** (`resync_mode: path1`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
+
+### Changed
+
+- **The example config is much shorter.** `compare` with `checksum` is gone, which read every file in full at every run; `retries_sleep: 30s` is new, without which a file that is still being written leads to a resync; `max_delete` is 5 like in the README; lock files of Office and LibreOffice are excluded, `*.log` no longer. Your own config stays as it is; it is worth a comparison.
+
+### Documentation
+
+- What `max_delete` means, what to set in a container (`max_lock`), and which rclone options need care.
+
 ## [0.4.0b6] - Beta (2026-12-29)
 
 ### Added

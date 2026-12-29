@@ -258,7 +258,7 @@ def test_a_run_that_was_cut_off_is_not_in_sync():
 
 RESTING = {     # what the last run can leave behind
     "well": {}, "missed": {sp.MISSED: "2026-12-28T06:00:00"}, "deleted": {sp.DELETED: {"local": 30, "remote": 0, "at": "2026-12-28T19:00:00", "names": ["a"]}},
-    "twice": {sp.KEPT_TWICE: [["a", "b"]]}, "cut": {sp.CUT_OFF: "2026-12-28T10:00:00"}, "moved": {sp.MOVED: True}, "hash": {sp.HASH_WARNINGS: "w"},
+    "twice": {sp.KEPT_TWICE: [["a", "b"]]}, "cut": {sp.CUT_OFF: "2026-12-28T10:00:00"}, "moved": {sp.MOVED: True}, "hash": {sp.HASH_WARNINGS: "w"}, "no times": {sp.NO_TIMES: True},
     "owed": {sp.RESYNC_STATUS: "FAILED", sp.RESYNC_REASON: "filters"},
     **{f"{kind} {n}": {sp.SYNC_STATUS: "FAILED", sp.JOB_ERROR: {"kind": kind, "message": "OLD", **more}, **({sp.RETRY_AT: "2026-12-28T19:20:00"} if n else {})}
        for kind, more in (("network", {}), ("empty", {"side": "local"}), ("base", {"back": True}), ("deletions", {}), ("login", {}), ("stopped", {}),

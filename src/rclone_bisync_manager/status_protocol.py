@@ -14,7 +14,8 @@ CONFIG_INVALID = "config_invalid"
 CONFIG_ERROR_MESSAGE = "config_error_message"
 CURRENTLY_SYNCING = "currently_syncing"
 QUEUED_PATHS = "queued_paths"
-PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed, still: seconds without a change}
+PROGRESS = "progress"      # of the run that is going on: {kind, copied, queued, listed, still: seconds without a movement, since: when that was, silent: rclone reports nothing,
+#                            answers: whether the other side did when it was asked, None if it was not}
 PAUSED = "paused"          # {since, until (None: until somebody resumes)}, or None
 CONFIG_WARNINGS = "config_warnings"    # what is valid in the file, but perhaps not meant so
 CONFIG_REFUSED = "config_refused"      # {error, changes}: the file has an error, the settings from before still run
@@ -45,6 +46,7 @@ DRY_RUN = "dry_run"        # nothing is really synced
 MOVED = "moved"                # the config names other folders than those of the last good run
 CUT_OFF = "cut_off"            # start of the last run, if that was cut off before its end
 MISSED = "missed"              # the planned run that was missed while the daemon was not running
+NO_TIMES = "no_times"          # its cloud keeps no file times, and the config does not make up for it (runs.no_times)
 BACKUPS = "backups"            # folder of the versions that resyncs replaced, once there is one
 
 # Error response keys

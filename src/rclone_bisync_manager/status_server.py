@@ -288,6 +288,7 @@ def generate_status_report(state=None, config=None):
                         sp.DELETED: LATER.get(("deleted", key), lambda k=key: runs.deleted_lately(k)),
                         sp.MISSED: _iso_or_none(_missed(_since_start(s, key, value.schedule), job_state, getattr(s, "started", None))),
                         sp.KEPT_TWICE: LATER.get(("twice", key), lambda k=key, p=local: runs.kept_twice(k, p)) or [],
+                        sp.NO_TIMES: runs.no_times(key),
                         sp.HASH_WARNINGS: hash_warnings.get(key, False)
                     }
             status[sp.SYNC_ERRORS] = errors

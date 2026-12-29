@@ -7,32 +7,6 @@
 # The folder on this computer that all folders to sync lie in, such as /home/you
 local_base_path: /path/to/your/local/base/directory
 
-# An rclone FILTERS file: every rule starts with '-' (exclude) or '+' (include), e.g. "- *.tmp".
-# Passed to rclone as --filters-file. If it changes, affected jobs resync before syncing again --
-# rclone requires that, because newly-excluded files vanish from its listings and bisync would
-# otherwise mistake them for deletions and delete them for real on the other side.
-# Only for a file that you have: while it is missing, no job runs.
-# exclusion_rules_file: /path/to/your/filter.txt
-
-# Redirect rclone log output
-redirect_rclone_log_output: true
-
-# CPU usage limit as a percentage. 100 = no limit (cpulimit is not used at all).
-max_cpu_usage_percent: 100
-
-# On daemon start, run jobs whose scheduled time passed while the daemon was stopped.
-# A job that has never synced hasn't "missed" anything: it just waits for its next cron time.
-run_missed_jobs: true
-
-# Sync EVERY active job once whenever the daemon starts. This is how you deliberately kick off a
-# new job's first resync -- which for a large remote is a full, hours-long transfer. Leave it off
-# unless you want that on every daemon start; `rclone-bisync-manager sync <job>` does it once.
-run_initial_sync_on_startup: false
-
-# Optional: daemon log file rotation (empty = use defaults: 5 MB max size, 5 backups)
-# log_rotation_max_mb: 5
-# log_rotation_backup_count: 5
-
 # One block for each folder that is to be synced.
 sync_jobs:
   example:                       # a name of your choice, as the window will show it
@@ -41,15 +15,6 @@ sync_jobs:
     rclone_remote: mycloud       # the name of the remote, without the colon
     remote: example              # the folder in that cloud, seen from its top; for a deeper one: Office/Letters
     schedule: "0 * * * *"        # when to sync, see below
-
-  example_2:                     # a second folder, with a setting of its own
-    active: false
-    local: Pictures/example
-    rclone_remote: mycloud
-    remote: Pictures
-    schedule: "0 */2 * * *"
-    rclone_options:              # for this job only; they win over those further down
-      log_level: NOTICE
 #
 # To add another folder: copy a whole block, from its name down to "schedule:", paste it below the last one, and give it
 # another name. Keep the spaces at the start of each line as they are, and use no tabs. Two jobs must not have the
@@ -74,48 +39,26 @@ sync_jobs:
 # versions, the newer one stays and a copy of the other is kept on this computer. From the second run on, a file that you
 # delete on one side is deleted on the other side too.
 
-# Rclone options
+# ---- From here on nothing has to be changed. ----
+
+# After a start of the computer: catch up on a sync that was missed.
+run_missed_jobs: true
+# rclone's own messages in a file of their own.
+redirect_rclone_log_output: true
+
 rclone_options:
-  recover: null
-  resilient: null
-  # PERCENTAGE of files, not a file count. Bisync aborts the run if more than this
-  # share of files would be deleted. rclone's own default is 50.
-  max_delete: 20
-  log_level: INFO
-  max_lock: 15m
-  retries: 3
-  low_level_retries: 10
-  compare: "size,modtime,checksum"
-  create_empty_src_dirs: null
-  # Optional, off by default: require an RCLONE_TEST marker file on BOTH sides before
-  # syncing. Enable it for removable/network mounts that could silently appear empty.
-  # If you enable it you must create the marker yourself -- see the README.
-  # check_access: null
-  # Changing this list changes which files rclone sees, so the affected jobs will resync before
-  # their next sync. That is deliberate -- without it, the files you just started excluding would
-  # look deleted and get deleted for real on the other side.
-  exclude:
+  max_delete: 5                  # if more than 5 % of the files are gone on one side, stop and ask
+  max_lock: 15m                  # after a crash the job goes on by itself, at the latest after 15 minutes
+  retries_sleep: 30s             # a file that is just being saved gets 30 seconds, then rclone tries again
+  create_empty_src_dirs: null    # empty folders are synced too
+  exclude:                       # files with these names are NOT synced. A change here makes every job resync.
+    - "~$*"                      # open documents of Word and Excel
+    - ".~lock.*#"                # and of LibreOffice
+    - "*.partial"                # downloads that were cut off
     - "*.tmp"
-    - "*.log"
-    - "._*"
+    - "._*"                      # leftovers of a Mac
     - ".DS_Store"
-    - ".Spotlight-V100/**"
-    - ".Trashes/**"
-    - ".fseventsd/**"
-    - ".AppleDouble/**"
-    - ".VolumeIcon.icns"
 
-# Bisync-specific options
 bisync_options:
-  conflict_resolve: newer
-  conflict_loser: num
-  conflict_suffix: rc-conflict
-  track_renames: null
-  # Add any additional bisync-specific options here
-  # custom_bisync_option: value
-
-# Resync-specific options
-resync_options:
-  error_on_no_transfer: null
-  # Add any additional resync-specific options here
-  # custom_resync_option: value
+  conflict_resolve: newer        # changed on both sides: the newer one keeps the name, the other is kept beside it
+  track_renames: null            # a moved file is moved on the other side too, not sent again (where the cloud can)

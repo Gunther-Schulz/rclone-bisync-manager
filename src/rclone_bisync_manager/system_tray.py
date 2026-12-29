@@ -32,6 +32,7 @@ class Notes:
         self.on_click = on_click        # (job, token), called in a thread
         self.waiting = set()
         self.of_job = {}                # job -> [notify-send, when, whether the job was in trouble while it was shown]
+        self.by_id = {}                 # those that the daemon takes back itself
         self.closed = False
         try:
             can = subprocess.run(["notify-send", "--help"], capture_output=True, text=True, timeout=5).stdout
@@ -39,7 +40,7 @@ class Notes:
             can = ""
         self.buttons, self.tokens = "--action" in can, "--activation-token-fd" in can
 
-    def show(self, title, body, job=None, urgent=False, label="Open Rclone Bisync Manager"):
+    def show(self, title, body, job=None, urgent=False, label="Open Rclone Bisync Manager", id=None):
         """False if it could not be sent."""
         command = ["notify-send", f"--app-name={NAME}", f"--icon={NAME}", f"--hint=string:desktop-entry:{DESKTOP_FILE}",
                    f"--urgency={'critical' if urgent else 'normal'}"]
@@ -61,7 +62,9 @@ class Notes:
             if write:
                 os.close(write)
         self.waiting.add(p)
-        if job:
+        if id:
+            self.by_id[id] = p
+        elif job:
             self.of_job.setdefault(job, []).append([p, time.monotonic(), False])
         threading.Thread(target=self._wait, args=(p, read, job), daemon=True).start()
         try:
@@ -90,6 +93,12 @@ class Notes:
                     n[2] = True
                 elif job in well and n[2]:
                     n[0].send_signal(signal.SIGINT)
+
+    def take_back(self, id):
+        p = self.by_id.pop(id, None)
+        if p is not None and p.poll() is None:
+            p.send_signal(signal.SIGINT)
+        return p is not None
 
     def close(self):
         """Their buttons lead nowhere once the program has gone."""
@@ -401,7 +410,9 @@ def run(args):
             if "tell" in m:
                 t = m["tell"]
                 return self.notes.show(t.get("title"), t.get("body"), t.get("job"), urgent=True,
-                                       label="Look at it" if t.get("job") else "Open Rclone Bisync Manager")
+                                       label="Look at it" if t.get("job") else "Open Rclone Bisync Manager", id=t.get("id"))
+            if "untell" in m:
+                return self.notes.take_back(m["untell"])
             if "ping" in m:
                 return True
             if "show" in m:
