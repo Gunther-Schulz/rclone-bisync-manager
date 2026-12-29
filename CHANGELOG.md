@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A connection that goes away in the middle of a run is told.** rclone often does not fail then, it waits, and the other jobs with it. The window says since when nothing has moved and that the other side does not answer; after five to seven minutes there is one notification, taken back when it can be reached again. A slow line, one very large file or a server at work raises no notification.
+- **A connection that goes away in the middle of a run is told.** rclone often does not fail then, it waits, and the other jobs with it. The window says since when nothing has moved and that the other side does not answer; after five to nine minutes there is one notification, taken back when it can be reached again. A slow line, one very large file or a server at work raises no notification.
 - **Clouds that keep no file times** (Mega, Seafile, Zoho, WebDAV `other`, some FTP): a file changed without a change of its size is not synced, and the run counts as good. The window now says so at such a job, with what helps, and one notification does.
 
 ### Fixed
@@ -17,8 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Nothing has moved for 5 minutes" counted only while a window was open, and it was also said while one large file was moving.
 - **A login that had to be renewed while the network was away was called a refused login**, and the job waited for you instead of trying again by itself.
 
-- **A resync in which the version on the remote wins** (`resync_mode: path1`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
+- **A resync in which the version on the remote wins** (`resync_mode: path1` in the `resync_options`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
 
+- **`resync_mode` among the `rclone_options` or `bisync_options` made every run a resync**, since rclone resyncs whenever it is given one: with `path1` each run threw away without a word what had been changed or deleted on this computer. It now counts for resyncs only; in the `bisync_options` it does nothing, and the window says so.
+- The first config that the window writes had none of the settings of the example: no `max_delete: 5`, no `retries_sleep`, no excludes. It has them now.
 - Where a library of the system is missing the window named PySide6 or libxcb-cursor0, also when those were there. It now names the one that is missing.
 - An address that does not exist, and a login that is refused, now say that `rclone config` corrects them, also at a job's first sync.
 

@@ -98,7 +98,7 @@ Trials on made-up files with rclone 1.76.1 (`tests/trials/`): first sync, change
 Known weak spots are under [What it does not protect you from](#what-it-does-not-protect-you-from). Two that came up with these storages:
 
 - **Crypt has no checksums**, and WebDAV with `vendor = other` has no file times. With both together a change that leaves the size as it was is not seen.
-- **A server that does not answer in the middle of a run** is tried again by rclone for many minutes, and the job stands still for that long. The window then says since when, and after five to seven minutes there is one notification, which is taken back when the server can be reached again (with notify-send 0.8 or newer). `low_level_retries` in `rclone_options` makes the wait shorter.
+- **A server that does not answer in the middle of a run** is tried again by rclone for many minutes, and the job stands still for that long. The window then says since when, and after five to nine minutes there is one notification, which is taken back when the server can be reached again (with notify-send 0.8 or newer). `low_level_retries` in `rclone_options` makes the wait shorter.
 
 **Do you use it with something in the right column?** Please [open an issue](https://github.com/Gunther-Schulz/rclone-bisync-manager/issues) and say what you use, your rclone version, and whether it works; that helps as much as a bug report.
 
@@ -274,7 +274,7 @@ Bisync propagates deletions in *both* directions, so it is worth knowing exactly
 
 | Guard | Default | What it does |
 |-------|---------|--------------|
-| `max_delete` | **50** (rclone's default) | **From which share of deleted files on you are asked first.** A percentage, not a number of files: with `max_delete: 5`, more than 5 % gone on either side stops the run before anything is changed, and the window shows the files and asks. In a small folder one file can be more than that. This is also what saves you when a drive fails to mount and a folder suddenly looks empty. |
+| `max_delete` | **50** (rclone's default) | **From which share of deleted files on you are asked first.** A percentage, not a number of files: with `max_delete: 5`, more than 5 % gone on either side stops the run before anything is changed, and the window shows the files and asks. In a small folder one file can be more than that, and a renamed file counts as a deleted one. This is also what saves you when a drive fails to mount and a folder suddenly looks empty. |
 | `check_access` | off | Requires an `RCLONE_TEST` marker on both sides before syncing. A second, stricter layer — see [Setting up a sync target](#setting-up-a-sync-target). |
 | Filter-change resync | always on | Changing what you filter (the filters file, or any `exclude`/`include`/`min-size`/`max-age` option) makes previously-synced files drop out of rclone's listings — which bisync would read as deletions and propagate. Affected jobs are forced to resync first. |
 | `--force-bisync` | off | **Turns `max_delete` OFF.** Deletions become unlimited. Only use it when you have decided that a large deletion is correct. |

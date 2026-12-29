@@ -42,8 +42,32 @@ sync_jobs:
 #
 # The first run copies what is missing on either side to the other and deletes nothing. If a file is on both sides in two
 # versions, the newer one stays and a copy of the other is kept on this computer. From the second run on, a file that you
-# delete on one side is deleted on the other side too.
-#
+# delete on one side is deleted on the other side too, and this program keeps no copy of it.
+
+# ---- From here on nothing has to be changed. ----
+
+# After a start of the computer: catch up on a sync that was missed.
+run_missed_jobs: true
+# rclone's own messages in a file of their own.
+redirect_rclone_log_output: true
+
+rclone_options:
+  max_delete: 5                  # if more than 5 % of the files are gone on one side, stop and ask
+  max_lock: 15m                  # after a crash the job goes on by itself, at the latest after 15 minutes
+  retries_sleep: 30s             # a file that is just being saved gets 30 seconds, then rclone tries again
+  create_empty_src_dirs: null    # empty folders are synced too
+  exclude:                       # files with these names are NOT synced. A change here makes every job resync.
+    - "~$*"                      # open documents of Word and Excel
+    - ".~lock.*#"                # and of LibreOffice
+    - "*.partial"                # downloads that were cut off
+    - "*.tmp"
+    - "._*"                      # leftovers of a Mac
+    - ".DS_Store"
+
+bisync_options:
+  conflict_resolve: newer        # changed on both sides: the newer one keeps the name, the other is kept beside it
+  track_renames: null            # a moved file is moved on the other side too, not sent again (where the cloud can)
+
 # All other settings, each explained: https://github.com/Gunther-Schulz/rclone-bisync-manager#configuration
 """
 

@@ -620,3 +620,30 @@ def test_the_icon_is_amber_while_a_file_lies_there_in_two_versions():
     head = t.overall(status, views, now=now)
     assert head == "All synced at 16:42, 1 file in two versions"
     assert any("Sync b now" in e[0] and "1 file in two versions" in e[0] for e in t.menu(head, views) if e)
+
+
+@pytest.mark.parametrize("where", ["rclone_options", "bisync_options"])
+def test_resync_mode_outside_the_resync_makes_no_run_a_resync(tmp_path, where):
+    """rclone resyncs whenever it is given a --resync-mode: each run then threw away what had changed on this computer."""
+    from rclone_bisync_manager.config import options_for
+    path = tmp_path / "config.yaml"
+    path.write_text(f"local_base_path: {tmp_path}\n{where}:\n  resync-mode: path1\n"
+                    f"sync_jobs:\n  a:\n    local: a\n    rclone_remote: r\n    remote: a\n    {where}:\n      resync_mode: path1\n")
+    c = config(path)
+    general = c._config
+    assert "resync_mode" not in options_for("bisync", general, general.sync_jobs["a"])
+    assert options_for("resync", general, general.sync_jobs["a"]).get("resync_mode") == ("path1" if where == "rclone_options" else None)
+    said = [w for w in c.warnings if "resync_mode" in w]
+    assert (len(said) == 2 and "resync_options" in said[0]) if where == "bisync_options" else not said
+
+
+def test_the_first_config_of_the_window_is_as_safe_as_the_example(tmp_path):
+    path = tmp_path / "config.yaml"
+    starter.create(str(path))
+    example = tmp_path / "example.yaml"
+    with open(os.path.join(os.path.dirname(__file__), "..", "examples", "config.yaml.example"), encoding="utf-8") as f:
+        example.write_text(f.read().replace("/path/to/your/local/base/directory", str(tmp_path)))
+    mine, its = config(path)._config, config(example)._config
+    for name in ("rclone_options", "bisync_options", "resync_options", "run_missed_jobs", "redirect_rclone_log_output"):
+        assert getattr(mine, name) == getattr(its, name), name
+    assert mine.rclone_options["max_delete"] == 5

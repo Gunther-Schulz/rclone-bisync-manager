@@ -58,6 +58,8 @@ def options_for(operation: str, general, job) -> Dict[str, Any]:
     SyncContext. The exclusion_rules_file is rclone's filters_file and wins over one among the options."""
     group = f'{operation}_options'
     merged = {**general.rclone_options, **getattr(general, group), **job.rclone_options, **getattr(job, group)}
+    if operation == 'bisync':
+        merged.pop('resync_mode', None)     # rclone resyncs whenever it is given one: every run would undo what was changed since
     if general.exclusion_rules_file:
         # Not --exclude-from: bisync hashes the filters file and aborts if it changed without a resync.
         merged['filters_file'] = general.exclusion_rules_file
@@ -478,6 +480,7 @@ class Config:
             raise ValueError(error_message)
 
         self.in_force = raw.decode('utf-8', errors='replace')
+        self._warn_about_misplaced_resync_mode()
         self._warn_about_crossing_filters()
         self._warn_about_shared_folders()
         self._populate_status_file_paths()
@@ -510,6 +513,12 @@ class Config:
                                     ('force_operation', f"`sync {key} --force-bisync`")):
                 if isinstance(job, dict) and job.get(option):
                     self._warn(f"Job {key}: `{option}` in the config does nothing; use {instead} for a single run.")
+
+    def _warn_about_misplaced_resync_mode(self):
+        c = self._config
+        for where, options in [("", c.bisync_options), *((f" of job {key}", job.bisync_options) for key, job in c.sync_jobs.items())]:
+            if 'resync_mode' in options:
+                self._warn(f"`resync_mode` in the bisync_options{where} does nothing; it belongs into the resync_options.")
 
     def _warn_about_crossing_filters(self):
         c = self._config
