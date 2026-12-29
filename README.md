@@ -668,7 +668,7 @@ Status includes: daemon PID, running or shutting down, whether the config is in 
 
 ## Development
 
-All code is written by AI, directed by the maintainer; see [Written with AI](#rclone-bisync-manager) at the top. Earlier versions were made with [CLIPPY](https://github.com/Gunther-Schulz/coding-clippy), a protocol for programming with AI.
+All code is written by AI, directed by the maintainer; see [Written with AI](#rclone-bisync-manager) at the top. Earlier versions were made with CLIPPY, a protocol for programming with AI.
 
 ---
 

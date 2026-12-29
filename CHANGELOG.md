@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0b6] - Beta (2026-12-29)
+
 ### Added
 
+- **On PyPI:** `pip install rclone-bisync-manager` works (#3). Releases are uploaded by a GitHub workflow.
 - A new logo: two sides, and what they have in common. The arrows in the top bar stay.
 - **First start without a config:** the window writes an example to change; its job is switched off. An existing file is never replaced.
 - **Start at login**, a box on the Program page.
@@ -29,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The window and the icon use Qt (PySide6) instead of GTK 3.** `pip install "rclone-bisync-manager[tray]"` is enough, nothing is compiled; `Pillow`, `PyGObject`, `CairoSVG`, GTK and AppIndicator are not needed any more.
+- **pip: what the window and the icon need is an extra, `[tray]`.** The daemon and the command line install without Qt. The AUR package is not affected.
 
 ### Removed
 
@@ -143,23 +147,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **After a crash of the daemon the tray stayed on "not running"**, also when it ran again, and did not offer to start it.
 - **"Last sync" was the last attempt, failed or not.** The last good run is shown apart from it.
 - **A job taken out of the config kept the icon red**, and a schedule taken out left its next run in the status.
-
-## [0.4.0b6] - Beta (2026-12-27)
-
-### Added
-
-- **On PyPI:** `pip install rclone-bisync-manager` works (#3). Releases are uploaded by a GitHub workflow.
-
-### Fixed
-
 - **`rclone-bisync-manager sync` ignored `dry_run: true` in the config** (of a job and the global one) and synced for real; only the daemon and the flag `-d` respected it.
 - **First `sync` failed with exit 1** when `redirect_rclone_log_output` was on and the daemon had never run: rclone does not create the folder of its log file. The manager creates it now.
 - **The reason of a failed run was lost:** only rclone's exit code was reported. What rclone said last is now in the error.
 - **`dry_run` on a job that never synced reported a fatal error** every time: the bisync after a dry resync has no listings to work with. It is left out now.
-
-### Changed
-
-- **pip: the tray's libraries are an extra.** `Pillow`, `PyGObject` and `CairoSVG` are only installed with `[tray]`; the daemon and the command line install without a compiler. Who uses the tray from a pip install has to ask for the extra once. The AUR package is not affected.
 
 ## [0.4.0b5] - Beta (2026-11-04)
 
@@ -227,6 +218,9 @@ First beta release. Suitable for production use with backups; please report bugs
 
 - **0.2.0a1** and prior: Alpha releases; initial daemon, tray, scheduler, and rclone bisync integration.
 
-[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b1...HEAD
+[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b6...HEAD
+[0.4.0b6]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b5...v0.4.0b6
+[0.4.0b5]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b4...v0.4.0b5
+[0.4.0b4]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b3...v0.4.0b4
 [0.4.0b1]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.3.0b1...v0.4.0b1
 [0.3.0b1]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.2.0a1...v0.3.0b1
