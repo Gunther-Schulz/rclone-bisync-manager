@@ -58,8 +58,8 @@ def crossing_filters(*option_groups) -> list:
 
 
 def undoes_a_guard(name, value) -> bool:
-    """Options that no run gets: they delete past max_delete, switch it off, or sync nothing and call it a good run."""
-    return name in ('delete_excluded', 'force') or name == 'check_sync' and str(value).strip().lower() == 'only'
+    """Options that no run gets: they delete past max_delete or without a reason, switch it off, or sync nothing and call it a good run."""
+    return name in ('delete_excluded', 'force', 'compare_dest') or name == 'check_sync' and str(value).strip().lower() == 'only'
 
 
 def options_for(operation: str, general, job) -> Dict[str, Any]:
@@ -537,10 +537,12 @@ class Config:
                     self._warn(f"`delete_excluded` {where} is not passed on to rclone: it deletes files on both sides, past max_delete.")
                 if switched_on(options.get('force', False)):
                     self._warn(f"`force` {where} is not passed on to rclone: it switches max_delete off. For a single run: `sync JOB --force-bisync`.")
+                if switched_on(options.get('compare_dest', False)):
+                    self._warn(f"`compare_dest` {where} is not passed on to rclone: a new file that lies in that folder too is deleted where it was made.")
                 if undoes_a_guard('check_sync', options.get('check_sync')):
                     self._warn(f"`check_sync: only` {where} is not passed on to rclone: it compares only and syncs nothing.")
         for name, does in withheld().items():
-            if name in ("RCLONE_RESYNC_MODE", "RCLONE_CHECK_SYNC") or switched_on(os.environ[name]):
+            if name in ("RCLONE_RESYNC_MODE", "RCLONE_CHECK_SYNC", "RCLONE_COMPARE_DEST") or switched_on(os.environ[name]):
                 self._warn(f"{name} is set in the environment. It is not passed on to rclone: it {does}.")
         if switched_on(os.environ.get("RCLONE_DRY_RUN", "")):
             self._warn("RCLONE_DRY_RUN is set in the environment: every job is a dry run, nothing is synced.")

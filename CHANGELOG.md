@@ -11,12 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Files could be lost: look at your config and your environment if you use 0.4.0b6 or older.** These options of rclone undo a guard, and nothing said so. Who has none of them is not concerned.
 
-| In the config, or as a variable | What each run did |
+| In the config, or as a variable | What it did |
 |---|---|
-| `delete_excluded`, `RCLONE_DELETE_EXCLUDED` | **Deleted nearly all files on both sides**, past `max_delete`, and was called a good run. |
-| `resync_mode` under `rclone_options` or `bisync_options`, `RCLONE_RESYNC_MODE`, `RCLONE_RESYNC` | Was a resync. With `path1` (and with `RCLONE_RESYNC`) what you had changed on this computer was replaced by the remote's version, without a word and without a copy; with any mode a deleted file came back. |
+| `delete_excluded`, `RCLONE_DELETE_EXCLUDED` | **A run that carried a change over deleted nearly all other files, on both sides,** past `max_delete`, and could be called a good run. |
+| `resync_mode` under `rclone_options` or `bisync_options`, `RCLONE_RESYNC_MODE`, `RCLONE_RESYNC` | Every run was a resync. With `path1` (and with `RCLONE_RESYNC`) what you had changed on this computer was replaced by the remote's version, without a word and without a copy; with any mode a deleted file came back. |
+| `compare_dest`, `RCLONE_COMPARE_DEST` | A new file that lay in that folder too was not copied to the other side, and at the next run deleted where it was made. Called a good run. |
 | `RCLONE_FORCE` (`force` in the config did nothing) | Switched `max_delete` off: any number of files could be deleted. |
-| `check_sync: only`, `RCLONE_CHECK_SYNC=only`, `RCLONE_DRY_RUN` | Synced nothing, and was called a good run. |
+| `check_sync: only`, `RCLONE_CHECK_SYNC=only`, `RCLONE_DRY_RUN` | Every run synced nothing, and was called a good run. |
 
 - **Until you update:** take these lines out of the config and reload it; `resync_mode` may stand under `resync_options`. Take the variables out of the environment and restart the daemon.
 - **From this version on** none of them reaches a sync, and the window says where one stands. `resync_mode` counts for resyncs only. `RCLONE_DRY_RUN` makes every job a dry run that is called one.

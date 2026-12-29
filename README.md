@@ -320,7 +320,7 @@ If a job needs repairing, a resync is almost always the thing you want (*More �
 - **Global** – Apply to all jobs unless overridden.
 - **Per job** – Merge with or override global options.
 - **Disallowed keys** (reserved by the manager): `resync`, `bisync`, `log-file`. Do not put these in option dicts.
-- **Not passed on to rclone**, and the window says so: `delete_excluded` (it deletes files on both sides, past `max_delete`), `force` (it switches `max_delete` off), `check_sync: only` (it syncs nothing). rclone's variables for the same (`RCLONE_DELETE_EXCLUDED`, `RCLONE_FORCE`, `RCLONE_CHECK_SYNC=only`, `RCLONE_RESYNC`, `RCLONE_RESYNC_MODE`) are kept from it too. `RCLONE_DRY_RUN` makes every job a dry run.
+- **Not passed on to rclone**, and the window says so: `delete_excluded` (it deletes files on both sides, past `max_delete`), `compare_dest` (a new file that lies in that folder too is deleted where it was made), `force` (it switches `max_delete` off), `check_sync: only` (it syncs nothing). rclone's variables for the same (`RCLONE_DELETE_EXCLUDED`, `RCLONE_COMPARE_DEST`, `RCLONE_FORCE`, `RCLONE_CHECK_SYNC=only`, `RCLONE_RESYNC`, `RCLONE_RESYNC_MODE`) are kept from it too. `RCLONE_DRY_RUN` makes every job a dry run.
 - `resync_mode` belongs into `resync_options`. In `rclone_options` it counts for resyncs only, in `bisync_options` it does nothing.
 - Names can be written with `_` or `-` (`max_size`, `max-size`); it is the same option. The same name twice in one block is an error, also for jobs.
 - Use `null` for flags that take no value (e.g. `recover: null`). See [rclone documentation](https://rclone.org/flags/).

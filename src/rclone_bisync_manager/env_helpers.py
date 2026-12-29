@@ -44,6 +44,8 @@ def withheld():
             found[name] = "makes every run a resync, which undoes what was changed or deleted since the last one"
     if "RCLONE_DELETE_EXCLUDED" in env:
         found["RCLONE_DELETE_EXCLUDED"] = "deletes files on both sides, past max_delete"
+    if "RCLONE_COMPARE_DEST" in env:
+        found["RCLONE_COMPARE_DEST"] = "makes rclone delete a new file that lies in that folder too"
     if "RCLONE_FORCE" in env:
         found["RCLONE_FORCE"] = "switches max_delete off"
     if env.get("RCLONE_CHECK_SYNC", "").strip().lower() == "only":

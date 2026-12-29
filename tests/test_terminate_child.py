@@ -89,6 +89,7 @@ def test_a_resync_mode_of_the_environment_does_not_reach_rclone(monkeypatch):
     monkeypatch.setenv("RCLONE_FORCE", "true")
     monkeypatch.setenv("RCLONE_DELETE_EXCLUDED", "true")
     monkeypatch.setenv("RCLONE_CHECK_SYNC", "only")
+    monkeypatch.setenv("RCLONE_COMPARE_DEST", "r:other")
     monkeypatch.setenv("RCLONE_TRANSFERS", "2")
     assert sorted(x for x in se._run_tracked(["env"]).stdout.splitlines() if x.startswith("RCLONE_")) == ["RCLONE_TRANSFERS=2"]
     monkeypatch.setenv("RCLONE_CHECK_SYNC", "false")

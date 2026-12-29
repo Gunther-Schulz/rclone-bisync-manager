@@ -649,13 +649,14 @@ def test_the_first_config_of_the_window_is_as_safe_as_the_example(tmp_path):
     assert mine.rclone_options["max_delete"] == 5
 
 
-DANGEROUS = {"delete_excluded": None, "force": None, "check_sync": "only"}
+DANGEROUS = {"delete_excluded": None, "force": None, "check_sync": "only", "compare_dest": "r:other"}
 
 
 @pytest.mark.parametrize("name", DANGEROUS)
 @pytest.mark.parametrize("group", ["rclone_options", "bisync_options", "resync_options"])
 def test_options_that_undo_a_guard_reach_no_run_and_that_is_said(tmp_path, name, group):
-    """delete_excluded empties both sides past max_delete, force switches max_delete off, check_sync: only syncs nothing and is called a good run."""
+    """delete_excluded empties both sides past max_delete, force switches max_delete off, check_sync: only syncs nothing and is called a good run,
+    compare_dest deletes a new file that lies in the other folder too."""
     from rclone_bisync_manager.sync import get_rclone_args
     from rclone_bisync_manager.sync_context import build_sync_context
     value = "null" if DANGEROUS[name] is None else DANGEROUS[name]
@@ -684,7 +685,7 @@ def test_variables_of_rclone_that_undo_a_guard_are_named(tmp_path, monkeypatch):
     path = tmp_path / "config.yaml"
     starter.create(str(path))
     assert not config(path).warnings
-    for name, value in (("RCLONE_FORCE", "true"), ("RCLONE_DELETE_EXCLUDED", "1"), ("RCLONE_CHECK_SYNC", "only"), ("RCLONE_RESYNC_MODE", "path1"), ("RCLONE_DRY_RUN", "true")):
+    for name, value in (("RCLONE_FORCE", "true"), ("RCLONE_DELETE_EXCLUDED", "1"), ("RCLONE_COMPARE_DEST", "r:other"), ("RCLONE_CHECK_SYNC", "only"), ("RCLONE_RESYNC_MODE", "path1"), ("RCLONE_DRY_RUN", "true")):
         monkeypatch.setenv(name, value)
         said = config(path).warnings
         assert len(said) == 1 and name in said[0], name
