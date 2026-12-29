@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from rclone_bisync_manager.config import SyncJobConfig, options_for
+from rclone_bisync_manager.env_helpers import switched_on
 from rclone_bisync_manager.sync_state_store import SyncStateStore, get_sync_state_store
 
 
@@ -20,7 +21,10 @@ def rclone_log_path(daemon_log_file_path: str) -> str:
 
 def dry_run_in_options(c, job) -> bool:
     """`dry_run` written among the rclone options, where it does not belong but is easily put. The whole
-    job is dry then, whichever of the option groups holds it: a rehearsal must never sync for real."""
+    job is dry then, whichever of the option groups holds it: a rehearsal must never sync for real.
+    RCLONE_DRY_RUN counts too: rclone obeys it, and the run was then called a good sync."""
+    if switched_on(os.environ.get("RCLONE_DRY_RUN", "")):
+        return True
     for merged in (options_for('bisync', c, job), options_for('resync', c, job)):
         if 'dry_run' in merged and str(merged['dry_run']).strip().lower() not in ('false', '0', 'no', 'off'):
             return True

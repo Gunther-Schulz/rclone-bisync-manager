@@ -3,13 +3,14 @@ import logging
 import os
 import difflib
 import hashlib
+import re
 import time
 from croniter import croniter
 from pathlib import Path
 from typing import Dict, Any, Optional
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from rclone_bisync_manager.logging_utils import log_message, log_error
-from rclone_bisync_manager.env_helpers import env_dir
+from rclone_bisync_manager.env_helpers import env_dir, switched_on, withheld
 
 
 def _xdg_base(key: str, fallback_path: str) -> str:
@@ -41,6 +42,9 @@ def one_spelling(options: Dict[str, Any]) -> Dict[str, Any]:
         if name in result:
             # rclone would use the last one, or both, depending on the option.
             raise ValueError(f"'{written[name]}' and '{key}' are the same option. Keep one of the two lines.")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_]*", name):
+            # `resync-mode=path1` would reach rclone past every check of a name.
+            raise ValueError(f"'{key}' is no name of an option. Write the name, a colon, and then the value, like max_delete: 5")
         result[name], written[name] = value, key
     return result
 
@@ -53,6 +57,11 @@ def crossing_filters(*option_groups) -> list:
     return sorted({n for group in option_groups for n in (group or {}) if n.startswith(CROSSING_FILTERS)})
 
 
+def undoes_a_guard(name, value) -> bool:
+    """Options that no run gets: they delete past max_delete, switch it off, or sync nothing and call it a good run."""
+    return name in ('delete_excluded', 'force') or name == 'check_sync' and str(value).strip().lower() == 'only'
+
+
 def options_for(operation: str, general, job) -> Dict[str, Any]:
     """All options of a job's 'bisync' or 'resync' run; the most specific wins. `general` is the config or a
     SyncContext. The exclusion_rules_file is rclone's filters_file and wins over one among the options."""
@@ -63,7 +72,7 @@ def options_for(operation: str, general, job) -> Dict[str, Any]:
     if general.exclusion_rules_file:
         # Not --exclude-from: bisync hashes the filters file and aborts if it changed without a resync.
         merged['filters_file'] = general.exclusion_rules_file
-    return merged
+    return {k: v for k, v in merged.items() if not undoes_a_guard(k, v)}
 
 
 def get_default_config_file() -> str:
@@ -480,7 +489,7 @@ class Config:
             raise ValueError(error_message)
 
         self.in_force = raw.decode('utf-8', errors='replace')
-        self._warn_about_misplaced_resync_mode()
+        self._warn_about_options_not_passed_on()
         self._warn_about_crossing_filters()
         self._warn_about_shared_folders()
         self._populate_status_file_paths()
@@ -514,11 +523,27 @@ class Config:
                 if isinstance(job, dict) and job.get(option):
                     self._warn(f"Job {key}: `{option}` in the config does nothing; use {instead} for a single run.")
 
-    def _warn_about_misplaced_resync_mode(self):
+    def _warn_about_options_not_passed_on(self):
         c = self._config
-        for where, options in [("", c.bisync_options), *((f" of job {key}", job.bisync_options) for key, job in c.sync_jobs.items())]:
-            if 'resync_mode' in options:
-                self._warn(f"`resync_mode` in the bisync_options{where} does nothing; it belongs into the resync_options.")
+        for owner, of in [(c, ""), *((job, f" of job {key}") for key, job in c.sync_jobs.items())]:
+            for group in ('rclone_options', 'bisync_options', 'resync_options'):
+                options, where = getattr(owner, group), f"in the {group}{of}"
+                if 'resync_mode' in options and group == 'bisync_options':
+                    self._warn(f"`resync_mode` {where} does nothing; it belongs into the resync_options.")
+                elif 'resync_mode' in options and group == 'rclone_options':
+                    self._warn(f"`resync_mode` {where} counts for resyncs only. Up to 0.4.0b6 it made every run a resync, which undid changes and "
+                               f"brought deleted files back; now deletions are carried over. Put it into the resync_options, and this message goes.")
+                if switched_on(options.get('delete_excluded', False)):
+                    self._warn(f"`delete_excluded` {where} is not passed on to rclone: it deletes files on both sides, past max_delete.")
+                if switched_on(options.get('force', False)):
+                    self._warn(f"`force` {where} is not passed on to rclone: it switches max_delete off. For a single run: `sync JOB --force-bisync`.")
+                if undoes_a_guard('check_sync', options.get('check_sync')):
+                    self._warn(f"`check_sync: only` {where} is not passed on to rclone: it compares only and syncs nothing.")
+        for name, does in withheld().items():
+            if name in ("RCLONE_RESYNC_MODE", "RCLONE_CHECK_SYNC") or switched_on(os.environ[name]):
+                self._warn(f"{name} is set in the environment. It is not passed on to rclone: it {does}.")
+        if switched_on(os.environ.get("RCLONE_DRY_RUN", "")):
+            self._warn("RCLONE_DRY_RUN is set in the environment: every job is a dry run, nothing is synced.")
 
     def _warn_about_crossing_filters(self):
         c = self._config

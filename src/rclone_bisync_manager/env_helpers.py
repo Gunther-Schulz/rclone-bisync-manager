@@ -30,3 +30,26 @@ def installed_code():
 
 
 RUNNING_CODE = installed_code()     # of this process, for good
+
+
+def switched_on(value) -> bool:
+    return str(value).strip().lower() not in ("false", "f", "0", "no", "off", "")
+
+
+def withheld():
+    """rclone's variables that would undo a guard of a sync, {name: what they do}. No rclone of a sync gets them."""
+    env, found = os.environ, {}
+    for name in ("RCLONE_RESYNC", "RCLONE_RESYNC_MODE"):
+        if name in env:
+            found[name] = "makes every run a resync, which undoes what was changed or deleted since the last one"
+    if "RCLONE_DELETE_EXCLUDED" in env:
+        found["RCLONE_DELETE_EXCLUDED"] = "deletes files on both sides, past max_delete"
+    if "RCLONE_FORCE" in env:
+        found["RCLONE_FORCE"] = "switches max_delete off"
+    if env.get("RCLONE_CHECK_SYNC", "").strip().lower() == "only":
+        found["RCLONE_CHECK_SYNC"] = "lets rclone compare only and sync nothing"
+    return found
+
+
+def rclone_env():
+    return {k: v for k, v in os.environ.items() if k not in withheld()}

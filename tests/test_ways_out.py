@@ -634,7 +634,7 @@ def test_resync_mode_outside_the_resync_makes_no_run_a_resync(tmp_path, where):
     assert "resync_mode" not in options_for("bisync", general, general.sync_jobs["a"])
     assert options_for("resync", general, general.sync_jobs["a"]).get("resync_mode") == ("path1" if where == "rclone_options" else None)
     said = [w for w in c.warnings if "resync_mode" in w]
-    assert (len(said) == 2 and "resync_options" in said[0]) if where == "bisync_options" else not said
+    assert len(said) == 2 and ("does nothing" in said[0] if where == "bisync_options" else "for resyncs only" in said[0])
 
 
 def test_the_first_config_of_the_window_is_as_safe_as_the_example(tmp_path):
@@ -647,3 +647,68 @@ def test_the_first_config_of_the_window_is_as_safe_as_the_example(tmp_path):
     for name in ("rclone_options", "bisync_options", "resync_options", "run_missed_jobs", "redirect_rclone_log_output"):
         assert getattr(mine, name) == getattr(its, name), name
     assert mine.rclone_options["max_delete"] == 5
+
+
+DANGEROUS = {"delete_excluded": None, "force": None, "check_sync": "only"}
+
+
+@pytest.mark.parametrize("name", DANGEROUS)
+@pytest.mark.parametrize("group", ["rclone_options", "bisync_options", "resync_options"])
+def test_options_that_undo_a_guard_reach_no_run_and_that_is_said(tmp_path, name, group):
+    """delete_excluded empties both sides past max_delete, force switches max_delete off, check_sync: only syncs nothing and is called a good run."""
+    from rclone_bisync_manager.sync import get_rclone_args
+    from rclone_bisync_manager.sync_context import build_sync_context
+    value = "null" if DANGEROUS[name] is None else DANGEROUS[name]
+    path = tmp_path / "config.yaml"
+    path.write_text(f"local_base_path: {tmp_path}\nsync_jobs:\n  a:\n    local: a\n    rclone_remote: r\n    remote: a\n    {group}:\n      {name}: {value}\n")
+    c = config(path)
+    context = build_sync_context("a", c)
+    for operation in ("bisync", "resync"):
+        args = get_rclone_args(operation, context)
+        assert "--" + name.replace("_", "-") not in args and "only" not in args
+    said = [w for w in c.warnings if f"`{name}`" in w or f"`{name}: only`" in w]
+    assert len(said) == 1 and "job a" in said[0]
+    path.write_text(path.read_text().replace(f"{name}: {value}", f"{name}: false"))
+    assert not config(path).warnings
+
+
+def test_check_sync_false_is_still_the_users_choice(tmp_path):
+    from rclone_bisync_manager.config import options_for
+    path = tmp_path / "config.yaml"
+    path.write_text(f"local_base_path: {tmp_path}\nrclone_options: {{check_sync: 'false'}}\nsync_jobs:\n  a: {{local: a, rclone_remote: r, remote: a}}\n")
+    c = config(path)
+    assert options_for("bisync", c._config, c._config.sync_jobs["a"])["check_sync"] == "false" and not c.warnings
+
+
+def test_variables_of_rclone_that_undo_a_guard_are_named(tmp_path, monkeypatch):
+    path = tmp_path / "config.yaml"
+    starter.create(str(path))
+    assert not config(path).warnings
+    for name, value in (("RCLONE_FORCE", "true"), ("RCLONE_DELETE_EXCLUDED", "1"), ("RCLONE_CHECK_SYNC", "only"), ("RCLONE_RESYNC_MODE", "path1"), ("RCLONE_DRY_RUN", "true")):
+        monkeypatch.setenv(name, value)
+        said = config(path).warnings
+        assert len(said) == 1 and name in said[0], name
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("RCLONE_FORCE", "false")
+    monkeypatch.setenv("RCLONE_CHECK_SYNC", "false")
+    assert not config(path).warnings
+
+
+def test_a_dry_run_of_the_environment_is_one_for_the_manager_too(tmp_path, monkeypatch):
+    """rclone took it and changed nothing, and the run was called a good sync."""
+    from rclone_bisync_manager.sync_context import build_sync_context
+    path = tmp_path / "config.yaml"
+    path.write_text(f"local_base_path: {tmp_path}\nsync_jobs:\n  a: {{local: a, rclone_remote: r, remote: a}}\n")
+    assert build_sync_context("a", config(path)).dry_run is False
+    monkeypatch.setenv("RCLONE_DRY_RUN", "false")
+    assert build_sync_context("a", config(path)).dry_run is False
+    monkeypatch.setenv("RCLONE_DRY_RUN", "true")
+    assert build_sync_context("a", config(path)).dry_run is True
+
+
+@pytest.mark.parametrize("name", ["resync-mode=path1", "resync=true", "force ", "-force"])
+def test_a_key_that_is_no_option_name_is_refused(tmp_path, name):
+    path = tmp_path / "config.yaml"
+    path.write_text(f"local_base_path: {tmp_path}\nrclone_options:\n  '{name}': null\nsync_jobs: {{}}\n")
+    with pytest.raises(ValueError, match="no name of an option"):
+        config(path)

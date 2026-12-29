@@ -15,6 +15,7 @@ import subprocess
 import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from rclone_bisync_manager.env_helpers import rclone_env
 from rclone_bisync_manager.logging_utils import log_error, log_message
 
 
@@ -60,8 +61,7 @@ def _run_tracked(command: List[str], timeout: Optional[float] = None,
         encoding="utf-8",
         errors="replace",
         start_new_session=True,
-        # rclone resyncs whenever it finds one of these; whether a run is a resync is said by its options alone.
-        env={k: v for k, v in os.environ.items() if k not in ("RCLONE_RESYNC", "RCLONE_RESYNC_MODE")},
+        env=rclone_env(),
     )
     with _current_child_lock:
         _current_child = proc

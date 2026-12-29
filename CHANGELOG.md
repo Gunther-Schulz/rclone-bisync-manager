@@ -9,10 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0b7] - Beta (2026-12-29)
 
-**Files could be lost: look at your config if you use 0.4.0b6 or older.** If `resync_mode` stands under `rclone_options` or `bisync_options`, or `RCLONE_RESYNC_MODE` or `RCLONE_RESYNC` is set in the environment, every run was a resync, since rclone resyncs whenever it finds one of these. With `path1` (and with `RCLONE_RESYNC`) each run replaced what you had changed on this computer by the remote's version, without a word and without a copy; with any mode a deleted file came back. Under `resync_options` it is right, and without `resync_mode` you are not concerned.
+**Files could be lost: look at your config and your environment if you use 0.4.0b6 or older.** These options of rclone undo a guard, and nothing said so. Who has none of them is not concerned.
 
-- **Until you update:** move `resync_mode` to `resync_options` and reload the config, or take it out; take the variable out of the environment and restart the daemon.
-- **From this version on** `resync_mode` counts for resyncs only. Under `bisync_options` it does nothing, and the window says so. The two variables are ignored.
+| In the config, or as a variable | What each run did |
+|---|---|
+| `delete_excluded`, `RCLONE_DELETE_EXCLUDED` | **Deleted nearly all files on both sides**, past `max_delete`, and was called a good run. |
+| `resync_mode` under `rclone_options` or `bisync_options`, `RCLONE_RESYNC_MODE`, `RCLONE_RESYNC` | Was a resync. With `path1` (and with `RCLONE_RESYNC`) what you had changed on this computer was replaced by the remote's version, without a word and without a copy; with any mode a deleted file came back. |
+| `RCLONE_FORCE` (`force` in the config did nothing) | Switched `max_delete` off: any number of files could be deleted. |
+| `check_sync: only`, `RCLONE_CHECK_SYNC=only`, `RCLONE_DRY_RUN` | Synced nothing, and was called a good run. |
+
+- **Until you update:** take these lines out of the config and reload it; `resync_mode` may stand under `resync_options`. Take the variables out of the environment and restart the daemon.
+- **From this version on** none of them reaches a sync, and the window says where one stands. `resync_mode` counts for resyncs only. `RCLONE_DRY_RUN` makes every job a dry run that is called one.
 
 ### Added
 
@@ -25,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A login that had to be renewed while the network was away was called a refused login**, and the job waited for you instead of trying again by itself.
 - **A resync in which the version on the remote wins** (`resync_mode: path1` in the `resync_options`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
 - The first config that the window writes had none of the settings of the example: no `max_delete: 5`, no `retries_sleep`, no excludes. It has them now.
+- A key with `=` or a blank in it, like `resync-mode=path1:`, got past every check of the options. It is an error now, with what to write.
 - Where a library of the system is missing the window named PySide6 or libxcb-cursor0, also when those were there. It now names the one that is missing.
 - An address that does not exist, and a login that is refused, now say that `rclone config` corrects them, also at a job's first sync.
 
