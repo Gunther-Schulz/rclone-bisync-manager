@@ -30,7 +30,7 @@ body:
     attributes:
       label: Versions
       description: The first line of `rclone version`, and `rclone-bisync-manager --version`.
-      placeholder: rclone v1.76.1, manager 0.4.0b6
+      placeholder: rclone v1.76.1, manager 0.4.0b7
     validations:
       required: true
   - type: input

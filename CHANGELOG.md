@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0b7] - Beta (2026-12-29)
+
+**Files could be lost: look at your config if you use 0.4.0b6 or older.** If `resync_mode` stands under `rclone_options` or `bisync_options`, or `RCLONE_RESYNC_MODE` or `RCLONE_RESYNC` is set in the environment, every run was a resync, since rclone resyncs whenever it finds one of these. With `path1` (and with `RCLONE_RESYNC`) each run replaced what you had changed on this computer by the remote's version, without a word and without a copy; with any mode a deleted file came back. Under `resync_options` it is right, and without `resync_mode` you are not concerned.
+
+- **Until you update:** move `resync_mode` to `resync_options` and reload the config, or take it out; take the variable out of the environment and restart the daemon.
+- **From this version on** `resync_mode` counts for resyncs only. Under `bisync_options` it does nothing, and the window says so. The two variables are ignored.
+
 ### Added
 
 - **A connection that goes away in the middle of a run is told.** rclone often does not fail then, it waits, and the other jobs with it. The window says since when nothing has moved and that the other side does not answer; after five to nine minutes there is one notification, taken back when it can be reached again. A slow line, one very large file or a server at work raises no notification.
@@ -16,10 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - "Nothing has moved for 5 minutes" counted only while a window was open, and it was also said while one large file was moving.
 - **A login that had to be renewed while the network was away was called a refused login**, and the job waited for you instead of trying again by itself.
-
 - **A resync in which the version on the remote wins** (`resync_mode: path1` in the `resync_options`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
-
-- **`resync_mode` among the `rclone_options` or `bisync_options` made every run a resync**, since rclone resyncs whenever it is given one: with `path1` each run threw away without a word what had been changed or deleted on this computer. It now counts for resyncs only; in the `bisync_options` it does nothing, and the window says so. `RCLONE_RESYNC_MODE` and `RCLONE_RESYNC` in the environment did the same and are ignored now.
 - The first config that the window writes had none of the settings of the example: no `max_delete: 5`, no `retries_sleep`, no excludes. It has them now.
 - Where a library of the system is missing the window named PySide6 or libxcb-cursor0, also when those were there. It now names the one that is missing.
 - An address that does not exist, and a login that is refused, now say that `rclone config` corrects them, also at a job's first sync.
@@ -244,7 +248,8 @@ First beta release. Suitable for production use with backups; please report bugs
 
 - **0.2.0a1** and prior: Alpha releases; initial daemon, tray, scheduler, and rclone bisync integration.
 
-[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b6...HEAD
+[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b7...HEAD
+[0.4.0b7]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b6...v0.4.0b7
 [0.4.0b6]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b5...v0.4.0b6
 [0.4.0b5]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b4...v0.4.0b5
 [0.4.0b4]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b3...v0.4.0b4
