@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A connection that goes away in the middle of a run is told.** rclone does not fail then, it waits, and the other jobs with it. The window says since when nothing has moved and that the other side does not answer; after five to seven minutes there is one notification, which goes away by itself when it answers again. A slow line, one very large file or a server at work raises no notification.
+- **A connection that goes away in the middle of a run is told.** rclone does not fail then, it waits, and the other jobs with it. The window says since when nothing has moved and that the other side does not answer; after five to nine minutes there is one notification, which goes away by itself when it answers again. A slow line, one very large file or a server at work raises no notification.
 - **Clouds that keep no file times** (Mega, Seafile, Zoho, WebDAV `other`, some FTP): a file changed without a change of its size is not synced, and the run counts as good. The window now says so at such a job, with what helps, and one notification does.
 
 ### Fixed
