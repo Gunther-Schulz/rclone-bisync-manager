@@ -1928,6 +1928,23 @@ def came_back_cut_off(w, how):
     w.expect(not note(), "and then no longer noted")
 
 
+@case
+def came_back_odd_names(w):
+    """Links, names that rclone's lists quote, one that is no UTF-8, and a renamed folder of many files of one size."""
+    w.cfg["rclone_options"]["links"] = None
+    odd = ["1 flag \U000e0067", "2 caf\udce9 old"]
+    for i, n in enumerate(odd): w.put(w.local, n, f"odd {i}", i)
+    for i in range(1500): w.put(w.local, f"dir/{i}", "same size", i / 100)
+    w.serve("sftp", "--dir-cache-time", "1s"); w.seed(); os.symlink("f01", f"{w.local}/0 lnk"); w.sync()
+    for n in odd + ["0 lnk"]: os.remove(f"{w.local}/{n}")
+    os.rename(f"{w.local}/dir", f"{w.local}/dir2"); w.job["rclone_options"] = {"exclude": ["*.other"]}; t = time.time(); w.sync(); t = time.time() - t
+    back, _, told = last_back(w); names = back_names(back); here = w.names(w.local); print("  names:", [n for n in names if not n.startswith("dir/")])
+    w.expect("0 lnk" in here and "0 lnk.rclonelink" in names and odd[0] in names, "the link and the quoted name are named")
+    w.expect(("2 caf\ufffd old" in names) == (odd[1] in here), "and the one that is no UTF-8, if it came back")
+    w.expect(back["count"] == 1502 + (odd[1] in here) and names["dir/0"][2] == "dir2/0" and "none of them" not in told, f"all are counted: {back['count']}")
+    w.expect(t < 60, f"in {t:.0f} s")
+
+
 for _how in ("sftp", "webdav"): CASES[f"came-back-{_how}"] = lambda w, h=_how: came_back(w, h)
 for _how in ("gone", "old", "alias"): CASES[f"came-back-record-{_how}"] = lambda w, h=_how: came_back_nobody_knows(w, h)
 for _how in ("before", "after"): CASES[f"came-back-cut-{_how}"] = lambda w, h=_how: came_back_cut_off(w, h)

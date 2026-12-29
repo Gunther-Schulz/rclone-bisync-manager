@@ -384,13 +384,16 @@ def came_back(back, remote, some=5, now=None):
     if said:
         said.append("Whether deleted, renamed, or on a drive that was away, nobody can tell. The Log page names them.")
         if unsure:
-            said.append(f"Whether {'the others' if any(e[1] for g in back['groups'] for e in g['names']) else 'they'} were changed meanwhile cannot be told: this job does not compare file times, or a side keeps none.")
+            said.append(f"Whether {'the others' if any(e[1] for g in back['groups'] for e in g['names']) else 'they'} were changed meanwhile cannot be told: " + (
+                "this job does not compare file times, or a side keeps none." if back.get("dates") is False else "whether the other side keeps file times could not be asked."))
     n = back.get("maybe_count")
     if n:
         said.append(f"{files(n)} may have come back in a resync that was cut off: {', '.join(back['maybe'][:some])}{' …' if n > some else '.'}")
     if back["record"] in ("gone", "other"):
         said.append(f"Nobody can tell whether {'another' if said else 'a'} deleted file is among them: rclone's record of the last sync "
                     + ("is gone." if back["record"] == "gone" else "cannot be matched to this job."))
+    elif back["record"] == "ok" and not back.get("sure", True):
+        said.append(f"Whether {'another' if said else 'one'} of them had been missing since the sync of {when(back['since'], now)} cannot be told for certain.")
     elif back["record"] == "ok" and not said and not back.get("groups"):
         said.append(f"By rclone's record of the sync of {when(back['since'], now)}, none of them had been missing since.")
     return said

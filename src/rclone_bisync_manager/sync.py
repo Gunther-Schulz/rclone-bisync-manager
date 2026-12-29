@@ -918,9 +918,10 @@ def resync(key, remote_path, local_path, context):
                f"backup_dir2 (local) in the resync_options of {key}, both outside the synced folders.")
         tell_once(key, f"{key}: the resync did not start", msg)
         raise SyncError(msg)
+    dates = None
     # "The newer one" may have been chosen in the window while nobody could look whether the remote keeps file times.
     if not context.dry_run and (not context.force_resync or getattr(context, "resync_mode", None) in BY_DATE):
-        wait_for_a_choice(key, remote_path, local_path, context)
+        dates = wait_for_a_choice(key, remote_path, local_path, context)
     safety = resync_safety_args(key, local_path, context)
     first, back, seen = not expects_files(key, context), None, {}
     if not context.dry_run:
@@ -951,7 +952,7 @@ def resync(key, remote_path, local_path, context):
     if not context.dry_run:
         drop_unneeded(hidden, local_path, local_backup)
         if sync_result == "COMPLETED":
-            note_what_came_back(key, back, context)
+            note_what_came_back(key, back, context, dates)
         report_resync(key, local_path, context, sync_result, copies, stamp,
                       _resync_reason_of(said, first), first)
     return sync_result, result.returncode
@@ -967,12 +968,12 @@ def look_what_is_missing(key, remote_path, local_path, context, seen):
         return None
 
 
-def note_what_came_back(key, back, context):
+def note_what_came_back(key, back, context, dates=None):
     recorder = getattr(context, "recorder", None)
     if recorder is None or not getattr(recorder, "resync", None):
         return
     try:
-        found = back.result(lambda args: run_rclone_command(args, context)) if back else {"record": "error"}
+        found = back.result(lambda args: run_rclone_command(args, context), dates) if back else {"record": "error"}
     except Exception as e:
         log_error(f"Which files the resync of {key} brought back cannot be told: {e}")
         found = {"record": "error"}
@@ -991,7 +992,8 @@ def cannot_look(key, error):
 
 def wait_for_a_choice(key, remote_path, local_path, context):
     """A resync nobody asked for does not start where files differ and the remote keeps no file times: rclone would let
-    the remote's version win, newer or not. Raises then. Jobs whose remote keeps file times are not concerned."""
+    the remote's version win, newer or not. Raises then. Jobs whose remote keeps file times are not concerned. Returns whether it
+    keeps them, None where that was not asked or not answered."""
     mode = getattr(context, "resync_mode", None) or _configured(context, "resync_mode") or RESYNC_DEFAULT_MODE
     if str(mode) not in BY_DATE:
         return      # the user has chosen a side, for this resync or in the config
@@ -1004,7 +1006,7 @@ def wait_for_a_choice(key, remote_path, local_path, context):
 
     dates = resync_plan.keeps_dates(remote_path, options, run)
     if dates:
-        return
+        return dates
     try:
         here, there = list_files(local_path, options, run), list_files(remote_path, options, run)
     except SyncError as e:
@@ -1013,10 +1015,10 @@ def wait_for_a_choice(key, remote_path, local_path, context):
         cannot_look(key, e)
     try:
         if not here or not there:
-            return      # nothing can differ; whether a side is missing is looked at next
+            return dates    # nothing can differ; whether a side is missing is looked at next
         plan = resync_plan.make(remote_path, local_path, options, here, there, run, RESYNC_DEFAULT_MODE)
         if plan["no_date"] != "times" or not plan["differ_count"]:
-            return
+            return dates
         differ = f"{_n(plan['differ_count'])} {'differs' if plan['differ_count'] == 1 else 'differ'} on the two sides ({_some([d['name'] for d in plan['differ']])})"
     except SyncError as e:
         if dates is None or _shutting_down():

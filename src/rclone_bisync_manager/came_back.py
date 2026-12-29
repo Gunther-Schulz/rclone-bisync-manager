@@ -8,14 +8,40 @@ import re
 from datetime import datetime, timezone
 
 from rclone_bisync_manager import runs
-from rclone_bisync_manager.deletions import listing_file, read_listing
-from rclone_bisync_manager.resync_backup import _same_name
+from rclone_bisync_manager.deletions import _LINE, listing_file
+from rclone_bisync_manager.resync_backup import BAD_BYTE, _same_name, as_listed
 from rclone_bisync_manager.resync_plan import keeps_dates
 
 NAMES = 1000        # so many at most are kept; the numbers are always the whole
 SIDES = ("local", "remote")
 _PARTIAL = re.compile(r"\.[0-9a-f]{8}\.partial$")       # what a copy of rclone's that was cut off leaves
 OTHER = {"local": "remote", "remote": "local"}
+
+_ESCAPE = re.compile(rb'\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8})|(.))', re.S)
+_LETTERS = dict(zip(b"abfnrtv", b"\a\b\f\n\r\t\v"))
+LIKE = 20           # with more new files of one size and second than this, no new name is looked for
+
+
+def _unquoted(text):
+    """A name as rclone's lists quote it (Go's way: \\x07, \\U000e0067), and as its JSON shows it."""
+    def plain(m):
+        if m[1]:
+            return bytes([int(m[1], 16)])
+        return chr(int(m[2] or m[3], 16)).encode("utf-8", "replace") if m[2] or m[3] else bytes([_LETTERS.get(m[4][0], m[4][0])])
+    return as_listed(os.fsdecode(_ESCAPE.sub(plain, text[1:-1].encode("utf-8", "surrogateescape"))))
+
+
+def read_list(path):
+    """({name: (size, time)}, was every name told from the others?). deletions.read_listing leaves out the names JSON cannot read."""
+    names, sure = {}, True
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        for line in f:
+            m = _LINE.match(line.rstrip("\n"))
+            if m:
+                name = _unquoted(m[5]) if "\\" in m[5] or not m[5].isprintable() else m[5][1:-1]
+                sure = sure and name not in names
+                names[name] = (m[1], m[4])
+    return names, sure
 
 
 class Look:
@@ -27,7 +53,7 @@ class Look:
         self.key, self.remote, self.local, self.options = key, remote, local, options
         self.now = {"local": set(here), "remote": set(there)}
         self.old, self.record, self.since = None, None, None
-        self.missing, self.maybe = {}, []
+        self.missing, self.maybe, self.sure = {}, [], True
         if not asked:       # else the files are back because somebody wanted them
             self._read_record(state)
             self._find()
@@ -58,11 +84,16 @@ class Look:
                 began and at < datetime.fromisoformat(began).timestamp() - 2):      # of a run before the last good one
             self.record = "other"
             return
-        self.old = {side: read_listing(p) for side, p in paths.items()}
+        read = {side: read_list(p) for side, p in paths.items()}
+        self.old, self.sure = {side: r[0] for side, r in read.items()}, all(r[1] for r in read.values())
         self.record, self.since = "ok", datetime.fromtimestamp(at).isoformat(timespec="seconds")
 
     def _there_now(self, side, name):
-        return name in self.now[side] or side == "local" and os.path.lexists(os.path.join(self.local, name))
+        return name in self.now[side] or side == "local" and self._on_disk(name)
+
+    def _on_disk(self, name):
+        path = os.path.join(self.local, name)       # with `links` rclone calls the link a: a.rclonelink
+        return os.path.lexists(path) or name.endswith(".rclonelink") and os.path.islink(path[:-len(".rclonelink")])
 
     def _find(self):
         if not self.old:
@@ -124,22 +155,32 @@ class Look:
 
     def _is_back(self, m, new):
         side = m["side"]
-        if not any(n in new[side] and (side == "remote" or os.path.lexists(os.path.join(self.local, n)))
+        if not any(n in new[side] and (side == "remote" or BAD_BYTE in n or self._on_disk(n))
                    for n in m["name"].values()):
             return False
         return m.get("twin") is None or m["twin"] in new[side]
 
-    def result(self, run):
-        """What tray_text.came_back puts into words, or None where there is nothing to say. `run` starts rclone."""
-        back = {}
+    def result(self, run, dates=None):
+        """What tray_text.came_back puts into words, or None where there is nothing to say. `dates`: does the remote keep file
+        times? None: not asked yet; `run` starts rclone for that."""
+        back, sure = {}, self.sure
         if self.missing:
             path = listing_file(self.remote, self.local, self.options, exact_only=True)
             if not path:
                 raise OSError("rclone has left no list of this resync")
-            new = {"local": read_listing(path), "remote": read_listing(path.replace(".path2.lst", ".path1.lst"))}
+            new = {"local": read_list(path)[0], "remote": read_list(path.replace(".path2.lst", ".path1.lst"))[0]}
             back = {name: m for name, m in self.missing.items() if self._is_back(m, new)}
-        dates = bool(back) and self._compares_dates() and keeps_dates(self.remote, self.options, run) is True
-        renamed = self._renamed(back, new) if dates and self.old else {}
+            # Listed there now and not found under that name: rclone spells some names in another way than the disk.
+            sure = sure and not any(name not in back and not m.get("twin") and any(n in new[m["side"]] for n in m["name"].values())
+                                    for name, m in self.missing.items())
+        if not self._compares_dates():
+            dates = False
+        elif back and dates is None:
+            try:
+                dates = keeps_dates(self.remote, self.options, run)
+            except Exception:       # the names are known all the same
+                dates = None
+        renamed = self._renamed(back, new) if back and dates and self.old else {}
         groups, room = {}, NAMES
         for name, m in sorted(back.items()):
             group = groups.setdefault((m["side"], m["since"]), {"side": m["side"], "since": m["since"], "count": 0, "names": []})
@@ -151,7 +192,7 @@ class Look:
         if self.record is None and not back and not self.maybe:
             return None
         return {"record": self.record, "since": self.since, "count": len(back), "groups": list(groups.values()),
-                "dates": dates, "maybe": self.maybe[:NAMES], "maybe_count": len(self.maybe)}
+                "dates": dates, "sure": sure, "maybe": self.maybe[:NAMES], "maybe_count": len(self.maybe)}
 
     def _compares_dates(self):
         compare = str(self.options.get("compare") or "")
@@ -173,14 +214,19 @@ class Look:
         """{name: the new name beside it}, where just one new file has its size and time."""
         found, taken = {}, {}
         for side in SIDES:
-            by_size = {}
+            exact, near = {}, {}
             for n in self.now[side]:
                 if n in new[side] and n not in self.old[side] and not _PARTIAL.search(n):
-                    by_size.setdefault(new[side][n][0], []).append(n)
+                    size, at = new[side][n]
+                    exact.setdefault((size, at), []).append(n)
+                    near.setdefault((size, _second(at)), []).append(n)
             for name, m in back.items():
                 if m["side"] == side:
                     size, at = m["old"][side]
-                    like = [n for n in by_size.get(size, ()) if _same_time(new[side][n][1], at)]
+                    like = exact.get((size, at))
+                    if not like:
+                        like = [n for s in (-1, 0, 1) for n in near.get((size, _second(at) + s), ())]
+                        like = [n for n in like if _same_time(new[side][n][1], at)] if len(like) <= LIKE else []
                     if len(like) == 1:
                         found[name] = like[0]
                         taken[like[0]] = taken.get(like[0], 0) + 1
@@ -196,6 +242,13 @@ def _same_time(a, b):
     except ValueError:
         return False
     return abs(at - bt) < 10 ** (9 - min(fine, fine_b))
+
+
+def _second(text):
+    try:
+        return _parts(text)[0] // 10 ** 9
+    except ValueError:
+        return 0
 
 
 def _parts(text):

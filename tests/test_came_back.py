@@ -122,6 +122,62 @@ def test_a_half_copied_file_is_no_file_that_came_back(job):
     assert not job.look().missing
 
 
+def test_a_renamed_folder_of_many_files_of_one_size_takes_no_time(job):
+    n = 4000
+    old = {f"a/{i}": (0, f"2026-12-01T10:{i // 60 % 60:02}:{i % 60:02}.{i:09}+0000") for i in range(n)}
+    renamed = {"b" + name[1:]: v for name, v in old.items()}
+    job.list(old, old); job.put(*renamed); job.there = set(old); look = job.look(); job.put(*old); job.list({**old, **renamed}, {**old, **renamed})
+    begun = time.monotonic(); found = look.result(None)
+    assert found["count"] == n and time.monotonic() - begun < 5
+    assert found["groups"][0]["names"][0] == ["a/0", False, "b/0"]
+
+
+def test_many_of_one_size_and_second_name_no_new_name(job):
+    old = {f"a/{i}": (0, f"2026-12-01T10:00:00.{i + 1:09}+0000") for i in range(3000)}
+    coarse = {"b" + name[1:]: (0, "2026-12-01T10:00:00.000000000+0000") for name in old}
+    job.list(old, old); job.put(*coarse); job.there = set(old); look = job.look(); job.put(*old); job.list({**old, **coarse}, {**old, **coarse})
+    begun = time.monotonic(); found = look.result(None)
+    assert time.monotonic() - begun < 5 and found["groups"][0]["names"][0][2] is None
+
+
+@pytest.mark.parametrize("quoted,name", [(r'"a\x07b"', "a\x07b"), (r'"f\U000e0067"', "f\U000e0067"), (r'"q\"\\n"', 'q"\\n'), (r'"t\tb"', "t\tb"),
+                                         (r'"b\xffc"', "b\ufffdc"), ('"plain é"', "plain é"), (r'"\u200b"', "\u200b")])
+def test_names_as_rclone_quotes_them(tmp_path, quoted, name):
+    (tmp_path / "l").write_text(f"- 5 - - {T1} {quoted}\n", encoding="utf-8")
+    assert came_back.read_list(tmp_path / "l") == ({name: ("5", T1)}, True)
+
+
+def test_a_link_that_came_back(job):
+    old = {"lnk.rclonelink": (5, T1), "d": (6, T1)}
+    job.list(old, old); job.put("d"); job.there = set(old)
+    look = job.look(); os.symlink("d", f"{job.local}/lnk"); job.list(old, old)
+    assert set(names(look.result(None))) == {"lnk.rclonelink"}
+
+
+def test_none_is_said_only_where_it_is_certain(job):
+    old = {"a": (5, T1), "d": (6, T1)}
+    job.list(old, old); job.put("a", "d"); job.there = set(old)
+    for dates in (None, True, False):
+        assert "none of them had been missing" in tray_text.came_back(job.look().result(None, dates), "r")[0]
+    os.unlink(f"{job.local}/a"); found = job.look().result(None)        # missing, and not seen to come back
+    assert not found["groups"] and "cannot be told for certain" in tray_text.came_back(found, "r")[0]
+
+
+def test_the_names_stay_when_file_times_cannot_be_asked(job, monkeypatch):
+    _, new = five(job)
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    monkeypatch.setattr(came_back, "keeps_dates", lambda *a: 1 / 0)
+    found = look.result(None)
+    assert names(found)["a"] == ("local", None, None) and "could not be asked" in " ".join(tray_text.came_back(found, "r"))
+
+
+def test_file_times_are_not_asked_twice(job, monkeypatch):
+    _, new = five(job)
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    monkeypatch.setattr(came_back, "keeps_dates", lambda *a: 1 / 0)
+    assert names(look.result(None, True))["e"] == ("local", False, "e2")
+
+
 def test_a_file_that_a_filter_hides_was_not_missing(job):
     old, new = five(job); job.put("a")
     look = job.look(here=["b", "d", "e2"]); job.put("e"); job.list(new, new)
