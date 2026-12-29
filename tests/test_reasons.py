@@ -64,3 +64,12 @@ def test_why_rclone_could_not_work(said, kind):
 
 def test_a_file_name_is_no_reason():
     assert kind_of(sync.reason_of("INFO  : connection refused.txt: Copied (new)\nERROR : wrong option")) == "other"
+
+
+def test_a_mistyped_address_and_a_wrong_password_say_what_to_correct():
+    from rclone_bisync_manager.reasons import cause, plain
+    said = plain(cause('CRITICAL: Failed to create file system for "homeservre:papers": couldn\'t connect SSH: dial tcp: lookup homeservre on 127.0.0.53:53: no such host'))
+    assert kind_of(said) == "network" and '"homeservre"' in said and "rclone config" in said
+    said = plain(cause("ERROR : dial tcp 10.0.0.1:22: connect: connection refused"))
+    assert said == "The other side cannot be reached. Is the network away?"
+    assert "rclone config" in plain(cause("CRITICAL: couldn't connect SSH: ssh: handshake failed: ssh: unable to authenticate"))

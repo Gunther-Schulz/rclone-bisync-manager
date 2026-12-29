@@ -19,12 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A resync in which the version on the remote wins** (`resync_mode: path1`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
 
+- Where a library of the system is missing the window named PySide6 or libxcb-cursor0, also when those were there. It now names the one that is missing.
+- An address that does not exist, and a login that is refused, now say that `rclone config` corrects them, also at a job's first sync.
+
 ### Changed
 
 - **The example config is much shorter.** `compare` with `checksum` is gone, which read every file in full at every run; `retries_sleep: 30s` is new, without which a file that is still being written leads to a resync; `max_delete` is 5 like in the README; lock files of Office and LibreOffice are excluded, `*.log` no longer. Your own config stays as it is; it is worth a comparison.
 
 ### Documentation
 
+- Installation on Debian and Ubuntu: the packages come first and are complete, and one has to log in anew once. The quick start and the example say that no copy is kept of a file you delete.
 - What `max_delete` means, what to set in a container (`max_lock`), and which rclone options need care.
 
 ## [0.4.0b6] - Beta (2026-12-29)

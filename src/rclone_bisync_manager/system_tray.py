@@ -4,6 +4,7 @@
 import argparse
 import logging
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -672,6 +673,34 @@ def run(args):
         line.close()
 
 
+def _missing_library(error):
+    """The words for a library of the system that is not there, from the loader's own; else None."""
+    m = re.match(r"((lib[\w.+-]*?)\.so(?:\.(\d+))?\S*): cannot open shared object file", str(error))
+    if not m:
+        return None
+    name = m[2].lower() + ("-" if m[2][-1].isdigit() else "") + (m[3] or "")
+    package = f" (on Debian and Ubuntu in the package {name})" if name.startswith(("libxcb", "libxkb", "libegl", "libgl1")) else ""
+    return (f"The window cannot start: the library {m[1]} is missing{package}. The README names all packages under \"Installation\". "
+            "The daemon works without them.")
+
+
+def no_window(error):
+    """Why PySide6 could not be loaded: it is not there, or a library of the system that it needs is not."""
+    return _missing_library(error) or f"The window needs PySide6 ({error}). See \"Installation\" in the README. The daemon works without it."
+
+
+def not_startable(plugin):
+    """Under X11 Qt ends the process where a library is missing, and names libxcb-cursor0 whichever it is. So it is looked at before."""
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("QT_QPA_PLATFORM", "xcb") != "xcb" or not plugin:
+        return None
+    import ctypes
+    try:
+        ctypes.CDLL(plugin)
+    except OSError as e:
+        return _missing_library(e)
+    return None
+
+
 def main():
     args = arguments()
     log_to_console(args.log_level)
@@ -680,9 +709,13 @@ def main():
     try:
         import PySide6.QtDBus, PySide6.QtSvg, PySide6.QtWidgets     # noqa: E401, F401
     except ImportError as e:
-        sys.exit(f"The window needs PySide6 ({e}). See \"Installation\" in the README. The daemon works without it.")
+        sys.exit(no_window(e))
     if not any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")):
         sys.exit("There is no desktop to show a window on. The daemon works without: rclone-bisync-manager daemon start")
+    from PySide6.QtCore import QLibraryInfo
+    problem = not_startable(os.path.join(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath), "platforms", "libqxcb.so"))
+    if problem:
+        sys.exit(problem)
     return run(args)
 
 

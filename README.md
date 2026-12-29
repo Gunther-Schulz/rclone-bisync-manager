@@ -124,28 +124,26 @@ yay -S rclone-bisync-manager-git
 
 It needs **Python 3.10** and **rclone 1.66** or newer. Debian 12 and 13 and Ubuntu 22.04 and 24.04 ship an older rclone; there, install it [from rclone.org](https://rclone.org/install/). `rclone version` shows what you have.
 
-Install the program into an environment of its own (most distros refuse `pip install` outside one):
+**First the packages of your distro** that it needs, most of them for the window:
+
+| Distro | Command |
+|---|---|
+| Debian, Ubuntu | `sudo apt install python3-venv libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxkbcommon-x11-0 libegl1 libnotify-bin xdg-utils` |
+| Fedora | `sudo dnf install xcb-util-cursor xcb-util-wm xcb-util-keysyms libnotify xdg-utils` |
+| openSUSE Leap 16 | `sudo zypper install python313 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libgthread-2_0-0 libnotify-tools xdg-utils` (and write `python3.13` in the first line below) |
+
+**Then the program**, into an environment of its own (most distros refuse `pip install` outside one):
 
 ```bash
-python3 -m venv ~/.local/share/rclone-bisync-manager-venv
-~/.local/share/rclone-bisync-manager-venv/bin/pip install "rclone-bisync-manager[tray]"
-mkdir -p ~/.local/bin
-ln -s ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager* ~/.local/bin/
+python3 -m venv ~/.local/share/rclone-bisync-manager-venv &&
+~/.local/share/rclone-bisync-manager-venv/bin/pip install "rclone-bisync-manager[tray]" &&
+mkdir -p ~/.local/bin &&
+ln -sf ~/.local/share/rclone-bisync-manager-venv/bin/rclone-bisync-manager* ~/.local/bin/
 ```
 
-Nothing has to be compiled. Leave out `[tray]` for the daemon and the command line alone, on a server for example; the window and the tray icon need PySide6 (Qt), about 250 MB.
+**Log out and in once**, so that your terminal finds the new commands (Ubuntu and Debian look into `~/.local/bin` only if it was there at the login). Then start it with `rclone-bisync-manager-tray`; see [System tray](#system-tray) and [Desktop integration](#desktop-integration).
 
-**For the window** these packages of your distro may be missing:
-
-| Distro | Packages |
-|---|---|
-| Debian, Ubuntu | `python3-venv libxcb-cursor0 libnotify-bin xdg-utils` |
-| Fedora | `xcb-util-cursor libnotify xdg-utils` |
-| openSUSE Leap 16 | `libxcb-cursor0 libgthread-2_0-0 libnotify-tools xdg-utils` (and `python3.13` for the first command) |
-
-Then start it with `rclone-bisync-manager-tray`; see [System tray](#system-tray) and [Desktop integration](#desktop-integration).
-
-Without `python3-venv` the first command fails on Debian and Ubuntu, also without the tray. `tests/distros/` holds the trials behind this section.
+Nothing has to be compiled. Leave out `[tray]` for the daemon and the command line alone, on a server for example; the window and the tray icon need PySide6 (Qt), about 250 MB. `tests/distros/` holds the trials behind this section.
 
 ---
 
@@ -194,7 +192,7 @@ Once at least one remote exists, continue with [Quick start](#quick-start) and [
 
 ## Quick start
 
-**With the window:** open "Rclone Bisync Manager". Without a config it offers to write an example: change its folder and remote, set `active: true`, press *Reload config*. A tick at *Start at login* (Program page) keeps the jobs running from then on. The remote itself is set up in a terminal, see [above](#setting-up-rclone-fresh-system).
+**With the window:** open "Rclone Bisync Manager" (after an installation with pip: `rclone-bisync-manager-tray` in a terminal). Without a config it offers to write an example: change its folder and remote, set `active: true`, press *Reload config*. A tick at *Start at login* (Program page) keeps the jobs running from then on. The remote itself is set up in a terminal, see [above](#setting-up-rclone-fresh-system).
 
 **By hand:**
 
@@ -203,7 +201,9 @@ Once at least one remote exists, continue with [Quick start](#quick-start) and [
 3. **Rclone remote** – Ensure the remote exists (`rclone listremotes`) and the remote path is writable.
 4. **Run** – Start the daemon: `rclone-bisync-manager daemon start`, or run the tray: `rclone-bisync-manager-tray` (it will start the daemon if needed).
 
-That's all you need. Deletions are guarded out of the box by bisync's `--max-delete` (50% by default). If you want the stricter marker-file check on top, see [Setting up a sync target](#setting-up-a-sync-target).
+**What you delete on one side is deleted on the other at the next run, and this program keeps no copy of it.** Your cloud may have a trash of its own; a server of your own mostly has none. With `max_delete: 5` in `rclone_options`, as in the example, you are asked first when more than 5 % of a job's files are gone; without that line rclone's own limit counts, 50 %.
+
+That's all you need. If you want the stricter marker-file check on top, see [Setting up a sync target](#setting-up-a-sync-target).
 
 ---
 

@@ -37,7 +37,7 @@ sync_jobs:
 #
 # The first run copies what is missing on either side to the other and deletes nothing. If a file is on both sides in two
 # versions, the newer one stays and a copy of the other is kept on this computer. From the second run on, a file that you
-# delete on one side is deleted on the other side too.
+# delete on one side is deleted on the other side too, and this program keeps no copy of it.
 
 # ---- From here on nothing has to be changed. ----
 

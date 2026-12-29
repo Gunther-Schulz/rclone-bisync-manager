@@ -82,11 +82,14 @@ def cause(output):
         if kind == "full":
             path = re.search(r"(/[^:]*): (?:no space left|disk quota)", line)
             return no_space(path[1] if path else None) + f" {said}"
+        host = re.search(r"\blookup ([^\s:]+)(?: on \S+)?: no such host", line)
         return {
             "remote_full": "There is no space left on the other side.",
-            "login": "The other side refuses the login: a password or a permission was changed, or the login has run out.",
+            "login": "The other side refuses the login: a name, password or permission is wrong or was changed, or the login has run out. "
+                     "In a terminal it is corrected with: rclone config.",
             "password": "rclone's own config file is encrypted, and rclone was not given its password.",
-            "network": "The other side cannot be reached. Is the network away?",
+            "network": "The other side cannot be reached. " + (
+                f"Is the network away, or is its address \"{host[1]}\" wrong? In a terminal it is corrected with: rclone config." if host else "Is the network away?"),
             "server": "The other side did not answer as it should.",
         }[kind] + f" {said}"
     return None
