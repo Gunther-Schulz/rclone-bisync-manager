@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Files could be lost: look at your config and your environment if you use 0.4.0b6 or older.** These options of rclone undo a guard, and nothing said so. Who has none of them is not concerned.
 
+**Before you update, if you use `compare_dest` or `RCLONE_COMPARE_DEST`:** new files that were skipped are noted as synced, and the next ordinary run deletes them on this computer or on the other side, also after the line is gone and also with the new version. So, for each such job: stop the daemon (`rclone-bisync-manager daemon stop`), take the line or the variable out, run `rclone-bisync-manager sync JOB --resync` once, then update and start the daemon. This resync also brings back files you deleted since the last run. An identical copy of a file that is already gone lies in the compare folder.
+
 | In the config, or as a variable | What it did |
 |---|---|
 | `delete_excluded`, `RCLONE_DELETE_EXCLUDED` | **A run that carried a change over deleted nearly all other files, on both sides,** past `max_delete`, and could be called a good run. |
@@ -19,8 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | `RCLONE_FORCE` (`force` in the config did nothing) | Switched `max_delete` off: any number of files could be deleted. |
 | `check_sync: only`, `RCLONE_CHECK_SYNC=only`, `RCLONE_DRY_RUN` | Every run synced nothing, and was called a good run. |
 
-- **Until you update:** take these lines out of the config and reload it; `resync_mode` may stand under `resync_options`. Take the variables out of the environment and restart the daemon.
+- **All others, until you update:** take these lines out of the config and reload it; `resync_mode` may stand under `resync_options`. Take the variables out of the environment and restart the daemon.
 - **From this version on** none of them reaches a sync, and the window says where one stands. `resync_mode` counts for resyncs only. `RCLONE_DRY_RUN` makes every job a dry run that is called one.
+- **After `check_sync: only` or `RCLONE_CHECK_SYNC=only`** the first real sync carries over everything that was changed and deleted meanwhile, on both sides; `max_delete` applies.
+
+**Known, not repaired in this version:** with a filter by age or size (`min_age`, `max_size` and the like), a file that was changed on both sides can lose the change made on this computer: the other version is written over it, without a copy, and the run counts as good. The program warns about such filters when it reads the config. 0.4.0b6 does the same. Filter by name (`exclude`) where you can.
 
 ### Added
 
@@ -33,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A login that had to be renewed while the network was away was called a refused login**, and the job waited for you instead of trying again by itself.
 - **A resync in which the version on the remote wins** (`resync_mode: path1` in the `resync_options`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
 - The first config that the window writes had none of the settings of the example: no `max_delete: 5`, no `retries_sleep`, no excludes. It has them now.
-- A key with `=` or a blank in it, like `resync-mode=path1:`, got past every check of the options. It is an error now, with what to write.
+- A key with `=` or a blank in it, like `resync-mode=path1:`, got past every check of the options. It is an error now, with what to write. One such key, also in a job that is switched off, keeps the daemon from starting, and all jobs stand still until it is corrected.
 - Where a library of the system is missing the window named PySide6 or libxcb-cursor0, also when those were there. It now names the one that is missing.
 - An address that does not exist, and a login that is refused, now say that `rclone config` corrects them, also at a job's first sync.
 

@@ -538,7 +538,8 @@ class Config:
                 if switched_on(options.get('force', False)):
                     self._warn(f"`force` {where} is not passed on to rclone: it switches max_delete off. For a single run: `sync JOB --force-bisync`.")
                 if switched_on(options.get('compare_dest', False)):
-                    self._warn(f"`compare_dest` {where} is not passed on to rclone: a new file that lies in that folder too is deleted where it was made.")
+                    self._warn(f"`compare_dest` {where} is not passed on to rclone: a new file that lies in that folder too is deleted where it was made. "
+                               f"Such files may wait for that already: resync this job once before its next run.")
                 if undoes_a_guard('check_sync', options.get('check_sync')):
                     self._warn(f"`check_sync: only` {where} is not passed on to rclone: it compares only and syncs nothing.")
         for name, does in withheld().items():
@@ -556,7 +557,7 @@ class Config:
                 self._warn(
                     f"Job {key} filters by {', '.join(found)}. A file that crosses such a limit (or has the marker file on one side only) counts as "
                     f"deleted for rclone: it can be deleted on the other side, or be overwritten by the other "
-                    f"side's version. Filter by name (exclude) where you can.")
+                    f"side's version, without a copy. Filter by name (exclude) where you can.")
 
     def _warn(self, text):
         self.warnings.append(text)
