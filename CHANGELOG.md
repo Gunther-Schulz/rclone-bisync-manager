@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A resync in which the version on the remote wins** (`resync_mode: path1` in the `resync_options`, or chosen in the window) left a job standing still with "Every file was changed" where the remote keeps times in whole seconds (SFTP, HiDrive, WebDAV and others). A further resync did not help. The manager now tells rclone to look at whole seconds in such a run (`--modify-window`).
 
-- **`resync_mode` among the `rclone_options` or `bisync_options` made every run a resync**, since rclone resyncs whenever it is given one: with `path1` each run threw away without a word what had been changed or deleted on this computer. It now counts for resyncs only; in the `bisync_options` it does nothing, and the window says so.
+- **`resync_mode` among the `rclone_options` or `bisync_options` made every run a resync**, since rclone resyncs whenever it is given one: with `path1` each run threw away without a word what had been changed or deleted on this computer. It now counts for resyncs only; in the `bisync_options` it does nothing, and the window says so. `RCLONE_RESYNC_MODE` and `RCLONE_RESYNC` in the environment did the same and are ignored now.
 - The first config that the window writes had none of the settings of the example: no `max_delete: 5`, no `retries_sleep`, no excludes. It has them now.
 - Where a library of the system is missing the window named PySide6 or libxcb-cursor0, also when those were there. It now names the one that is missing.
 - An address that does not exist, and a login that is refused, now say that `rclone config` corrects them, also at a job's first sync.

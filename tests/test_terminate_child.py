@@ -80,3 +80,11 @@ def test_tracked_run_returns_exit_code_and_output():
     result = se._run_tracked(["sh", "-c", "echo hello; exit 7"])
     assert result.returncode == 7
     assert "hello" in result.stdout
+
+
+def test_a_resync_mode_of_the_environment_does_not_reach_rclone(monkeypatch):
+    """rclone resyncs whenever it finds one: every run would undo what was changed here."""
+    monkeypatch.setenv("RCLONE_RESYNC_MODE", "path1")
+    monkeypatch.setenv("RCLONE_RESYNC", "true")
+    monkeypatch.setenv("RCLONE_TRANSFERS", "2")
+    assert sorted(x for x in se._run_tracked(["env"]).stdout.splitlines() if x.startswith("RCLONE_")) == ["RCLONE_TRANSFERS=2"]
