@@ -1945,6 +1945,19 @@ def came_back_odd_names(w):
     w.expect(t < 60, f"in {t:.0f} s")
 
 
+def came_back_env(w, name, value):
+    """A variable of rclone's takes the file times out of its lists: a file changed there to the same size is not called unchanged."""
+    w.env[name] = value
+    w.serve("sftp", "--dir-cache-time", "1s"); w.seed()
+    os.remove(f"{w.local}/f01"); w.want("f01", w.put(w.remote, "f01", "f01 other", 100)); time.sleep(3)
+    w.job["rclone_options"] = {"exclude": ["*.other"]}; w.sync()
+    back, page, told = last_back(w); names = back_names(back)
+    changed = names.get("f01", (0, False))[1]
+    w.expect([*names] == ["f01"] and (changed is True or changed is None and "cannot be told" in told), f"not called unchanged: {names}")
+
+
+for _how, _set in (("size-only", ("RCLONE_SIZE_ONLY", "true")), ("compare", ("RCLONE_COMPARE", "size"))):
+    CASES[f"came-back-env-{_how}"] = lambda w, s=_set: came_back_env(w, *s)
 for _how in ("sftp", "webdav"): CASES[f"came-back-{_how}"] = lambda w, h=_how: came_back(w, h)
 for _how in ("gone", "old", "alias"): CASES[f"came-back-record-{_how}"] = lambda w, h=_how: came_back_nobody_knows(w, h)
 for _how in ("before", "after"): CASES[f"came-back-cut-{_how}"] = lambda w, h=_how: came_back_cut_off(w, h)

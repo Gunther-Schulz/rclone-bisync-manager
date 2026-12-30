@@ -106,6 +106,38 @@ def test_a_name_the_other_side_spells_differently_is_no_question_of_file_times()
     assert "Whether they were changed meanwhile cannot be told: the other side lists no file" in " ".join(tray_text.came_back(found, "far:data"))
 
 
+@pytest.mark.parametrize("env", [{"RCLONE_SIZE_ONLY": "true"}, {"RCLONE_CHECKSUM": "1"}, {"RCLONE_IGNORE_TIMES": "true"},
+                                 {"RCLONE_COMPARE": "size"}])
+def test_the_environment_can_take_the_file_times_away(job, monkeypatch, env):
+    for n, v in env.items():
+        monkeypatch.setenv(n, v)
+    none = "0001-01-01T00:00:00.000000000+0000"      # what rclone's lists then hold for every file
+    old = {"a": (5, none), "d": (6, none)}
+    job.list(old, old); job.put("d"); job.there = set(old); look = job.look(); job.put("a"); job.list(old, old)
+    found = look.result(None)
+    assert names(found) == {"a": ("local", None, None)} and found["dates"] is False
+
+
+@pytest.mark.parametrize("env,options", [({"RCLONE_SIZE_ONLY": "false"}, {}), ({"RCLONE_COMPARE": "size,modtime"}, {}),
+                                         ({"RCLONE_COMPARE": "size"}, {"compare": "size,modtime"}),
+                                         ({"RCLONE_SIZE_ONLY": "true"}, {"compare": "size,modtime,checksum"})])
+def test_an_environment_that_leaves_the_file_times(job, monkeypatch, env, options):
+    for n, v in env.items():
+        monkeypatch.setenv(n, v)
+    job.options.update(options); _, new = five(job)
+    look = job.look(); job.put("a", "e"); job.list(new, new)
+    assert names(look.result(None))["a"] == ("local", False, None)
+
+
+def test_a_time_that_was_not_taken_says_nothing(job):
+    none = "0001-01-01T00:00:00.000000000+0000"
+    assert not came_back._same_time(none, none)
+    old = {"a": (5, none), "d": (6, none)}
+    job.list(old, old); job.put("d"); job.there = set(old); look = job.look(); job.put("a"); job.list(old, old)
+    found = look.result(None)
+    assert names(found) == {"a": ("local", None, None)} and found["dates"] is False
+
+
 def test_times_that_a_list_holds_less_exactly_are_the_same():
     assert came_back._same_time(T1, "2026-12-01T10:00:00.000000000+0000")
     assert came_back._same_time(T1, "2026-12-01T10:00:00.123000000+0000")

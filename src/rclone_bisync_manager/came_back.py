@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from rclone_bisync_manager import runs
 from rclone_bisync_manager.deletions import _LINE, listing_file
+from rclone_bisync_manager.env_helpers import switched_on
 from rclone_bisync_manager.resync_backup import BAD_BYTE, _same_name, as_listed
 from rclone_bisync_manager.resync_plan import keeps_dates
 
@@ -29,6 +30,11 @@ def _unquoted(text):
             return bytes([int(m[1], 16)])
         return chr(int(m[2] or m[3], 16)).encode("utf-8", "replace") if m[2] or m[3] else bytes([_LETTERS.get(m[4][0], m[4][0])])
     return as_listed(os.fsdecode(_ESCAPE.sub(plain, text[1:-1].encode("utf-8", "surrogateescape"))))
+
+
+def _not_taken(time):
+    """The year 1: rclone's lists hold it where no file time was taken, the same for every file."""
+    return time.startswith("0001-")
 
 
 def read_list(path):
@@ -180,6 +186,8 @@ class Look:
                 dates = keeps_dates(self.remote, self.options, run)
             except Exception:       # the names are known all the same
                 dates = None
+        if dates and any(_not_taken(m["old"][OTHER[m["side"]]][1]) for m in back.values()):
+            dates = False
         renamed = self._renamed(back, new) if back and dates and self.old else {}
         groups, room = {}, NAMES
         for name, m in sorted(back.items()):
@@ -195,9 +203,17 @@ class Look:
                 "dates": dates, "sure": sure, "maybe": self.maybe[:NAMES], "maybe_count": len(self.maybe)}
 
     def _compares_dates(self):
+        """By the job's options, and by rclone's variables where they reach the lists: not past a `compare` of the job."""
         compare = str(self.options.get("compare") or "")
-        return ("modtime" in compare if compare else True) and not any(
-            self.options.get(n, False) is not False for n in ("size_only", "checksum", "ignore_times"))
+        off = ("size_only", "checksum", "ignore_times")
+        if any(self.options.get(n, False) is not False for n in off):
+            return False
+        if compare:
+            return "modtime" in compare
+        if any(switched_on(os.environ.get(f"RCLONE_{n.upper()}", "")) for n in off):
+            return False
+        compare = os.environ.get("RCLONE_COMPARE", "")
+        return "modtime" in compare if compare else True
 
     @staticmethod
     def _changed(m, new, dates):
@@ -235,6 +251,8 @@ class Look:
 
 def _same_time(a, b):
     """Two times of rclone's lists, held against each other as exactly as the coarser one is."""
+    if _not_taken(a) or _not_taken(b):
+        return False
     if a == b:
         return True
     try:
