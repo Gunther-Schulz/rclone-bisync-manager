@@ -97,6 +97,15 @@ def test_without_file_times_only_another_size_is_a_change(job, dates, options):
     assert "cannot be told" in " ".join(tray_text.came_back(found, "far:data"))
 
 
+def test_a_name_the_other_side_spells_differently_is_no_question_of_file_times():
+    found = {"record": "ok", "since": T1[:19], "dates": True, "sure": True, "maybe": [], "maybe_count": 0, "count": 2,
+             "groups": [{"side": "local", "since": T1[:19], "count": 2, "names": [["a", False, None], ["caf\u00e9", None, None]]}]}
+    said = " ".join(tray_text.came_back(found, "far:data"))
+    assert "could not be asked" not in said and "no file of exactly that name" in said and "some of them" in said
+    found["groups"][0].update(count=1, names=[["caf\u00e9", None, None]])
+    assert "Whether they were changed meanwhile cannot be told: the other side lists no file" in " ".join(tray_text.came_back(found, "far:data"))
+
+
 def test_times_that_a_list_holds_less_exactly_are_the_same():
     assert came_back._same_time(T1, "2026-12-01T10:00:00.000000000+0000")
     assert came_back._same_time(T1, "2026-12-01T10:00:00.123000000+0000")

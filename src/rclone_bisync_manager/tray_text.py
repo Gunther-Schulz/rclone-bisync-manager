@@ -384,8 +384,17 @@ def came_back(back, remote, some=5, now=None):
     if said:
         said.append("Whether deleted, renamed, or on a drive that was away, nobody can tell. The Log page names them.")
         if unsure:
-            said.append(f"Whether {'the others' if any(e[1] for g in back['groups'] for e in g['names']) else 'they'} were changed meanwhile cannot be told: " + (
-                "this job does not compare file times, or a side keeps none." if back.get("dates") is False else "whether the other side keeps file times could not be asked."))
+            known = [changed for g in back["groups"] for _, changed, _ in g["names"]]
+            if back.get("dates") is False:
+                whom = "the others" if any(known) else "they"
+                said.append(f"Whether {whom} were changed meanwhile cannot be told: this job does not compare file times, or a side keeps none.")
+            elif back.get("dates") is None:
+                whom = "the others" if any(known) else "they"
+                said.append(f"Whether {whom} were changed meanwhile cannot be told: whether the other side keeps file times could not be asked.")
+            else:       # the times are compared: rclone's list has that side's file under another name
+                said.append(("Whether they were changed meanwhile cannot be told: " if all(c is None for c in known) else
+                             "Of some of them it cannot be told whether they were changed meanwhile: ")
+                            + "the other side lists no file of exactly that name (it may spell it in another way).")
     n = back.get("maybe_count")
     if n:
         said.append(f"{files(n)} may have come back in a resync that was cut off: {', '.join(back['maybe'][:some])}{' …' if n > some else '.'}")
