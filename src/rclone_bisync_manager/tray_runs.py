@@ -7,6 +7,8 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from rclone_bisync_manager import runs, tray_text
+from rclone_bisync_manager.back_folders import folder_of, maybe_group, rows
+from rclone_bisync_manager.resync_backup import BAD_BYTE
 from rclone_bisync_manager import status_protocol as sp
 
 HITS = 300
@@ -176,8 +178,8 @@ def words(text):
     return [("✖ " if is_error(line) else "   ") + line for line in text.splitlines()]
 
 
-def describe(run, now=None):
-    """One run, the reason first."""
+def describe(run, now=None, names=True):
+    """One run, the reason first. `names`: each file that came back, or only its folder's line."""
     since, until = tray_text.when(run.get("started"), now), tray_text.when(run.get("ended"), now)
     if run["result"] == "quiet":
         n = run.get("times", 1)
@@ -204,7 +206,7 @@ def describe(run, now=None):
     if about and run["result"] != "failed":
         lines += [*_resync_lines(run, about), ""]
     if (about or {}).get("back"):
-        lines += _back_lines(run, about["back"])
+        lines += _back_lines(run, about["back"], names)
     found = changes(run)
     if found:
         lines += (["What was done before it ended:", ""] if run["result"] != "ok" else []) + found
@@ -231,19 +233,76 @@ def _resync_lines(run, about):
             *(f"The replaced versions are in {p}" for p in about.get("kept") or ())]
 
 
-def _back_lines(run, back):
-    """Each file that came back, also of a run that failed after its resync."""
-    lines, remote = [], run.get("remote")
-    for g in back.get("groups") or ():
-        n = g["count"]
-        lines += [f"{tray_text.files(n)} had been missing on {place(run, g['side'])} since the sync of {tray_text.when(g['since'])}, and "
-                  f"{'is' if n == 1 else 'are'} back:", *(f"    {tray_text._back_name(e, g['side'], remote)}" for e in g["names"]),
-                  *([f"    … and {n - len(g['names']):,} more, whose names are not kept"] if n > len(g["names"]) else []), ""]
+def _by_folder(group):
+    """[(folder, count, changed, its entries)], the job's own folder ("") first; and how many of the group are in no line."""
+    lines = rows(group)
+    names = {r[0]: [] for r in lines}
+    for e in group["names"]:
+        names.get(folder_of(e[0], names), []).append(e)
+    return [(folder, n, changed, names[folder]) for folder, n, changed in lines], group["count"] - sum(r[1] for r in lines)
+
+
+def _line(folder, n):
+    return f"{tray_text.files(n)} in {folder}" if folder else f"{tray_text.files(n)} directly in the job's folder"
+
+
+def _back_heading(run, group):
+    n = group["count"]
+    return (f"{tray_text.files(n)} had been missing on {place(run, group['side'])} since the sync of {tray_text.when(group['since'])}, and "
+            f"{'is' if n == 1 else 'are'} back")
+
+
+def _back_groups(run, back):
+    """(heading, group, side) of each list of names that came back, or may have."""
+    found = [(_back_heading(run, g), g, g["side"]) for g in back.get("groups") or ()]
     n = back.get("maybe_count")
     if n:
-        lines += [f"{tray_text.files(n)} may have come back in a resync that was cut off:", *(f"    {x}" for x in back["maybe"]),
-                  *([f"    … and {n - len(back['maybe']):,} more, whose names are not kept"] if n > len(back["maybe"]) else []), ""]
-    rest = tray_text.came_back({**back, "groups": [], "maybe_count": 0}, remote) if not (lines and back["record"] == "ok") else []
+        found.append((f"{tray_text.files(n)} may have come back in a resync that was cut off", maybe_group(back), "local"))
+    return found
+
+
+def back_tree(run):
+    """What the Log page shows above a resync's words: [(heading, [(line, folder to open or None, [names])])]."""
+    back = (run.get("resync") or {}).get("back") or {}
+    found = []
+    for heading, group, side in _back_groups(run, back):
+        folders, rest = _by_folder(group)
+        lines = []
+        for folder, n, changed, entries in folders:
+            path = run.get("local") and (os.path.join(run["local"], folder) if folder else run["local"])
+            text = _line(folder, n) + (f" ({changed:,} changed since on {place(run, 'remote' if side == 'local' else 'local')})" if changed else "")
+            if BAD_BYTE in folder:      # the name on the disk is another one than this
+                path, text = None, text + " (this folder's name is not text, so it cannot be opened from here)"
+            names = [tray_text._back_name(e, side, run.get("remote"))[len(folder) + 1 if folder else 0:] for e in entries]
+            if n > len(entries):
+                names.append(f"… and {n - len(entries):,} more, whose names are not kept")
+            lines.append((text, path, names))
+        if rest:
+            lines.append((f"… and {tray_text.files(rest)} more, whose folders are not kept", None, []))
+        found.append((heading, lines))
+    return found
+
+
+def _back_lines(run, back, names=True):
+    """Each file that came back, also of a run that failed after its resync, under its folder. Without `names` only the
+    folders, for the page that lists the names above."""
+    lines, remote = [], run.get("remote")
+    groups = _back_groups(run, back)
+    for heading, group, side in groups:
+        lines.append(f"{heading}:")
+        folders, _ = _by_folder(group)
+        for folder, n, _changed, entries in folders:
+            if folder or not names:
+                lines.append(f"  {_line(folder, n)}" + (":" if names else ""))
+            if names:
+                lines += [f"    {tray_text._back_name(e, side, remote)}" for e in entries]
+        kept = len(group["names"])
+        if names and group["count"] > kept:
+            lines.append(f"    … and {group['count'] - kept:,} more, whose names are not kept")
+        lines.append("")
+    if groups and not names:
+        lines += ["The list above has the names, and opens each folder.", ""]
+    rest = tray_text.came_back({**back, "groups": [], "maybe_count": 0}, remote) if not (back.get("groups") and back["record"] == "ok") else []
     return lines + [x for line in rest for x in (line, "")]
 
 

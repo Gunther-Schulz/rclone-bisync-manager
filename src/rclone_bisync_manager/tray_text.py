@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from rclone_bisync_manager import status_protocol as sp
+from rclone_bisync_manager.back_folders import maybe_group, rows, shown
 from rclone_bisync_manager.reasons import BY_HAND, PASSING, gone, plain
 
 # A state is told by symbol, icon and word; colour only comes on top.
@@ -354,6 +355,8 @@ def _what_else(view, job, now):
     if job.get(sp.BROUGHT_BACK):
         told = job[sp.BROUGHT_BACK]
         more.append(f"A resync ran at {when(told['at'], now)}. " + " ".join(came_back(told["back"], view.remote, now=now)))
+        if told["back"].get("count") or told["back"].get("maybe_count"):
+            view.actions.append(("back", "Show what came back"))
     if job.get(sp.MISSED):
         view.missed = when(job[sp.MISSED], now)
         more.append(f"The run planned for {view.missed} did not take place: this program or the computer was off.")
@@ -370,8 +373,23 @@ def _back_name(entry, side, remote):
     return name + (f" ({', '.join(more)})" if more else "")
 
 
+def _back_items(group, side, remote, some):
+    """"12 files in photos, a.txt": the lines of a group (back_folders.shown) in one sentence."""
+    found, covered = shown(group, some)
+    said = []
+    for item in found:
+        if item[0] == "file":
+            said.append(_back_name(item[1], side, remote))
+        else:
+            _, folder, n, changed = item
+            where = f"on {remote}" if side == "local" else "on this computer"
+            said.append(f"{files(n)} in {folder}" + (f" ({'' if n == 1 else f'{changed:,} of them '}changed since {where})" if changed else ""))
+    return ", ".join(said) + (" …" if covered < group["count"] else ".")
+
+
 def came_back(back, remote, some=5, now=None):
-    """Sentences on the files a resync brought back (came_back.Look.result), with `some` names of each kind."""
+    """Sentences on the files a resync brought back (came_back.Look.result), with `some` lines of each kind: a folder
+    with the number of its files, or one file."""
     if back["record"] == "error":
         return ["Which of them had been missing since the last sync could not be looked up; the program's log says why."]
     said, unsure = [], False
@@ -379,25 +397,25 @@ def came_back(back, remote, some=5, now=None):
         n, side = g["count"], g["side"]
         at = when(g["since"], now)
         said.append(f"{files(n)} that had been missing {'on this computer' if side == 'local' else f'on {remote}'} since the sync of {at} "
-                    f"{'is' if n == 1 else 'are'} back: {', '.join(_back_name(e, side, remote) for e in g['names'][:some])}{' …' if n > some else '.'}")
-        unsure = unsure or any(changed is None for _, changed, _ in g["names"])
+                    f"{'is' if n == 1 else 'are'} back: {_back_items(g, side, remote, some)}")
+        unsure = unsure or g.get("unsure", any(changed is None for _, changed, _ in g["names"]))
     if said:
         said.append("Whether deleted, renamed, or on a drive that was away, nobody can tell. The Log page names them.")
         if unsure:
-            known = [changed for g in back["groups"] for _, changed, _ in g["names"]]
-            if back.get("dates") is False:
-                whom = "the others" if any(known) else "they"
-                said.append(f"Whether {whom} were changed meanwhile cannot be told: this job does not compare file times, or a side keeps none.")
-            elif back.get("dates") is None:
-                whom = "the others" if any(known) else "they"
-                said.append(f"Whether {whom} were changed meanwhile cannot be told: whether the other side keeps file times could not be asked.")
-            else:       # the times are compared: rclone's list has that side's file under another name
-                said.append(("Whether they were changed meanwhile cannot be told: " if all(c is None for c in known) else
+            groups = back["groups"]
+            total = sum(g["count"] for g in groups)
+            unknown = sum(g.get("unsure", sum(e[1] is None for e in g["names"])) for g in groups)
+            changed = any(r[2] for g in groups for r in rows(g))
+            if back.get("dates") is not None and back.get("dates") is not False:     # compared: that side's file is listed under another name
+                said.append(("Whether they were changed meanwhile cannot be told: " if unknown == total else
                              "Of some of them it cannot be told whether they were changed meanwhile: ")
                             + "the other side lists no file of exactly that name (it may spell it in another way).")
+            else:
+                said.append(f"Whether {'the others' if changed else 'they'} were changed meanwhile cannot be told: " + (
+                    "this job does not compare file times, or a side keeps none." if back.get("dates") is False else "whether the other side keeps file times could not be asked."))
     n = back.get("maybe_count")
     if n:
-        said.append(f"{files(n)} may have come back in a resync that was cut off: {', '.join(back['maybe'][:some])}{' …' if n > some else '.'}")
+        said.append(f"{files(n)} may have come back in a resync that was cut off: {_back_items(maybe_group(back), 'local', remote, some)}")
     if back["record"] in ("gone", "other"):
         said.append(f"Nobody can tell whether {'another' if said else 'a'} deleted file is among them: rclone's record of the last sync "
                     + ("is gone." if back["record"] == "gone" else "cannot be matched to this job."))

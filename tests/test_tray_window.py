@@ -278,3 +278,33 @@ def test_the_frame_of_a_job_goes_after_a_while_and_not_after_its_window(window, 
     other.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert not isValid(timer)
+
+
+def test_what_came_back_is_listed_by_folder_and_each_folder_opens(window):
+    from rclone_bisync_manager import runs
+    back = {"record": "ok", "since": "2026-12-27T21:00:00", "dates": True, "sure": True, "count": 3, "maybe": [], "maybe_count": 0, "groups": [
+        {"side": "local", "since": "2026-12-27T21:00:00", "count": 3, "unsure": 0,
+         "folders": [["", 1, 0], ["old\nline", 2, 0]], "names": [["old\nline/a", False, None], ["old\nline/b", False, None], ["top", False, None]]}]}
+    at = "2026-12-27T22:01:00"
+    runs.keep({"job": "x", "kind": "resync", "started": "2026-12-27T22:00:00", "ended": at, "result": "ok", "local": "/b/x", "remote": "nas:x",
+               "changes": [["new", "local", "top"]], "count": 1, "resync": {"why": "filters", "mode": "newer", "back": back}})
+    runs.keep({"job": "x", "kind": "sync", "started": "2026-12-27T23:00:00", "ended": "2026-12-27T23:01:00", "result": "ok",
+               "changes": [["new", "local", "later"]], "count": 1, "local": "/b/x", "remote": "nas:x"})
+    opened = []
+    window.app.open_folder = opened.append
+    window.feed(status(brought_back={"at": at, "back": back}))
+    assert ("back", "Show what came back") in tray_text.jobs_of(window.app.last_status)[-1].actions
+    window.show_log("x", at)
+    assert window.runs.currentRow() == 1 and window.back.isVisible()        # the resync, not the newer run
+    head = window.back.topLevelItem(0)
+    lines = [head.child(i) for i in range(head.childCount())]
+    assert [line.text(0) for line in lines] == ["1 file directly in the job's folder", "2 files in old\ufffdline"]
+    assert not lines[1].isExpanded() and [lines[1].child(i).text(0) for i in range(2)] == ["a", "b"]
+    for line in lines:
+        window.back.itemWidget(line, 1).click()
+    assert opened == ["/b/x", "/b/x/old\nline"]
+    lines[1].setExpanded(True)
+    window.read_log()
+    assert window.back.topLevelItem(0).child(1).isExpanded()        # what was opened stays open
+    window.runs.setCurrentRow(0)
+    assert not window.back.isVisible()

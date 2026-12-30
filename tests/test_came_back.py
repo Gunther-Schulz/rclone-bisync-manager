@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from rclone_bisync_manager import came_back, runs, sync, tray_runs, tray_text
+from rclone_bisync_manager.back_folders import trimmed as came_back_trimmed
 from rclone_bisync_manager.sync_state_store import SyncState
 
 T1, T2 = "2026-12-01T10:00:00.123456789+0000", "2026-12-02T10:00:00.000000000+0000"
@@ -350,3 +351,73 @@ def test_the_job_says_it_for_a_day(job):
     view = tray_text.job_view("j", {"sync_status": "COMPLETED", "resync_status": "COMPLETED", "last_sync": "2026-12-29T10:01:00", "last_good": "2026-12-29T10:01:00",
                                     "local": job.local, "remote": job.remote, "brought_back": told}, {}, now)
     assert view.state == "ok" and "A resync ran at 10:01. 2 files that had been missing on this computer" in view.text
+
+
+def moved_away(job, names):
+    """`names` and d were there at the last good run; all but d are gone here, and back after the resync."""
+    old = {n: (5, T1) for n in [*names, "d"]}
+    job.list(old, old); job.put("d"); job.there = set(old); look = job.look(); job.put(*names); job.list(old, old)
+    return old, look
+
+
+def test_a_folder_that_came_back_is_one_line_with_its_number(job):
+    names = [f"photos/2019/{i:02}.jpg" for i in range(12)] + ["photos/2019/raw/a", "letters/x", "top.txt"]
+    _, look = moved_away(job, names)
+    found = look.result(None)
+    assert found["groups"][0]["folders"] == [["", 1, 0], ["letters", 1, 0], ["photos/2019", 13, 0]]
+    said = tray_text.came_back(found, "far:data")[0]
+    assert "are back: 13 files in photos/2019, letters/x, top.txt." in said
+    assert "came back whole" not in said
+
+
+def test_the_folders_are_counted_over_all_files_also_where_the_names_are_cut(job, monkeypatch):
+    monkeypatch.setattr(came_back, "NAMES", 3)
+    _, look = moved_away(job, [f"a/{i}" for i in range(5)] + [f"b/{i}" for i in range(7)])
+    found = look.result(None)
+    assert found["groups"][0]["folders"] == [["a", 5, 0], ["b", 7, 0]]
+    assert "are back: 7 files in b, 5 files in a." in tray_text.came_back(found, "r")[0]
+    run = {"remote": "r", "local": job.local, "resync": {"back": found}}
+    (_, lines), = tray_runs.back_tree(run)
+    assert [(t, len(n)) for t, _, n in lines] == [("5 files in a", 4), ("7 files in b", 1)]
+    assert lines[1][2] == ["… and 7 more, whose names are not kept"]
+
+
+def test_more_folders_than_are_shown_are_marked_as_more(job):
+    _, look = moved_away(job, [f"f{i}/{j}" for i in range(7) for j in range(2)])
+    found = look.result(None)
+    assert tray_text.came_back(found, "r")[0].endswith("2 files in f4 …")
+    short = came_back_trimmed(found["groups"][0])
+    assert len(short["folders"]) == 5 and short["count"] == 14
+    assert tray_text.came_back({**found, "groups": [short]}, "r") == tray_text.came_back(found, "r")
+
+
+def test_changed_files_are_counted_at_their_folder(job):
+    names = ["a/1", "a/2", "a/3"]
+    old, look = moved_away(job, names)
+    new = {**old, "a/1": (99, T2)}
+    job.list(new, new)
+    assert "3 files in a (1 of them changed since on far:data)." in tray_text.came_back(look.result(None), "far:data")[0]
+
+
+def test_what_may_have_come_back_is_grouped_too(job):
+    old = {n: (5, T1) for n in ["a/1", "a/2", "d"]}
+    job.list(old, old); job.put("d"); job.there = set(old); job.look()      # cut off
+    job.put("a/1", "a/2")
+    found = job.look().result(None)
+    assert "may have come back in a resync that was cut off: 2 files in a." in " ".join(tray_text.came_back(found, "r"))
+
+
+def test_the_tree_of_the_log_page(job):
+    names = ["one/a", "one/sub/b", "odd #?% \u00e9/c", "bad\ufffd/e", "top"]
+    _, look = moved_away(job, names)
+    run = {"job": "j", "kind": "resync", "result": "ok", "local": job.local, "remote": "r", "resync": {"why": "filters", "back": look.result(None)}}
+    (heading, lines), = tray_runs.back_tree(run)
+    assert heading.startswith("5 files had been missing on this computer since the sync of")
+    lines = {t: (p, n) for t, p, n in lines}
+    assert lines["1 file directly in the job's folder"] == (job.local, ["top"])
+    assert lines["2 files in one"] == (os.path.join(job.local, "one"), ["a", "sub/b"])
+    assert lines["1 file in odd #?% \u00e9"][0] == os.path.join(job.local, "odd #?% \u00e9")
+    assert lines["1 file in bad\ufffd (this folder's name is not text, so it cannot be opened from here)"][0] is None
+    page = tray_runs.describe(run, names=False)
+    assert "The list above has the names" in page and "    top" not in page and "\n  2 files in one\n" in page
+    assert "    one/sub/b" in tray_runs.describe(run)

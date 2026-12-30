@@ -1956,6 +1956,22 @@ def came_back_env(w, name, value):
     w.expect([*names] == ["f01"] and (changed is True or changed is None and "cannot be told" in told), f"not called unchanged: {names}")
 
 
+@case
+def came_back_folders(w):
+    """A folder with folders below it, one with an odd name, and a file of the job's own folder: told by folder."""
+    for i in range(12): w.put(w.local, f"photos/2019/{i:02}.jpg", f"picture {i}", i)
+    for i in range(3): w.put(w.local, f"photos/2019/raw/{i}", f"raw {i}", i)
+    for i in range(2): w.put(w.local, f"Fotos #1 é/{i}", f"foto {i}", i)
+    w.serve("sftp", "--dir-cache-time", "1s"); w.seed()
+    shutil.rmtree(f"{w.local}/photos"); shutil.rmtree(f"{w.local}/Fotos #1 é"); os.remove(f"{w.local}/f01"); time.sleep(3)
+    w.job["rclone_options"] = {"exclude": ["*.other"]}; w.sync()
+    back, page, told = last_back(w)
+    folders = [r for g in back["groups"] for r in g["folders"]]
+    w.expect(folders == [["", 1, 0], ["Fotos #1 é", 2, 0], ["photos/2019", 15, 0]], f"counted by folder: {folders}")
+    w.expect("15 files in photos/2019, 2 files in Fotos #1 é, f01." in told, "told by folder")
+    w.expect("15 files in photos/2019:" in page and "    photos/2019/raw/0" in page and os.path.isdir(f"{w.local}/photos/2019"), "and the Log page has the names, the folder is there")
+
+
 for _how, _set in (("size-only", ("RCLONE_SIZE_ONLY", "true")), ("compare", ("RCLONE_COMPARE", "size"))):
     CASES[f"came-back-env-{_how}"] = lambda w, s=_set: came_back_env(w, *s)
 for _how in ("sftp", "webdav"): CASES[f"came-back-{_how}"] = lambda w, h=_how: came_back(w, h)

@@ -8,12 +8,13 @@ import re
 from datetime import datetime, timezone
 
 from rclone_bisync_manager import runs
+from rclone_bisync_manager.back_folders import by_folder
 from rclone_bisync_manager.deletions import _LINE, listing_file
 from rclone_bisync_manager.env_helpers import switched_on
 from rclone_bisync_manager.resync_backup import BAD_BYTE, _same_name, as_listed
 from rclone_bisync_manager.resync_plan import keeps_dates
 
-NAMES = 1000        # so many at most are kept; the numbers are always the whole
+NAMES = 1000        # so many names, and so many folder lines, at most are kept; the numbers are always the whole
 SIDES = ("local", "remote")
 _PARTIAL = re.compile(r"\.[0-9a-f]{8}\.partial$")       # what a copy of rclone's that was cut off leaves
 OTHER = {"local": "remote", "remote": "local"}
@@ -189,18 +190,25 @@ class Look:
         if dates and any(_not_taken(m["old"][OTHER[m["side"]]][1]) for m in back.values()):
             dates = False
         renamed = self._renamed(back, new) if back and dates and self.old else {}
-        groups, room = {}, NAMES
+        groups, every, room = {}, {}, NAMES
         for name, m in sorted(back.items()):
-            group = groups.setdefault((m["side"], m["since"]), {"side": m["side"], "since": m["since"], "count": 0, "names": []})
+            at = (m["side"], m["since"])
+            group = groups.setdefault(at, {"side": m["side"], "since": m["since"], "count": 0, "names": [], "unsure": 0})
             group["count"] += 1
+            changed = self._changed(m, new, dates)
+            group["unsure"] += changed is None
+            every.setdefault(at, []).append((name, changed))
             if room:
                 room -= 1
-                group["names"].append([name, self._changed(m, new, dates), renamed.get(name)])
+                group["names"].append([name, changed, renamed.get(name)])
+        for at, group in groups.items():        # counted over all of them, also where the names are cut
+            group["folders"] = by_folder(every[at])[:NAMES]
         self._forget()
         if self.record is None and not back and not self.maybe:
             return None
         return {"record": self.record, "since": self.since, "count": len(back), "groups": list(groups.values()),
-                "dates": dates, "sure": sure, "maybe": self.maybe[:NAMES], "maybe_count": len(self.maybe)}
+                "dates": dates, "sure": sure, "maybe": self.maybe[:NAMES], "maybe_count": len(self.maybe),
+                "maybe_folders": by_folder([(n, False) for n in self.maybe])[:NAMES]}
 
     def _compares_dates(self):
         """By the job's options, and by rclone's variables where they reach the lists: not past a `compare` of the job."""

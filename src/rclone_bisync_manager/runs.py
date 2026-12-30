@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from rclone_bisync_manager.back_folders import maybe_group, trimmed
 from rclone_bisync_manager import subprocess_executor
 from rclone_bisync_manager.config import get_state_dir, options_for
 from rclone_bisync_manager.logging_utils import log_error, log_message
@@ -326,8 +327,9 @@ def brought_back(key, now=None):
                 back = (run.get("resync") or {}).get("back")
                 copied = any((run.get("counts") or {}).get(f"new {side}") for side in ("local", "remote")) or not run.get("named", True)
                 if back and (back.get("count") or back.get("maybe_count") or back["record"] != "ok" and copied):
-                    found = {"at": run.get("ended"), "back": {**back, "maybe": back.get("maybe", [])[:5], "groups": [
-                        {**g, "names": g["names"][:5]} for g in back.get("groups") or ()]}}
+                    maybe = trimmed(maybe_group(back))
+                    found = {"at": run.get("ended"), "back": {**back, "maybe": [e[0] for e in maybe["names"]], "maybe_folders": maybe["folders"],
+                                                              "groups": [trimmed(g) for g in back.get("groups") or ()]}}
                 break
         _BACK[place] = (kept, found)
     found = _BACK[place][1]

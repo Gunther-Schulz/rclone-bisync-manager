@@ -440,6 +440,9 @@ def run(args):
         def act(self, key, action):
             if action == "folder":
                 return self.open(next((j.local for j in tray_text.jobs_of(self.watch.status) if j.key == key), None))
+            if action == "back":
+                told = ((self.watch.status or {}).get(sp.SYNC_JOBS) or {}).get(key, {}).get(sp.BROUGHT_BACK) or {}
+                return self.window.show_log(key, told.get("at"))
             if action == "config":
                 return self.open_config()
             if action == "run":
@@ -644,6 +647,12 @@ def run(args):
                 if problem:
                     self.say(problem)
             self.background(work)
+
+        def open_folder(self, path):
+            """Only a folder: what has taken its place under that name is not opened, which for a file could start it."""
+            if not os.path.isdir(path):
+                return self.say(f"There is no folder {path} now.")
+            self.open(path)
 
         def quit(self):
             self.notes.close()

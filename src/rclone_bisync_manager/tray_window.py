@@ -7,8 +7,9 @@ import platform
 from PySide6.QtCore import Qt, QTimer, qVersion
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPalette, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+    QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMainWindow, QMenu, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QWidget)
 
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager import autostart, runs, tray_runs, tray_text
@@ -64,6 +65,11 @@ class Name(QLabel):
         shown = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, space.width())
         self.setToolTip(html.escape(self.text()) if shown != self.text() else "")
         QPainter(self).drawText(space, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shown)
+
+
+def _one_line(text):
+    """A name may hold a line break; in a list it must stay one line."""
+    return "".join("\ufffd" if c < " " or c == "\x7f" else c for c in text)
 
 
 class Errors(QSyntaxHighlighter):
@@ -359,10 +365,22 @@ class Window(QMainWindow):
         Errors(self.log)
         split = QSplitter(Qt.Orientation.Vertical)
         split.setChildrenCollapsible(False)
+        self.back = QTreeWidget()       # the files a resync brought back, by folder
+        self.back.setAccessibleName("Files that came back")
+        self.back.setColumnCount(2)
+        self.back.setHeaderHidden(True)
+        self.back.header().setStretchLastSection(False)
+        self.back.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.back.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.back.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.back.hide()
+        self.back_shown = None
         split.addWidget(self.runs)
+        split.addWidget(self.back)
         split.addWidget(self.log)
         split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
+        split.setStretchFactor(1, 2)
+        split.setStretchFactor(2, 3)
         box.addWidget(split, 1)
         row = QHBoxLayout()
         self.copy_run = button("Copy this run (with file names)", self._copy_run,
@@ -412,6 +430,7 @@ class Window(QMainWindow):
         if as_runs:
             self._read_runs(anew)
         else:
+            self._show_back("", [])
             self._read_file(anew)
 
     def _read_runs(self, anew):
@@ -470,7 +489,9 @@ class Window(QMainWindow):
                 s.get(sp.PROGRESS)) if s.get(sp.CURRENTLY_SYNCING) == key else "", tray_text.tail(os.path.join(place, "now.log"), 60_000))
         else:
             run = self.kept.seen.get(path, (0, None))[1]
-            text = tray_runs.describe(run) if run else ""
+            tree = tray_runs.back_tree(run) if run else []
+            text = tray_runs.describe(run, names=not tree) if run else ""
+        self._show_back(path, [] if path.startswith("now:") else tree)
         same = self.shown_run == (path, name)
         if same and self.log.toPlainText() == text:
             return
@@ -484,6 +505,31 @@ class Window(QMainWindow):
         elif name:
             self._mark_name(name)
         self.shown_run = (path, name)
+
+    def _show_back(self, path, tree):
+        """One line for each folder, which opens to its names, and a button that opens the folder."""
+        if (path, tree) == self.back_shown:
+            return
+        self.back_shown = path, tree        # built anew only when it changes: what is opened stays open
+        self.back.clear()
+
+        def add(parent, text):
+            item = QTreeWidgetItem([_one_line(text)])
+            item.setToolTip(0, html.escape(text))
+            parent.addChild(item)
+            return item
+
+        for heading, lines in tree:
+            head = add(self.back.invisibleRootItem(), heading)
+            head.setFirstColumnSpanned(True)
+            head.setExpanded(True)
+            for text, folder, names in lines:
+                line = add(head, text)
+                for name in names:
+                    add(line, name)
+                if folder:
+                    self.back.setItemWidget(line, 1, button("Open folder", lambda f=folder: self.app.open_folder(f)))
+        self.back.setVisible(bool(tree))
 
     def _mark_name(self, name):
         """The whole name, not another one that begins the same."""
@@ -531,14 +577,17 @@ class Window(QMainWindow):
         self.log.setPlainText(text)
         bar.setValue(bar.maximum() if at_end or anew else place)
 
-    def show_log(self, key):
-        """The runs of a job, the newest one open; without a job the log file."""
+    def show_log(self, key, ended=None):
+        """The runs of a job, the newest one open, or the one that `ended` then; without a job the log file."""
         self._which_items(self._job_keys())
         wanted = ("runs", key) if key else ("file", sp.LOG_FILE_LOCATION)
         self.only.clear()
         self.which.setCurrentIndex(max(0, next((i for i in range(self.which.count()) if self.which.itemData(i) == wanted), 0)))
         self.tabs.setCurrentIndex(1)
         self.read_log(True)
+        at = next((i for i, r in enumerate(self.rows) if ended and r.when == ended), None) if key else None
+        if at is not None:
+            self.runs.setCurrentRow(at)
 
     # -- program
     def _program_page(self):
