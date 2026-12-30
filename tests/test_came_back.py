@@ -405,6 +405,8 @@ def test_what_may_have_come_back_is_grouped_too(job):
     job.put("a/1", "a/2")
     found = job.look().result(None)
     assert "may have come back in a resync that was cut off: 2 files in a." in " ".join(tray_text.came_back(found, "r"))
+    page = "\n".join(tray_runs._back_lines({"remote": "r"}, found))
+    assert "2 files in a:" in page and "none of them had been missing" not in page
 
 
 def test_the_tree_of_the_log_page(job):

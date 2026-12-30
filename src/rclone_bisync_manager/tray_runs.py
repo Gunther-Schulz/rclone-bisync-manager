@@ -302,7 +302,7 @@ def _back_lines(run, back, names=True):
         lines.append("")
     if groups and not names:
         lines += ["The list above has the names, and opens each folder.", ""]
-    rest = tray_text.came_back({**back, "groups": [], "maybe_count": 0}, remote) if not (back.get("groups") and back["record"] == "ok") else []
+    rest = tray_text.came_back({**back, "groups": [], "maybe_count": 0}, remote) if not (groups and back["record"] == "ok") else []
     return lines + [x for line in rest for x in (line, "")]
 
 
