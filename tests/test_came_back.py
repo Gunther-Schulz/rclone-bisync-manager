@@ -527,3 +527,13 @@ def test_a_name_that_the_lists_write_in_another_way_is_not_none(job):
     assert "none of them" not in said and "cannot be told for certain" in said
     page = tray_runs._back_lines({"remote": "r"}, {**found, "groups": [{"side": "local", "since": T1[:19], "count": 1, "names": [["a", False, None]]}]})
     assert any("cannot be told for certain" in line for line in page)
+
+
+def test_what_could_not_be_written_down_is_tried_again_at_the_next_run(job, monkeypatch):
+    look = came_back_here(job); look.hold(look.result(None), {})
+    real = runs._write
+    monkeypatch.setattr(runs, "_write", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    assert runs.brought_back("j") is None
+    monkeypatch.setattr(runs, "_write", real)
+    runs.pick_up("j", again=True)
+    assert runs.brought_back("j")["back"]["count"] == 1

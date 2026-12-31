@@ -324,7 +324,7 @@ PENDING = "came-back.json"      # what came_back.py noted, until a run that says
 _TRIED = {}     # path: the version of it that was taken up
 
 
-def pick_up(key):
+def pick_up(key, again=False):
     """A resync whose run was never written down (the program was ended, the disk was full) left what came back
     beside the runs: written down as a run of its own. The file stays for the resync that may be done again."""
     place = folder(key)
@@ -334,7 +334,7 @@ def pick_up(key):
     except OSError:
         return
     now = running(place)
-    if _TRIED.get(path) == version or now and now["alive"]:
+    if not again and _TRIED.get(path) == version or now and now["alive"]:     # once for the status, again at each run
         return
     _TRIED[path] = version
     try:
@@ -449,7 +449,7 @@ class Recorder:
         earlier = running(self.place)
         if earlier and not earlier["alive"]:
             self._keep_cut_off(earlier)
-        pick_up(self.key)
+        pick_up(self.key, again=True)
         now = {"job": self.key, "started": self.started.isoformat(), "pid": os.getpid(), "since": _since_boot(os.getpid()),
                **{k: self.about[k] for k in ("local", "remote", "dry")}}
         with open(os.path.join(self.place, "now.json"), "w", encoding="utf-8") as f:
