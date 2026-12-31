@@ -198,6 +198,7 @@ def test_nothing_is_made_where_a_drive_is_not_mounted(monkeypatch):
 
 def test_options_that_say_where_on_the_storage_are_named(monkeypatch):
     looks(monkeypatch, None, "no_file")
+    monkeypatch.setattr(sync, "storage_options", lambda: {"drive_shared_with_me", "drive_root_folder_id", "kdrive_drive_id"})
     ctx = context()
     ctx.job.rclone_options = {"check_access": None, "drive_shared_with_me": None, "drive_root_folder_id": "secret-id"}
     message = str(refused(ctx))
@@ -370,6 +371,7 @@ def test_the_card_names_the_variable_where_the_config_asks_for_nothing(monkeypat
 
 def test_only_options_of_a_storage_are_named(monkeypatch):
     looks(monkeypatch, None, "no_file")
+    monkeypatch.setattr(sync, "storage_options", lambda: {"drive_shared_with_me", "drive_root_folder_id", "kdrive_drive_id"})
     ctx = context()
     ctx.job.rclone_options = {"check_access": None, "http_proxy": "x", "cache_dir": "/c", "kdrive_drive_id": "1"}
     message = str(refused(ctx))
@@ -387,3 +389,30 @@ def test_a_resync_that_was_only_asked_for_is_said_to_be_dropped(monkeypatch, due
     with pytest.raises(sync.SyncError) as e:
         sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", ctx)
     assert ("is dropped" in str(e.value)) is dropped and kind_of(str(e.value)) == "stopped"
+
+
+def rclone_says(monkeypatch, answer):
+    """`rclone config providers` as a made-up rclone answers it; an exception is raised."""
+    def run(command, **kw):
+        if isinstance(answer, Exception):
+            raise answer
+        return SimpleNamespace(returncode=0, stdout=answer, stderr="")
+    monkeypatch.setattr(sync.subprocess, "run", run)
+
+
+def test_the_options_of_a_storage_are_read_from_rclones_own_list(monkeypatch):
+    rclone_says(monkeypatch, '[{"Prefix": "drive", "Options": [{"Name": "root_folder_id"}]}, '
+                             '{"Prefix": "local", "Options": [{"Name": "nounc"}]}]')
+    assert sync.storage_options() == {"drive_root_folder_id"}       # what is for this computer moves nothing over there
+
+
+@pytest.mark.parametrize("answer", [
+    FileNotFoundError("rclone"), subprocess.TimeoutExpired("rclone", 30), "", "Error: unknown command", "null", "{}",
+    '{"a": 1}', '[{"Prefix": "drive"}]', '[{"Prefix": "drive", "Options": null}]'])
+def test_the_card_comes_where_rclone_cannot_be_asked(monkeypatch, answer):
+    looks(monkeypatch, None, "no_file")
+    rclone_says(monkeypatch, answer)
+    ctx = context()
+    ctx.job.rclone_options = {"check_access": None, "drive_root_folder_id": "1"}
+    error = refused(ctx)
+    assert "kind of storage" not in str(error) and commands(error) == ["rclone touch r:data/RCLONE_TEST"]
