@@ -239,7 +239,7 @@ def _copy(flag, lines, remote_path, local_path, options, kept, folder, earlier, 
         args += ['--compare-dest', local_path] if local_path else ['--ignore-times']
         # A variable that makes this copy leave out more than the resync does is switched off for it: one copy too many
         # costs nothing, settle drops it.
-        args += [f"--{name.replace('_', '-')}=false" for name in ('size_only', 'ignore_size', 'ignore_existing', 'update')
+        args += [f"--{name.replace('_', '-')}=false" for name in ('size_only', 'checksum', 'ignore_size', 'ignore_existing', 'update')
                  if name not in kept and in_force({}, name)]
         # Equal size and time count as equal here. Where the job compares checksums, a resync also
         # replaces files that differ in nothing else.

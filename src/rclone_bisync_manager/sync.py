@@ -12,7 +12,7 @@ from rclone_bisync_manager.subprocess_executor import (
     rclone_problem,
     verify_required_tools,
 )
-from rclone_bisync_manager.config import crossing_filters, options_for
+from rclone_bisync_manager.config import crossing_filters, filter_variables, options_for
 from rclone_bisync_manager import came_back, locks, runs, standstill, tray_link
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain, plain_text
@@ -1063,6 +1063,13 @@ def keep_versions(key, remote_path, local_path, context, stamp, seen=None):
     """Look at both sides, then save what the resync may replace and rclone will not back up: the
     remote's versions, and local files hidden by a filter. Raises when that cannot be done: then there
     is no resync. `seen` is given all names of both sides. Returns (folder of the remote's versions or None, saved hidden local files, their folder)."""
+    # The copies are made by the filters of the config. A filter in a variable hides files from the lists and the copies here,
+    # while the resync may still replace them.
+    found = filter_variables()
+    if found:
+        raise SyncError(f"{', '.join(found)} {'is' if len(found) == 1 else 'are'} set in the environment. rclone leaves files out by that, "
+                        "and a resync could then replace a file without keeping its old version. Take the variable out of the environment "
+                        "of the daemon and put the setting into rclone_options in the config file")
     options = options_for('resync', context, context.job)
 
     def run(args):

@@ -2012,6 +2012,17 @@ def same_size_and_date(w, when):
     w.stop()
 
 
+def filter_variable(w):
+    """A variable of rclone's that hides files would let a resync replace one without a copy: no resync starts, and the job names it."""
+    w.seed(); w.put(w.remote, "f01", "remote, old", 100); w.put(w.local, "f01", "local, new", 1)
+    w.env["RCLONE_MAX_AGE"] = "2d"
+    w.sync("--resync"); w.daemon(); title, text, actions = card(w)
+    w.expect("RCLONE_MAX_AGE" in text and "rclone_options" in text, f"says which variable and what to do: {title} | {text}")
+    w.expect(w.read(f"{w.remote}/f01").startswith("remote, old") and w.read(f"{w.local}/f01").startswith("local, new"), "nothing touched")
+    w.stop()
+
+
+CASES["no-resync-with-a-filter-variable"] = filter_variable
 for _how in ("first", "resync", "env"): CASES[f"same-size-and-date-{_how}"] = lambda w, h=_how: same_size_and_date(w, h)
 for _how in ("sftp", "webdav"): CASES[f"came-back-{_how}"] = lambda w, h=_how: came_back(w, h)
 for _how in ("gone", "old", "alias"): CASES[f"came-back-record-{_how}"] = lambda w, h=_how: came_back_nobody_knows(w, h)

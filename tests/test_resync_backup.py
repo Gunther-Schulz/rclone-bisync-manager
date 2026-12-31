@@ -131,3 +131,18 @@ def test_the_copy_compares_as_the_resync_does_where_a_variable_says_how(tmp_path
     run = lambda args: asked.append(args) or SimpleNamespace(returncode=0, stdout="", stderr="")
     resync_backup.copy_down("r:x", str(tmp_path), ["a"], {}, str(tmp_path / "keep"), str(tmp_path / "earlier"), run)
     assert any(wanted in a for a in asked), asked
+
+
+@pytest.mark.parametrize("variable", ["RCLONE_MAX_AGE", "RCLONE_MIN_SIZE", "RCLONE_METADATA_INCLUDE", "RCLONE_EXCLUDE"])
+def test_no_resync_where_a_variable_hides_files(monkeypatch, variable):
+    from rclone_bisync_manager import sync
+    monkeypatch.setenv(variable, "1")
+    with pytest.raises(SyncError, match=f"{variable}.*rclone_options"):
+        sync.keep_versions("job", "r:x", "/nowhere", SimpleNamespace(), "stamp")
+
+
+def test_a_checksum_variable_does_not_make_the_first_copy_go_by_size_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("RCLONE_CHECKSUM", "true")
+    asked = []
+    copy_down("r:x", str(tmp_path), ["a"], {}, str(tmp_path / "keep"), str(tmp_path / "earlier"), recorder(asked))
+    assert "--checksum=false" in asked[0] and "--checksum" not in asked[0] and asked[1][-1] == "--checksum", asked

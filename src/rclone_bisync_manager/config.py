@@ -57,6 +57,12 @@ def crossing_filters(*option_groups) -> list:
     return sorted({n for group in option_groups for n in (group or {}) if n.startswith(CROSSING_FILTERS)})
 
 
+def filter_variables() -> list:
+    """rclone's variables that decide which files it sees, as it goes by them beside the options of the config."""
+    return sorted(n for n, v in os.environ.items() if n.startswith("RCLONE_") and v != "" and is_filter(n[len("RCLONE_"):].lower())
+                  and not (n == "RCLONE_IGNORE_CASE" and not switched_on(v)))
+
+
 def undoes_a_guard(name, value) -> bool:
     """Options that no run gets: they delete past max_delete or without a reason, switch it off, or sync nothing and call it a good run."""
     return name in ('delete_excluded', 'force', 'compare_dest') or name == 'check_sync' and str(value).strip().lower() == 'only'
@@ -552,7 +558,8 @@ class Config:
         c = self._config
         for key, job in c.sync_jobs.items():
             found = crossing_filters(c.rclone_options, c.bisync_options, c.resync_options,
-                                     job.rclone_options, job.bisync_options, job.resync_options)
+                                     job.rclone_options, job.bisync_options, job.resync_options,
+                                     {n[len("RCLONE_"):].lower(): None for n in filter_variables()})
             if found:
                 self._warn(
                     f"Job {key} filters by {', '.join(found)}. A file that crosses such a limit (or has the marker file on one side only) counts as "
