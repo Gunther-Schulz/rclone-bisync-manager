@@ -124,6 +124,15 @@ def test_a_side_that_cannot_be_looked_at_is_left_to_the_run(monkeypatch):
         sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", context())
 
 
+def test_an_unreadable_side_stops_a_job_that_has_the_check_for_one_kind_of_run_only(monkeypatch):
+    looks(monkeypatch, "no_file", "unreadable")
+    ctx = context()
+    ctx.job.rclone_options, ctx.job.resync_options = {}, {"check_access": None}     # no bisync would be checked
+    with pytest.raises(sync.SyncError) as e:
+        sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", ctx)
+    assert "could not be looked at" in str(e.value)
+
+
 @pytest.mark.parametrize("state", ["empty", "no_folder"])
 def test_an_empty_side_of_a_job_that_had_files_is_left_to_the_run(monkeypatch, state):
     looks(monkeypatch, state, None, must_have=True)

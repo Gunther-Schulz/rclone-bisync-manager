@@ -449,7 +449,10 @@ def check_marker(key, local_path, remote_path, name, context):
             continue
         if state == "unreadable":
             log_message(f"{path} could not be looked at for {name}: {first_error(said)}")
-            return
+            # The run is left to find that only where rclone gets --check-access for it, as a bisync and as a resync.
+            if all(o.get("check_access", False) is not False for o in (options, options_for('resync', context, context.job))):
+                return
+            raise SyncError(f"{path} could not be looked at. {cause(said) or first_error(said)}")
         if state in ("empty", "no_folder") and _must_have_files(key, side, context):
             return
         lacking.append((side, path, state))
