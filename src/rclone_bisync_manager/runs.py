@@ -340,12 +340,13 @@ def pick_up(key, again=False):
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        if not data.get("found") or data.get("written"):
+        found = data.get("found") or {}
+        if not (found.get("count") or found.get("maybe_count")) or data.get("written"):     # no row that names nothing
             return
         remote, local = data["folders"]
         keep({"job": key, "kind": "resync", "started": data["at"], "ended": data["at"], "result": "cut", "error": None,
               "unwritten": True, "changes": [], "count": 0, "counts": {}, "words": "", "named": True, "local": local,
-              "remote": remote, "resync": {**(data.get("about") or {}), "back": data["found"]}})
+              "remote": remote, "resync": {**(data.get("about") or {}), "back": found}})
         data["written"] = True
         with open(path + ".part", "w", encoding="utf-8") as f:
             json.dump(data, f)

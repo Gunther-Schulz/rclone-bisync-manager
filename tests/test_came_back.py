@@ -537,3 +537,9 @@ def test_what_could_not_be_written_down_is_tried_again_at_the_next_run(job, monk
     monkeypatch.setattr(runs, "_write", real)
     runs.pick_up("j", again=True)
     assert runs.brought_back("j")["back"]["count"] == 1
+
+
+def test_a_run_that_ended_with_nothing_come_back_leaves_no_row_of_names(job):
+    job.list({"d": (6, T1)}, {"d": (6, T1)}); job.put("d"); job.there = {"d"}
+    look = job.look(); found = look.result(None); look.hold(found, {})
+    assert runs.brought_back("j") is None and not runs.files(runs.folder("j"))
