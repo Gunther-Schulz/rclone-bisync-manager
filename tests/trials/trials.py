@@ -2189,6 +2189,73 @@ def marker_drive_away(w, side, how):
     os.rename(w.away, path); w.ask(); w.expect(card(w)[0].startswith("In sync") and "fresh01" in w.names(path), "goes on once it is back"); w.stop()
 
 
+def marker_away_folder_gone(w, how):
+    """The folder here is not there (its drive is away) and the server is away: a new job, or one that lost its state.
+    Nothing is made here."""
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1}); marker(w); w.serve("sftp")
+    if how == "state-lost":
+        w.seed(); shutil.rmtree(w.env["XDG_CACHE_HOME"]); shutil.rmtree(w.env["XDG_STATE_HOME"], ignore_errors=True)
+    os.rename(w.local, w.away); w.server_dies(); w.sync(); w.daemon(); title, text, _ = card(w); print(title, "|", text)
+    w.expect(not os.path.exists(w.local), "no folder is made"); w.expect("cannot be reached" in title, "told as away"); w.stop()
+
+
+for _how in ("new", "state-lost"):
+    CASES[f"marker-away-and-folder-gone-{_how}"] = lambda w, h=_how: marker_away_folder_gone(w, h)
+
+
+@case
+def marker_emptied_not_resilient(w):
+    """`resilient: false`, the folder empty for a while: rclone is not run, so it asks for no resync, and what was
+    deleted on the other side meanwhile stays deleted."""
+    w.cfg["bisync_options"]["resilient"] = False; marker(w); w.seed(); w.daemon(); w.ask()
+    os.rename(w.local, w.away); os.mkdir(w.local); os.remove(f"{w.remote}/f02"); w.ask(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("is empty or away" in title, "told as away"); os.rmdir(w.local); os.rename(w.away, w.local); w.ask(); w.ask()
+    w.expect("f02" not in w.names(w.local) + w.names(w.remote), "the deletion holds"); w.stop()
+
+
+def marker_wanted(w, how):
+    """The check is asked for in another place than rclone_options: a first run goes only with the file."""
+    if how == "off-for-resync":
+        w.cfg["rclone_options"]["check_access"] = None; w.cfg["resync_options"]["check_access"] = False
+    elif how == "variable":
+        w.env["RCLONE_CHECK_ACCESS"] = "true"
+    else:
+        w.cfg["rclone_options"]["check_access"] = None; w.env["RCLONE_CHECK_FILENAME"] = "OTHER"
+    name = "OTHER" if how == "variable-name" else "RCLONE_TEST"
+    w.put(w.local, "a", "a", 1); w.put(w.remote, "b", "b", 1); w.daemon(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("check file is missing" in title and f"no file {name}" in text and "a" not in w.names(w.remote), "stopped, the name rclone goes by")
+    paste(w, text); w.ask(); w.expect(card(w)[0].startswith("In sync") and "a" in w.names(w.remote), "good with the commands"); w.stop()
+
+
+for _how in ("off-for-resync", "variable", "variable-name"):
+    CASES[f"marker-wanted-{_how}"] = lambda w, h=_how: marker_wanted(w, h)
+
+
+def marker_silent_server(w, stop):
+    """A server that takes the connection and says nothing: the look before the run can be stopped."""
+    import socket, threading
+    marker(w); w.serve("sftp"); w.seed(); w.daemon(); w.ask(); w.server_dies(); time.sleep(1)
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 2022)); s.listen(50); kept = []
+    threading.Thread(target=lambda: [kept.append(s.accept()) for _ in range(100)], daemon=True).start()
+    w.ask(wait=False); time.sleep(5); looking = lambda: [c for _, c in w.procs("rclone") if "lsf" in c]
+    w.expect(looking(), "the look is under way")
+    if stop == "run":
+        tray(w, "__import__('rclone_bisync_manager.daemon_client', fromlist=['x']).request_stop_run('job')")
+    else:
+        subprocess.run(["rclone-bisync-manager", "daemon", "stop"], env=w.env, capture_output=True)
+    for _ in range(40):
+        if not looking():
+            break
+        time.sleep(1)
+    w.expect(not looking(), "no rclone is left")
+    if stop == "run":
+        w.idle(); title, text, _ = card(w); print(title, "|", text); w.expect("Stopped by you" in title, "said"); w.stop()
+
+
+for _how in ("run", "daemon"):
+    CASES[f"marker-silent-server-stop-{_how}"] = lambda w, h=_how: marker_silent_server(w, h)
+
+
 for _side in ("here", "there"):
     for _how in ("empty", "gone"):
         CASES[f"marker-drive-away-{_side}-{_how}"] = lambda w, s=_side, h=_how: marker_drive_away(w, s, h)

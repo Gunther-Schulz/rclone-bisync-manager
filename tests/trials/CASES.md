@@ -124,3 +124,7 @@ What each one expects stands in its description in `trials.py`.
 | marker-new-nasty-paths, -own-config | the shown commands work when pasted (blanks, quotes, umlauts, `--config`); nothing made before |
 | marker-folder-of-that-name, -hidden-by-filter, -second-in-subfolder | said in plain words |
 | marker-resync-question | the question before a resync names the files though the check file is missing |
+| marker-away-and-folder-gone-new, -state-lost | server and folder both away: told as away, no folder made |
+| marker-emptied-not-resilient | `resilient: false`, folder empty for a while: told as away, no resync, the deletion made meanwhile holds |
+| marker-wanted-off-for-resync, -variable, -variable-name | `check_access` false for resyncs only, `RCLONE_CHECK_ACCESS`, `RCLONE_CHECK_FILENAME`: no first run without the file |
+| marker-silent-server-stop-run, -daemon | a server that says nothing: *Stop* and `daemon stop` end the look |
