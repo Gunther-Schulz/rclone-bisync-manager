@@ -387,9 +387,10 @@ def _back_items(group, side, remote, some):
     return ", ".join(said) + (" …" if covered < group["count"] else ".")
 
 
-def came_back(back, remote, some=5, now=None):
+def came_back(back, remote, some=5, now=None, kept=True):
     """Sentences on the files a resync brought back (came_back.Look.result), with `some` lines of each kind: a folder
-    with the number of its files, or one file."""
+    with the number of its files, or one file. Not `kept`: they are not written down, so this is where they are told."""
+    some = some if kept else 4 * some
     if back["record"] == "error":
         return ["Which of them had been missing since the last sync could not be looked up; the program's log says why."]
     said, unsure = [], False
@@ -400,7 +401,8 @@ def came_back(back, remote, some=5, now=None):
                     f"{'is' if n == 1 else 'are'} back: {_back_items(g, side, remote, some)}")
         unsure = unsure or g.get("unsure", any(changed is None for _, changed, _ in g["names"]))
     if said:
-        said.append("Whether deleted, renamed, or on a drive that was away, nobody can tell. The Log page names them.")
+        said.append("Whether deleted, renamed, or on a drive that was away, nobody can tell. " + (
+            "The Log page names them." if kept else "They could not be written down, so the Log page may not name them."))
         if unsure:
             groups = back["groups"]
             total = sum(g["count"] for g in groups)
@@ -417,7 +419,7 @@ def came_back(back, remote, some=5, now=None):
     if n:
         said.append(f"{files(n)} may have come back in a resync that was cut off: {_back_items(maybe_group(back), 'local', remote, some)}")
     if back["record"] in ("gone", "other"):
-        said.append(f"Nobody can tell whether {'another' if said else 'a'} deleted file is among them: rclone's record of the last sync "
+        said.append(f"Nobody can tell whether {'another deleted file is among them' if said else 'a deleted file is among the files the resync copied'}: rclone's record of the last sync "
                     + ("is gone." if back["record"] == "gone" else "cannot be matched to this job."))
     elif back["record"] == "ok" and not back.get("sure", True):
         said.append(f"Whether {'another' if said else 'one'} of them had been missing since the sync of {when(back['since'], now)} cannot be told for certain.")

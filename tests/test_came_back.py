@@ -2,7 +2,7 @@
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -65,7 +65,7 @@ def test_names_just_what_came_back(job):
     found = look.result(None)
     assert names(found) == {"a": ("local", False, None), "b": ("remote", False, None), "e": ("local", False, "e2")}
     assert found["count"] == 3 and found["record"] == "ok" and not found["maybe"]
-    assert not os.path.exists(look._file())
+    assert look.hold(found, {}) and json.load(open(look._file()))["found"]["count"] == 3     # until a run says it is written down
 
 
 def test_the_record_that_an_abort_left_counts(job):
@@ -253,7 +253,7 @@ def test_no_record(job, known):
     found = job.look().result(None)
     assert (found or {}).get("record") == ("gone" if known else None)
     if known:
-        assert tray_text.came_back(found, "far:data") == ["Nobody can tell whether a deleted file is among them: rclone's record of the last sync is gone."]
+        assert tray_text.came_back(found, "far:data") == ["Nobody can tell whether a deleted file is among the files the resync copied: rclone's record of the last sync is gone."]
 
 
 def test_a_record_that_is_not_this_jobs(job):
@@ -423,3 +423,107 @@ def test_the_tree_of_the_log_page(job):
     page = tray_runs.describe(run, names=False)
     assert "The list above has the names" in page and "    top" not in page and "\n  2 files in one\n" in page
     assert "    one/sub/b" in tray_runs.describe(run)
+
+
+def context(broken=False, counts=None):
+    recorder = SimpleNamespace(resync={"why": "filters", "mode": "newer"}, shown=True, catch_up=lambda: None, broken=broken,
+                               words=SimpleNamespace(counts=counts or {}))
+    return SimpleNamespace(recorder=recorder, force_resync=False, job=SimpleNamespace(rclone_remote="far", remote="data"))
+
+
+def came_back_here(job):
+    """a gone here and back; the lookup made, the resync done."""
+    old = {n: (5, T1) for n in "ad"}
+    job.list(old, old); job.put("d"); job.there = set(old); look = job.look(); job.put("a"); job.list(old, old)
+    return look
+
+
+@pytest.mark.parametrize("counts", [{}, {"new local": 1}])
+def test_a_run_that_cannot_be_recorded_says_neither_none_nor_the_log_page(job, counts):
+    look = came_back_here(job); c = context(broken=True, counts=counts)
+    sync.note_what_came_back("j", look, c)
+    said = sync._brought_back(c)
+    assert "1 file that had been missing" in said and "a" in said
+    assert "No file was missing" not in said and "The Log page names them" not in said and "could not be written down" in said
+
+
+def test_names_that_cannot_be_written_are_still_told(job, monkeypatch):
+    old = {n: (5, T1) for n in "ad"}
+    job.list(old, old); job.put("d"); job.there = set(old)
+    monkeypatch.setattr(came_back.Look, "_store", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    look = job.look(); job.put("a"); job.list(old, old); c = context()
+    sync.note_what_came_back("j", look, c)
+    assert c.recorder.unheld and c.recorder.resync["back"]["count"] == 1
+    assert "No file was missing" not in sync._brought_back(c)
+
+
+def test_an_error_in_the_words_leaves_the_resync_done(job, monkeypatch):
+    look = came_back_here(job); c = context()
+    monkeypatch.setattr(sync, "printable", lambda n: 1 / 0)
+    sync.note_what_came_back("j", look, c)
+    monkeypatch.setattr(tray_text, "came_back", lambda *a, **k: 1 / 0)
+    assert "cannot be told" in sync._brought_back(c)
+
+
+def a_run(job, kind, at, **more):
+    runs.keep({"job": "j", "kind": kind, "started": at.isoformat(), "ended": at.isoformat(), "result": "ok", "error": None,
+               "changes": [["new", "local", "z"]], "count": 1, "counts": {"new local": 1}, "local": job.local, "remote": job.remote,
+               "words": "", "named": True, **more})
+
+
+def test_the_names_are_there_for_a_day_however_many_runs_follow(job):
+    found = came_back_here(job).result(None)
+    begun = datetime.now() - timedelta(hours=3)
+    a_run(job, "resync", begun, resync={"why": "filters", "mode": "newer", "back": found})
+    for n in range(1, 60):
+        a_run(job, "sync", begun + timedelta(minutes=n))
+    assert runs.brought_back("j")["back"]["count"] == 1
+    assert len(runs.files(runs.folder("j"))) == runs.KEEP + 1
+
+
+def test_an_old_resync_is_not_spared(job):
+    found = came_back_here(job).result(None)
+    begun = datetime.now() - timedelta(days=3)
+    a_run(job, "resync", begun, resync={"why": "filters", "mode": "newer", "back": found})
+    for n in range(1, 30):
+        a_run(job, "sync", begun + timedelta(minutes=n))
+    assert len(runs.files(runs.folder("j"))) == runs.KEEP
+
+
+def test_a_program_ended_after_the_resync_keeps_the_names(job):
+    look = came_back_here(job); found = look.result(None); look.hold(found, {"why": "filters", "mode": "newer"})
+    told = runs.brought_back("j")
+    assert told["back"]["count"] == 1
+    run = runs.read(runs.files(runs.folder("j"))[-1])
+    page = tray_runs.describe(run)
+    assert "NOT WRITTEN DOWN WHOLE" in page and "    a" in page
+    runs.pick_up("j"); runs._TRIED.clear(); runs.pick_up("j")
+    assert len(runs.files(runs.folder("j"))) == 1
+    again = job.look()                  # the resync is done once more: it does not say that none was missing
+    said = " ".join(tray_text.came_back(again.result(None), "r"))
+    assert "none of them had been missing" not in said and "may have come back" in said
+
+
+@pytest.mark.parametrize("shape", ['[]', 'null', '', '{"folders": F, "missing": [], "maybe": []}', '{"folders": F, "missing": {}, "maybe": null}',
+                                   '{"folders": F, "missing": {"a": {}}, "maybe": []}', '{"folders": F, "missing": {}, "maybe": [1]}',
+                                   '{"folders": F, "missing": {"q": {"side": "local", "name": {"local": "q", "remote": "q"}, "old": 1}}, "maybe": []}'])
+def test_a_damaged_note_is_cleared_and_told_once(job, shape):
+    old = {"d": (6, T1)}
+    job.list(old, old); job.put("d"); job.there = {"d"}
+    path = os.path.join(runs.folder("j"), "came-back.json"); os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write(shape.replace("F", json.dumps([job.remote, job.local])))
+    runs.pick_up("j")
+    found = job.look().result(None)
+    assert not os.path.exists(path) and "cannot be told for certain" in " ".join(tray_text.came_back(found, "r"))
+    assert "none of them" in " ".join(tray_text.came_back(job.look().result(None), "r"))
+
+
+def test_a_name_that_the_lists_write_in_another_way_is_not_none(job):
+    shown, after = "tab\u2409x", "tab\u201b\u2409x"      # as seen over SFTP: rclone's sign for a tab, then with its mark before it
+    old, new = {shown: (5, T1), "d": (6, T1)}, {after: (5, T1), "d": (6, T1)}
+    job.list(old, old); job.put("d"); job.there = {"d", after}; look = job.look(here=["d"]); job.put("tab\tx"); job.list(new, new)
+    found = look.result(None)
+    said = " ".join(tray_text.came_back(found, "r"))
+    assert "none of them" not in said and "cannot be told for certain" in said
+    page = tray_runs._back_lines({"remote": "r"}, {**found, "groups": [{"side": "local", "since": T1[:19], "count": 1, "names": [["a", False, None]]}]})
+    assert any("cannot be told for certain" in line for line in page)

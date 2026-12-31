@@ -240,7 +240,12 @@ def keep(run):
     kept = files(place)
     real = [f for f in kept if f.endswith(".run")]
     if len(real) >= KEEP:
-        for f in kept[:kept.index(real[-KEEP])]:
+        old = kept[:kept.index(real[-KEEP])]
+        path, newest = _newest_back(kept) if old else (None, None)
+        named = path if newest and _a_day(newest) else None     # the job names its files for a day (brought_back)
+        for f in old:
+            if f == named:
+                continue
             if f in real[-KEEP_TWICE:] and any(_lie_there(names, run["local"]) for names in _conflicts(f)):
                 continue        # else the icon turns green over it, and nobody can say any more which version is from where
             os.unlink(f)
@@ -315,22 +320,75 @@ def deleted_lately(key, now=None):
 _BACK = {}       # folder of a job: (its kept runs, what the newest resync brought back)
 
 
+PENDING = "came-back.json"      # what came_back.py noted, until a run that says it is written down
+_TRIED = {}     # path: the version of it that was taken up
+
+
+def pick_up(key):
+    """A resync whose run was never written down (the program was ended, the disk was full) left what came back
+    beside the runs: written down as a run of its own. The file stays for the resync that may be done again."""
+    place = folder(key)
+    path = os.path.join(place, PENDING)
+    try:
+        version = os.stat(path).st_mtime_ns
+    except OSError:
+        return
+    now = running(place)
+    if _TRIED.get(path) == version or now and now["alive"]:
+        return
+    _TRIED[path] = version
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not data.get("found") or data.get("written"):
+            return
+        remote, local = data["folders"]
+        keep({"job": key, "kind": "resync", "started": data["at"], "ended": data["at"], "result": "cut", "error": None,
+              "unwritten": True, "changes": [], "count": 0, "counts": {}, "words": "", "named": True, "local": local,
+              "remote": remote, "resync": {**(data.get("about") or {}), "back": data["found"]}})
+        data["written"] = True
+        with open(path + ".part", "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(path + ".part", path)
+        _TRIED[path] = os.stat(path).st_mtime_ns
+    except Exception as e:      # came_back.py says so at the next resync, and removes it
+        log_error(f"The noted names of {key} cannot be written down: {e}")
+
+
+def _newest_back(kept):
+    """(path, run) of the newest resync that has something to say on files that came back, or (None, None) where the
+    newest that says anything has nothing."""
+    for path in reversed(kept):
+        run = read(path) or {}
+        back = (run.get("resync") or {}).get("back")
+        if run.get("kind") == "resync" and not run.get("dry") and (run.get("result") != "cut" or back):
+            copied = any((run.get("counts") or {}).get(f"new {side}") for side in ("local", "remote")) or not run.get("named", True)
+            if back and (back.get("count") or back.get("maybe_count") or back.get("record") != "ok" and copied):
+                return path, run
+            break
+    return None, None
+
+
+def _a_day(run, now=None):
+    try:
+        return (now or datetime.now()) - datetime.fromisoformat(run["ended"]) < timedelta(days=1)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def brought_back(key, now=None):
     """{at, back}: what the newest resync said about files that came back (came_back.Look.result), if that was within a day."""
+    pick_up(key)
     place = folder(key)
     kept = files(place)
     if _BACK.get(place, (None,))[0] != kept:
         found = None
-        for path in reversed(kept):
-            run = read(path) or {}
-            if run.get("kind") == "resync" and run.get("result") != "cut" and not run.get("dry"):
-                back = (run.get("resync") or {}).get("back")
-                copied = any((run.get("counts") or {}).get(f"new {side}") for side in ("local", "remote")) or not run.get("named", True)
-                if back and (back.get("count") or back.get("maybe_count") or back["record"] != "ok" and copied):
-                    maybe = trimmed(maybe_group(back))
-                    found = {"at": run.get("ended"), "back": {**back, "maybe": [e[0] for e in maybe["names"]], "maybe_folders": maybe["folders"],
-                                                              "groups": [trimmed(g) for g in back.get("groups") or ()]}}
-                break
+        _path, run = _newest_back(kept)
+        if run:
+            back = run["resync"]["back"]
+            maybe = trimmed(maybe_group(back))
+            found = {"at": run.get("ended"), "back": {**back, "maybe": [e[0] for e in maybe["names"]], "maybe_folders": maybe["folders"],
+                                                      "groups": [trimmed(g) for g in back.get("groups") or ()]}}
         _BACK[place] = (kept, found)
     found = _BACK[place][1]
     try:
@@ -391,6 +449,7 @@ class Recorder:
         earlier = running(self.place)
         if earlier and not earlier["alive"]:
             self._keep_cut_off(earlier)
+        pick_up(self.key)
         now = {"job": self.key, "started": self.started.isoformat(), "pid": os.getpid(), "since": _since_boot(os.getpid()),
                **{k: self.about[k] for k in ("local", "remote", "dry")}}
         with open(os.path.join(self.place, "now.json"), "w", encoding="utf-8") as f:
@@ -471,6 +530,12 @@ class Recorder:
                   "ended": datetime.now().isoformat(), "result": result, "error": error, "changes": self.words.changes,
                   "count": self.words.count, "counts": self.words.counts, "links": self.words.links, "words": _shortened(text), "named": self.shown is not False,
                   "rclone": subprocess_executor.rclone_seen, "resync": self.resync, **self.about})
+            back = (self.resync or {}).get("back")
+            if not self.about["dry"] and (back or result == "ok") and (back or {}).get("record") != "error":
+                try:
+                    os.unlink(os.path.join(self.place, PENDING))        # what it held is written down now
+                except FileNotFoundError:
+                    pass
         self._safely(act)
         self._clean_up()
 

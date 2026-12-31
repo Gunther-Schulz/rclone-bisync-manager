@@ -977,11 +977,16 @@ def note_what_came_back(key, back, context, dates=None):
     except Exception as e:
         log_error(f"Which files the resync of {key} brought back cannot be told: {e}")
         found = {"record": "error"}
-    if found and not (context.force_resync and found["record"] == "error"):
-        recorder.resync["back"] = found
-        for group in found.get("groups") or ():
-            log_message(f"Resync of {key} brought back what was missing on the {group['side']} side since {group['since']}: "
-                        + ", ".join(printable(n[0]) for n in group["names"]))
+    try:        # nothing in here makes a finished resync a failed run
+        if back and found != {"record": "error"} and not back.hold(found, {k: recorder.resync.get(k) for k in ("why", "mode")}):
+            recorder.unheld = True
+        if found and not (context.force_resync and found["record"] == "error"):
+            recorder.resync["back"] = found
+            for group in found.get("groups") or ():
+                log_message(f"Resync of {key} brought back what was missing on the {group['side']} side since {group['since']}: "
+                            + ", ".join(printable(n[0]) for n in group["names"]))
+    except Exception as e:
+        log_error(f"Which files the resync of {key} brought back cannot be written down: {e}")
 
 
 def cannot_look(key, error):
@@ -1089,27 +1094,39 @@ NOTHING_MISSING = "No file was missing on either of them."
 
 def _brought_back(context):
     """How many files a resync copied to the side that lacked them: new ones, and those that had been deleted."""
+    try:
+        return _copied_words(context)
+    except Exception as e:      # the resync is done, whatever can be said about it
+        log_error(f"What the resync copied cannot be put into words: {e}")
+        return "What was missing on one of them was copied from the other. Which files, cannot be told here."
+
+
+def _copied_words(context):
     from rclone_bisync_manager.tray_text import came_back as in_words
 
     recorder = getattr(context, "recorder", None)
     found = (getattr(recorder, "resync", None) or {}).get("back")
-    back = " ".join(in_words(found, f"{context.job.rclone_remote}:{context.job.remote}")) if found else ""
-    plain = f"What was missing on one of them was copied from the other. {back}".rstrip()
-    try:
-        if recorder is None or recorder.shown is False:
-            return plain
+    counts = None       # None: rclone's words were not heard whole, so no number and no "none" comes from them
+    if recorder is not None and recorder.shown is not False:
         recorder.catch_up()
-        counts = recorder.words.counts
-    except Exception:
+        if not getattr(recorder, "broken", False):
+            counts = recorder.words.counts
+    kept = not (getattr(recorder, "unheld", False) or getattr(recorder, "broken", False))
+    back = " ".join(in_words(found, f"{context.job.rclone_remote}:{context.job.remote}", kept=kept)) if found else ""
+    plain = f"What was missing on one of them was copied from the other. {back}".rstrip()
+    if counts is None:
         return plain
     here, there = counts.get("new local", 0), counts.get("new remote", 0)
     said = " and ".join(f"{n} file{'' if n == 1 else 's'} to {place}" for n, place in ((here, "this computer"), (there, "the other side")) if n)
     if not here and not there:
+        if found and (found.get("count") or found["record"] == "error"):
+            return plain
         return f"{NOTHING_MISSING} {back}" if found and found.get("maybe_count") else NOTHING_MISSING
     copied = f"What was on one side only was copied: {said}. "
     if back:
         return copied + back
-    return (f"{copied}The Log page names them. If you had deleted or renamed one of them since the last sync, it is back under its old name.")
+    named = "The Log page names them. " if kept else ""
+    return f"{copied}{named}If you had deleted or renamed one of them since the last sync, it is back under its old name."
 
 
 def put_away_earlier(root):

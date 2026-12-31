@@ -118,6 +118,8 @@ def row(path, run, now=None, with_job=True):
                    path, when=run.get("ended") or "")
     if run["result"] == "failed":
         text = trouble(run)[0] + (f" ({run['times']} times since {tray_text.when(run['first'], now)})" if run.get("times", 1) > 1 else "")
+    elif run.get("unwritten"):
+        text = "Resync: not written down when it ran; the files that came back are kept"
     elif run["result"] == "cut":
         text = "Cut off: the program ended in the middle of it"
     elif run["result"] == "stopped":
@@ -195,6 +197,9 @@ def describe(run, now=None, names=True):
         lines += [title.upper(), text, ""]
         if run.get("times", 1) > 1:
             lines += [f"The same happened {run['times']} times since {tray_text.when(run['first'], now)}.", ""]
+    elif run.get("unwritten"):
+        lines += ["NOT WRITTEN DOWN WHOLE", "This resync was not written down when it ran: the program was ended, or the state folder could not be "
+                  "written. Only the files that came back are known.", ""]
     elif run["result"] == "cut":
         lines += ["CUT OFF", "The program or the computer ended in the middle of this run. No file is lost by that. "
                   "The next run goes on, if need be with a resync.", ""]
@@ -303,6 +308,8 @@ def _back_lines(run, back, names=True):
     if groups and not names:
         lines += ["The list above has the names, and opens each folder.", ""]
     rest = tray_text.came_back({**back, "groups": [], "maybe_count": 0}, remote) if not (groups and back["record"] == "ok") else []
+    if groups and back["record"] == "ok" and not back.get("sure", True):
+        rest = [f"Whether another of them had been missing since the sync of {tray_text.when(back['since'])} cannot be told for certain."]
     return lines + [x for line in rest for x in (line, "")]
 
 

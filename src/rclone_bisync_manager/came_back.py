@@ -11,6 +11,7 @@ from rclone_bisync_manager import runs
 from rclone_bisync_manager.back_folders import by_folder
 from rclone_bisync_manager.deletions import _LINE, listing_file
 from rclone_bisync_manager.env_helpers import switched_on
+from rclone_bisync_manager.logging_utils import log_error
 from rclone_bisync_manager.resync_backup import BAD_BYTE, _same_name, as_listed
 from rclone_bisync_manager.resync_plan import keeps_dates
 
@@ -38,6 +39,30 @@ def _not_taken(time):
     return time.startswith("0001-")
 
 
+def _checked(data):
+    """came-back.json as it was written, else ValueError."""
+    try:
+        texts = [*data["folders"], *data["maybe"], *(n for m in data["missing"].values() for n in m["name"].values())]
+        good = all(isinstance(t, str) for t in texts) and isinstance(data["maybe"], list) and all(
+            m["side"] in SIDES and set(m["name"]) == set(SIDES) and isinstance(m["since"], (str, type(None)))
+            and all(isinstance(x, str) for s in SIDES for x in (m["old"][s][0], m["old"][s][1])) and len(data["folders"]) == 2
+            for m in data["missing"].values())
+    except (KeyError, TypeError, IndexError, AttributeError) as e:
+        raise ValueError(f"not as it was written ({type(e).__name__})")
+    if not good:
+        raise ValueError("not as it was written")
+    return data
+
+
+_SIGNS = {**{c: 0x2400 + c for c in range(32)}, 127: 0x2421, 0x201b: None}
+
+
+def _signed(name):
+    """A name without the difference rclone makes between a tab or line break and the sign it writes for it (␉, ␊; over
+    SFTP also with ‛ before it). Only to see that two names may be one file, never to pair them."""
+    return name.translate(_SIGNS)
+
+
 def read_list(path):
     """({name: (size, time)}, was every name told from the others?). deletions.read_listing leaves out the names JSON cannot read."""
     names, sure = {}, True
@@ -60,7 +85,8 @@ class Look:
         self.key, self.remote, self.local, self.options = key, remote, local, options
         self.now = {"local": set(here), "remote": set(there)}
         self.old, self.record, self.since = None, None, None
-        self.missing, self.maybe, self.sure = {}, [], True
+        self.missing, self.maybe, self.sure = {}, [], True      # sure False: a file may have been missing that is not named
+        self.absent = {side: [] for side in SIDES}      # in the record, and not found on that side under that name
         if not asked:       # else the files are back because somebody wanted them
             self._read_record(state)
             self._find()
@@ -105,6 +131,7 @@ class Look:
     def _find(self):
         if not self.old:
             return
+        self.absent = {side: [n for n in self.old[side] if not self._there_now(side, n)] for side in SIDES}
         alike = {_same_name(n): n for n in self.old["remote"]}
         for here in self.old["local"]:
             # A storage can spell a name in its own way (accents), and rclone still pairs the files.
@@ -131,10 +158,14 @@ class Look:
     def _add_cut_off(self, asked):
         try:
             with open(self._file(), encoding="utf-8") as f:
-                earlier = json.load(f)
-            if earlier["folders"] != [self.remote, self.local]:
-                return
-        except (FileNotFoundError, ValueError, KeyError, TypeError):
+                earlier = _checked(json.load(f))
+        except FileNotFoundError:
+            return
+        except (ValueError, OSError) as e:      # names of an earlier try may be lost with it
+            self.sure = False
+            log_error(f"The names an earlier resync of {self.key} had noted cannot be read: {e}")
+            return self._forget()
+        if earlier["folders"] != [self.remote, self.local]:
             return
         maybe = {n for n in earlier["maybe"] if all(self._there_now(s, n) for s in SIDES)}
         for name, m in earlier["missing"].items():
@@ -146,12 +177,18 @@ class Look:
         self.maybe = sorted(maybe)
 
     def _write(self):
-        path = self._file()
         if not self.missing and not self.maybe:
             return self._forget()
+        try:
+            self._store({})
+        except OSError as e:        # the names are still known to this run
+            log_error(f"The files missing in {self.key} cannot be noted; a resync that is cut off now loses them: {e}")
+
+    def _store(self, more):
+        path = self._file()
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         with open(path + ".part", "w", encoding="utf-8") as f:
-            json.dump({"folders": [self.remote, self.local], "missing": self.missing, "maybe": self.maybe}, f)
+            json.dump({"folders": [self.remote, self.local], "missing": self.missing, "maybe": self.maybe, **more}, f)
         os.replace(path + ".part", path)
 
     def _forget(self):
@@ -159,6 +196,21 @@ class Look:
             os.unlink(self._file())
         except FileNotFoundError:
             pass
+        except OSError as e:
+            log_error(f"The noted names of {self.key} cannot be removed: {e}")
+
+    def hold(self, found, about):
+        """After the resync: what it brought back stays on the disk until a run that says it is written down
+        (runs.Recorder.end), for a program that is ended before that. False: it could not be written."""
+        if found is None:
+            self._forget()
+            return True
+        try:
+            self._store({"found": found, "about": about, "at": datetime.now().isoformat()})
+        except OSError as e:
+            log_error(f"The files the resync of {self.key} brought back cannot be noted: {e}")
+            return False
+        return True
 
     def _is_back(self, m, new):
         side = m["side"]
@@ -171,7 +223,7 @@ class Look:
         """What tray_text.came_back puts into words, or None where there is nothing to say. `dates`: does the remote keep file
         times? None: not asked yet; `run` starts rclone for that."""
         back, sure = {}, self.sure
-        if self.missing:
+        if self.missing or any(self.absent.values()):
             path = listing_file(self.remote, self.local, self.options, exact_only=True)
             if not path:
                 raise OSError("rclone has left no list of this resync")
@@ -180,6 +232,13 @@ class Look:
             # Listed there now and not found under that name: rclone spells some names in another way than the disk.
             sure = sure and not any(name not in back and not m.get("twin") and any(n in new[m["side"]] for n in m["name"].values())
                                     for name, m in self.missing.items())
+            # Listed now, and not there before under the name the record has, yet paired with no file of the other side:
+            # rclone writes a name with a tab or a line break in more than one way.
+            paired = {n for m in self.missing.values() for n in m["name"].values()}
+            for side in SIDES:
+                strange = [n for n in self.absent[side] if n not in paired and not _PARTIAL.search(n)]
+                if strange and not {_signed(n) for n in strange}.isdisjoint(map(_signed, new[side])):
+                    sure = False
         if not self._compares_dates():
             dates = False
         elif back and dates is None:
@@ -203,7 +262,6 @@ class Look:
                 group["names"].append([name, changed, renamed.get(name)])
         for at, group in groups.items():        # counted over all of them, also where the names are cut
             group["folders"] = by_folder(every[at])[:NAMES]
-        self._forget()
         if self.record is None and not back and not self.maybe:
             return None
         return {"record": self.record, "since": self.since, "count": len(back), "groups": list(groups.values()),
