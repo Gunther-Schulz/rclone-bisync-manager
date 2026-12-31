@@ -2034,6 +2034,166 @@ for _f in (store_everyday, store_conflict, store_deletions, store_resync, store_
         CASES[f"{_f.__name__[6:].replace('_', '-')}-on-{_kind}"] = lambda w, f=_f, k=_kind: f(w, k)
 
 
+# -- check_access: what is missing is told as it is, and what is away is told as without the check
+
+def marker(w, *sides):
+    w.cfg["rclone_options"]["check_access"] = None
+    for s in sides or (w.local, w.remote):
+        w.put(s, "RCLONE_TEST", "check", 1)
+
+
+def dlog(w):
+    return w.read(f"{w.env['XDG_STATE_HOME']}/rclone-bisync-manager/logs/rclone-bisync-manager.log")
+
+
+def commands(text):
+    assert "In a terminal:\n" in text, text
+    return text.split("In a terminal:\n")[1].split("\n")
+
+
+def paste(w, text):
+    """The commands of the card, pasted into a shell."""
+    w.config()
+    for c in commands(text):
+        print("  $", c)
+        w.expect(subprocess.run(["bash", "-c", c], env=w.env).returncode == 0, f"runs: {c}")
+
+
+def marker_missing(w, here, there):
+    """The file is missing after a good run: the job stands still, is told where, and nothing puts it back."""
+    marker(w); w.seed(); w.daemon(); w.ask()
+    gone = ([w.local] if here else []) + ([w.remote] if there else [])
+    for s in gone:
+        os.remove(f"{s}/RCLONE_TEST")
+    w.want("n1", w.put(w.local, "n1", "new", 60)); w.ask(); w.ask(); title, text, actions = card(w); print(title, "|", text)
+    w.expect("check file is missing" in title and "find out why" in text and actions == ["run"], "told")
+    w.expect((f"touch {w.local}/RCLONE_TEST" in commands(text)) == here
+             and ("rclone touch r:data/RCLONE_TEST" in commands(text)) == there, "a command for the side that lacks it, only")
+    w.expect("rclone touch r:data/RCLONE_TEST" in dlog(w) or not there, "the log has it too")
+    said = w.read(f"{ROOT}/notify.log")
+    w.expect("job: the check file is missing" in said and "touch" not in said and "tried again" not in text, "a short notification, no try")
+    w.expect(not any(os.path.exists(f"{s}/RCLONE_TEST") for s in gone) and "n1" not in w.names(w.remote), "nothing made, nothing synced")
+    paste(w, text); w.ask(); w.expect(card(w)[0].startswith("In sync") and "n1" in w.names(w.remote), "well again with the commands"); w.stop()
+
+
+for _n, _h, _t in (("here", True, False), ("there", False, True), ("both", True, True)):
+    CASES[f"marker-gone-later-{_n}"] = lambda w, h=_h, t=_t: marker_missing(w, h, t)
+
+
+@case
+def marker_new_nasty_paths(w):
+    """A new job whose folders have blanks, quotes and umlauts in their names, and are not there yet: the commands
+    make both, and nothing was made before."""
+    name = """Büro's "Pläne" $HOME `x`"""
+    w.job.update(local=name, remote=name); w.local, w.remote = f"{w.base}/{name}", f"{w.remote_root}/{name}"
+    w.cfg["rclone_options"]["check_access"] = None
+    w.daemon(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("check file is missing" in title and "synced before" not in text, "told")
+    w.expect(not os.path.exists(w.local) and not os.path.exists(w.remote), "nothing made")
+    paste(w, text); w.put(w.local, "n1", "new", 60); w.ask()
+    w.expect(card(w)[0].startswith("In sync") and "n1" in w.names(w.remote), "the first sync is good"); w.stop()
+
+
+@case
+def marker_new_own_config(w):
+    """rclone's settings lie where the job's options say: the command carries --config."""
+    w.cfg["rclone_options"].update({"check_access": None, "config": f"{ROOT}/my rclone.conf"}); w.put(w.local, "f01", "one", 1)
+    with open(f"{ROOT}/my rclone.conf", "w") as f: f.write(w.rclone_conf)
+    w.rclone_conf = ""
+    w.daemon(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("--config '/t/my rclone.conf'" in text, "named"); paste(w, text); w.ask()
+    w.expect(card(w)[0].startswith("In sync") and "f01" in w.names(w.remote), "good"); w.stop()
+
+
+@case
+def marker_folder_of_that_name(w):
+    marker(w, w.local); os.makedirs(f"{w.remote}/RCLONE_TEST"); w.put(w.remote, "RCLONE_TEST/x", "x", 1)
+    w.daemon(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("check file is missing" in title and "is a folder" in text and "In a terminal" not in text, "said"); w.stop()
+
+
+@case
+def marker_hidden_by_filter(w):
+    """The file is there on both sides and a filter leaves it out."""
+    marker(w); w.job["rclone_options"] = {"exclude": ["RCLONE_TEST"]}; w.put(w.remote, "f01", "one", 1)
+    w.daemon(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("check for the file failed" in title and "leaves it out" in text, "said in words"); w.stop()
+
+
+@case
+def marker_second_in_subfolder(w):
+    marker(w); w.seed(); w.daemon(); w.ask(); w.put(w.local, "sub/RCLONE_TEST", "check", 60); w.ask(); w.ask()
+    title, text, _ = card(w); print(title, "|", text)
+    w.expect("check for the file failed" in title and "sub/RCLONE_TEST" in text, "named")
+    os.remove(f"{w.local}/sub/RCLONE_TEST"); w.ask(); w.expect(card(w)[0].startswith("In sync"), "well again"); w.stop()
+
+
+@case
+def marker_resync_question(w):
+    """The check file is missing and there are files on both sides: the question before a resync names them."""
+    w.cfg["rclone_options"]["check_access"] = None
+    w.put(w.local, "only-here", "1", 1); w.put(w.remote, "only-there", "2", 1); w.daemon()
+    p = tray(w, "request_preview('job', resync=True)")
+    w.expect("only-here" in json.dumps(p.get("plan")) and "only-there" in json.dumps(p.get("plan")), f"named: {p.get('plan_problem')}")
+    w.stop()
+
+
+def marker_away(w, kind, how):
+    """The server is away, or refuses the login, with check_access: told and tried again as without it."""
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1, "contimeout": "3s", "timeout": "5s"})
+    marker(w); serve = lambda: w.serve(kind, "--dir-cache-time", "1s")
+    serve(); good = w.rclone_conf
+    if how == "good-run-before":
+        w.seed()
+    else:
+        w.put(w.local, "f01", "one", 1)
+    w.daemon()
+    if how == "good-run-before":
+        w.ask()
+    w.server_dies()
+    if how == "resync-asked":
+        tray(w, "request_run('job', resync=True, mode='newer')"); w.idle()
+    else:
+        w.ask()
+    title, text, _ = card(w); print(title, "|", text)
+    w.expect("cannot be reached" in (title + text) and "tried again at" in text and "check file" not in title + text, "told as away, with a next try")
+    w.expect("check file" not in w.read(f"{ROOT}/notify.log"), "no word of the check file")
+    serve(); w.ask(); w.expect(card(w)[0].startswith("In sync"), "well again by itself"); w.stop()
+
+
+for _kind in ("sftp", "webdav"):
+    for _how in ("good-run-before", "first-run"):
+        CASES[f"marker-remote-away-{_how}-{_kind}"] = lambda w, k=_kind, h=_how: marker_away(w, k, h)
+CASES["marker-remote-away-resync-asked"] = lambda w: marker_away(w, "sftp", "resync-asked")
+
+
+@case
+def marker_login_refused(w):
+    w.cfg["rclone_options"].update({"retries": 1, "low_level_retries": 1}); marker(w)
+    w.serve("webdav"); w.seed(); w.daemon(); w.ask(); w.rclone_conf = w.rclone_conf.replace("user = u", "user = nobody"); w.config(); w.ask()
+    title, text, _ = card(w); print(title, "|", text); w.expect("login is refused" in title, "as without the check"); w.stop()
+
+
+def marker_drive_away(w, side, how):
+    """A side of a job that had files is empty or gone: told as that, not as a missing check file, and nothing is written."""
+    marker(w); w.seed(); w.daemon(); w.ask()
+    path, other = (w.local, w.remote) if side == "here" else (w.remote, w.local)
+    os.rename(path, w.away)
+    if how == "empty":
+        os.mkdir(path)
+    w.want("fresh01", w.put(other, "fresh01", "new file", 100)); w.ask(); w.ask(); title, text, actions = card(w); print(title, "|", text)
+    w.expect("is empty or away" in title, "told as away")
+    w.expect(not w.names(path) if os.path.exists(path) else True, "nothing written there")
+    if os.path.exists(path):
+        os.rmdir(path)
+    os.rename(w.away, path); w.ask(); w.expect(card(w)[0].startswith("In sync") and "fresh01" in w.names(path), "goes on once it is back"); w.stop()
+
+
+for _side in ("here", "there"):
+    for _how in ("empty", "gone"):
+        CASES[f"marker-drive-away-{_side}-{_how}"] = lambda w, s=_side, h=_how: marker_drive_away(w, s, h)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--list":
         print(*CASES)

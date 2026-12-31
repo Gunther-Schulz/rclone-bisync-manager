@@ -112,3 +112,15 @@ What each one expects stands in its description in `trials.py`.
 | came-back-record-gone, -old, -alias | no record of the last sync, or one that is not this job's: says that nobody can tell |
 | came-back-odd-names | links, names that rclone's lists quote or that are no UTF-8, a renamed folder of 1,500 files of one size: named, and in no time |
 | came-back-cut-before, -after | the resync is killed and done again: what was there already is only called possible |
+
+## Added on 2026-12-31: `check_access`
+
+| Case | Must hold |
+|---|---|
+| marker-remote-away-first-run, -good-run-before (sftp, webdav), -resync-asked | server away: "cannot be reached" with a next try, no word of the check file; well again by itself |
+| marker-login-refused | a wrong password is called one |
+| marker-drive-away-here, -there (empty, gone) | told as "empty or away", nothing written there, goes on once it is back |
+| marker-gone-later-here, -there, -both | the job stands still, is told to find out why, nothing puts the file back; the commands shown make it well |
+| marker-new-nasty-paths, -own-config | the shown commands work when pasted (blanks, quotes, umlauts, `--config`); nothing made before |
+| marker-folder-of-that-name, -hidden-by-filter, -second-in-subfolder | said in plain words |
+| marker-resync-question | the question before a resync names the files though the check file is missing |
