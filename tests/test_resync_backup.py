@@ -1,3 +1,4 @@
+from rclone_bisync_manager import resync_backup
 """The remote's versions are saved before a resync replaces them."""
 
 from types import SimpleNamespace
@@ -120,3 +121,13 @@ def test_a_copy_without_filters_keeps_the_other_options():
     options = {"filters_file": "/f", "exclude_from": "/x", "ignore_case": None, "ignore_case_sync": None,
                "metadata_filter": "- a", "metadata_set": "a=b", "min_age": "1d", "bwlimit": "1M"}
     assert set(without_filters(options)) == {"ignore_case_sync", "metadata_set", "bwlimit"}
+
+
+@pytest.mark.parametrize("variable, value, wanted", [("RCLONE_COMPARE", "size,modtime,checksum", "--checksum"), ("RCLONE_CHECKSUM", "true", "--checksum"),
+                                                     ("RCLONE_SIZE_ONLY", "true", "--size-only=false")])
+def test_the_copy_compares_as_the_resync_does_where_a_variable_says_how(tmp_path, monkeypatch, variable, value, wanted):
+    monkeypatch.setenv(variable, value)
+    asked = []
+    run = lambda args: asked.append(args) or SimpleNamespace(returncode=0, stdout="", stderr="")
+    resync_backup.copy_down("r:x", str(tmp_path), ["a"], {}, str(tmp_path / "keep"), str(tmp_path / "earlier"), run)
+    assert any(wanted in a for a in asked), asked

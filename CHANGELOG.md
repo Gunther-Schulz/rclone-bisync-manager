@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A job with `compare: size,modtime,checksum` (the example config) stood still for good** where a file had other content on the two sides under the same size and date: every resync broke off, the window said so in rclone's words, and its question found no difference. It now names the files and asks which version stays; the other one is kept.
+- **A job with `compare: size,modtime,checksum` (the example config) stood still** where a file had other content on the two sides under the same size and date: every resync broke off, the window said so in rclone's words, and its question found no difference. It now names the files and says what to do: rename each on one side, then resync. No side is offered for them.
+- **A resync could replace the remote's version of a file without a copy** where `compare`, `checksum`, `size_only` or a setting like them came from a variable of rclone's (`RCLONE_COMPARE` with `resync_mode: path2`, for one). The copies are now made by what rclone goes by. 0.4.0b7 has this fault.
+- Colour codes of rclone no longer stand in file names, and picking a side in a question that lists no names no longer raises an error.
 
 ### Added
 

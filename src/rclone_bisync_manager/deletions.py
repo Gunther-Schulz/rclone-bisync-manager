@@ -10,6 +10,8 @@ import re
 import unicodedata
 from datetime import datetime
 
+from rclone_bisync_manager.env_helpers import in_force
+
 MANY = 50           # files; from here on a run is worth a notice in a job of any size
 AT_LEAST = 3
 DEFAULT_MAX_DELETE = 50     # per cent, rclone's own
@@ -88,7 +90,7 @@ def coarse_times(remote_path, local_path, options):
     """"1s" or "1ms" where rclone's listing holds the times of the files here only as exactly as the remote keeps them, else None.
     So it is after a resync that took the remote's times. rclone then takes files that nobody touched for changed: it stops
     with "all files were changed", or a file deleted on the other side comes back. Told of it (--modify-window) it does neither."""
-    if options.get('modify_window') or os.environ.get('RCLONE_MODIFY_WINDOW') or 'modtime' not in str(options.get('compare') or 'modtime'):
+    if options.get('modify_window') or os.environ.get('RCLONE_MODIFY_WINDOW') or 'modtime' not in str(in_force(options, 'compare') or 'modtime'):
         return None
     path, found = listing_file(remote_path, local_path, options, ('.path2.lst', '.path2.lst-err')), []
     fine = False

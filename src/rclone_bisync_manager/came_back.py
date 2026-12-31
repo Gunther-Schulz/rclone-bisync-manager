@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from rclone_bisync_manager import runs
 from rclone_bisync_manager.back_folders import by_folder
 from rclone_bisync_manager.deletions import _LINE, listing_file
-from rclone_bisync_manager.env_helpers import switched_on
+from rclone_bisync_manager.env_helpers import in_force
 from rclone_bisync_manager.logging_utils import log_error
 from rclone_bisync_manager.resync_backup import BAD_BYTE, _same_name, as_listed
 from rclone_bisync_manager.resync_plan import keeps_dates
@@ -276,9 +276,9 @@ class Look:
             return False
         if compare:
             return "modtime" in compare
-        if any(switched_on(os.environ.get(f"RCLONE_{n.upper()}", "")) for n in off):
+        if any(in_force({}, n) for n in off):
             return False
-        compare = os.environ.get("RCLONE_COMPARE", "")
+        compare = str(in_force({}, "compare") or "")
         return "modtime" in compare if compare else True
 
     @staticmethod

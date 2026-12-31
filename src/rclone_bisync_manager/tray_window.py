@@ -677,7 +677,7 @@ class Window(QMainWindow):
         outer.addWidget(area, 1)
         box.addWidget(label(tray_text.breakable(question.title), bold=True, bigger=1.2))
         box.addWidget(label(tray_text.breakable(question.text)))
-        names, both = tray_text.name_lines(question.names), None
+        names, both, view = tray_text.name_lines(question.names), None, None
         radios = {}
         if question.choices:
             box.addWidget(label(question.ask, bold=True))
@@ -715,7 +715,8 @@ class Window(QMainWindow):
                 def choose(mode, those):
                     question.request["mode"] = mode
                     yes.setEnabled(True)
-                    view.setPlainText("\n".join(tray_text.name_lines(those)))
+                    if view:        # no list where the question has no names
+                        view.setPlainText("\n".join(tray_text.name_lines(those)))
                 for mode, _, those in question.choices:
                     radios[mode].toggled.connect(lambda on, m=mode, t=those: on and choose(m, t))
         outer.addLayout(row)

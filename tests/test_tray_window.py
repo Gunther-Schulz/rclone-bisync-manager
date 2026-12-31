@@ -1,3 +1,4 @@
+import sys
 """The window without a desktop (Qt's offscreen screen), and what stands behind it. tests/tray tries the real one."""
 
 import os
@@ -315,3 +316,14 @@ def test_a_drive_that_hangs_does_not_freeze_open_folder():
     from rclone_bisync_manager import system_tray
     body = inspect.getsource(system_tray).split("def open_folder(self, path):")[1].split("def quit")[0]
     assert "def work():" in body and body.index("def work():") < body.index("os.path.isdir")
+
+
+def test_a_side_can_be_picked_in_a_question_without_names(window, monkeypatch):
+    raised = []
+    monkeypatch.setattr(sys, "excepthook", lambda *a: raised.append(a[1]))     # Qt hands what a slot raises to this, and goes on
+    q = tray_text.Question("Resync job?", "text", "Resync", choices=[("path1", "one", []), ("path2", "two", [])])
+    window.ask(q, lambda: None)
+    from PySide6.QtWidgets import QRadioButton
+    for radio in window.question.findChildren(QRadioButton):
+        radio.click()
+    assert not raised and q.request["mode"] == "path2"

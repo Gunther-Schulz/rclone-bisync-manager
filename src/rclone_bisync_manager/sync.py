@@ -15,7 +15,7 @@ from rclone_bisync_manager.subprocess_executor import (
 from rclone_bisync_manager.config import crossing_filters, options_for
 from rclone_bisync_manager import came_back, locks, runs, standstill, tray_link
 from rclone_bisync_manager.exceptions import SyncError
-from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain
+from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain, plain_text
 from rclone_bisync_manager.utils import note_changed_filters, rules_file_problem
 from rclone_bisync_manager.logging_utils import log_message, log_error
 from rclone_bisync_manager.deletions import Watch, coarse_times, had_files, has_files_now, listings_folder, same_listing_name
@@ -151,7 +151,7 @@ STOP_ASKED = set()
 
 SHORT = {       # the title of a notification
     "deletions": "many files are gone", "lock": "an earlier run may still be at work", "empty": "a side is empty or away",
-    "base": "the base folder is away", "choice": "choose which version stays", "same_date": "choose which version stays", "all_changed": "every file was changed",
+    "base": "the base folder is away", "choice": "choose which version stays", "same_date": "rename the files that differ", "all_changed": "every file was changed",
     "record": "needs a resync", "full": "a disk is full", "no_remote": "its cloud is not set up", "login": "the login is refused",
     "password": "rclone's config is encrypted", "network": "the other side cannot be reached", "server": "the other side has a problem",
 }
@@ -210,8 +210,7 @@ def without_window(key, reason):
     """The way in a terminal, for the log only: a notification must not hand out a command that lifts a limit."""
     job = shlex.quote(key)
     if kind_of(reason) == "same_date":
-        log_message(f"Without the window: set `resync_mode: path2` (this computer wins) or `path1` (the remote wins) in the resync_options of {key}, "
-                    f"then `rclone-bisync-manager sync {job} --resync`.")
+        log_message(f"Without the window: rename each of those files on one of the two sides, then `rclone-bisync-manager sync {job} --resync`.")
     elif kind_of(reason) == "deletions":
         log_message(f"Without the window: put the files back; or `rclone-bisync-manager sync {job} --resync` copies them back; or "
                     f"`rclone-bisync-manager sync {job} --force-bisync` deletes them on the other side too, WITHOUT any limit.")
@@ -219,15 +218,19 @@ def without_window(key, reason):
         log_message(f"Without the window: `rclone-bisync-manager sync {job} --resync`.")
 
 
+BY_RENAMING = ("Rename each of them on one of the two sides, then resync: both versions are on both sides then, and you keep the one you "
+               "want. The log of rclone names them all.")
+
+
 def explain(output):
     """What is the matter and what to do, for the aborts rclone reports with a misleading exit code
     (its "1" means a wrong option as well as these). None where rclone's words say nothing known."""
-    text = output or ""
+    text = plain_text(output or "")
     if "Checksum not equal in listing" in text:
-        names = sorted(set(re.findall(r"Checksum not equal in listing\..*? - (.+?)(?:\x1b\[[0-9;]*m)?$", text, re.M)))
+        names = sorted(set(re.findall(r"Checksum not equal in listing\..*? - (.+)$", text, re.M)))
         return (f"{_n(names) if names else 'Files'} {'differs' if len(names) == 1 else 'differ'} between the two sides {SAME_DATE}"
                 f"{f' ({_some(names)})' if names else ''}, so rclone cannot tell which version is newer, and stops at every try. "
-                f"Those files were left as they are. Choose in the window which version stays.")
+                f"Those files were left as they are. {BY_RENAMING}")
     if "too many deletes" in text:
         found = re.search(r"too many deletes \(([^)]*)\)", text)
         side = re.search(r"too many deletes .*? on Path([12])", text)
@@ -956,6 +959,8 @@ def resync(key, remote_path, local_path, context):
         reason=_resync_reason_of(said, first, context.dry_run),
     )
     log_message(f"Resync status for {local_path}: {sync_result}")
+    if sync_result != "COMPLETED" and not context.dry_run:
+        _note_other_side(context.state_store or get_sync_state_store(), local_path, remote_path)
 
     if not context.dry_run:
         drop_unneeded(hidden, local_path, local_backup)
@@ -964,6 +969,14 @@ def resync(key, remote_path, local_path, context):
         report_resync(key, local_path, context, sync_result, copies, stamp,
                       _resync_reason_of(said, first), first)
     return sync_result, result.returncode
+
+
+def _note_other_side(store, local_path, remote_path):
+    """With which other side a resync failed: after a change of the job's folders what it said is void."""
+    error = store.sync_errors.get(local_path)
+    if error:
+        error["remote"] = remote_path
+        store._save_sync_errors()
 
 
 def look_what_is_missing(key, remote_path, local_path, context, seen):
@@ -1277,6 +1290,10 @@ def _run_rclone(rclone_args, context):
         raise SyncError("rclone was stopped because the daemon is shutting down")
     if result.returncode not in (0, 9) and getattr(context, "job_key", None) in STOP_ASKED:
         raise SyncError(STOPPED)
+    # rclone colours names in what it says: taken out here, for all that read names or reasons from it.
+    for stream in ("stdout", "stderr"):
+        if isinstance(getattr(result, stream, None), str):
+            setattr(result, stream, plain_text(getattr(result, stream)))
     said = (getattr(result, "stderr", None) or "").strip().splitlines()
     if result.returncode not in (0, 9) and said:
         # Without this only the exit code is told, and its reason is lost where no log file exists.

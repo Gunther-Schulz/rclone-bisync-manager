@@ -79,3 +79,20 @@ def test_other_content_under_the_same_size_and_date_is_said_with_the_way_out():
     said = sync.explain("2026/12/31 01:33:22 ERROR : -          Checksum not equal in listing. Path1: 5b, Path2: d5 - sub/same two\n"
                         "2026/12/31 01:33:22 ERROR : Bisync critical error: path1 and path2 are out of sync, run --resync to recover\n")
     assert kind_of(said) == "same_date" and "(sub/same two)" in said and "1 file differs" in said
+
+
+def test_a_coloured_name_is_told_without_its_colour_and_no_side_is_offered():
+    said = sync.explain("ERROR : -  Checksum not equal in listing. Path1: 5b, Path2: d5 - \x1b[36msame one\x1b[0m\n")
+    assert "(same one)" in said and "\x1b" not in said and "Choose" not in said and "Rename" in said
+
+
+def test_where_files_differ_under_one_size_and_date_the_question_offers_no_side():
+    from rclone_bisync_manager import tray_text
+    plan = {"to_local": [], "to_local_count": 0, "to_remote": [], "to_remote_count": 0, "differ_count": 1, "no_date": None, "mode": "newer", "by": "newer",
+            "differ": [{"name": "plain one", "local": [1, "2026-01-01T10:00:00Z"], "remote": [2, "2026-01-02T10:00:00Z"], "loses_by": "local"}]}
+    p = {"local": "/l", "remote": "r:x", "backup": "/b", "plan": plan, "kind": "same_date", "reason": "broken", "resync_mode": "newer",
+         "said": "1 file differs ... (same one). Rename it."}
+    q = tray_text.resync_question("job", p)
+    assert not q.choices and "Rename it." in q.text and "plain one" in "\n".join(tray_text.name_lines(q.names))
+    q = tray_text.resync_question("job", {**p, "plan": None, "plan_problem": "the remote is away"})
+    assert not q.choices and "the remote is away" in q.text

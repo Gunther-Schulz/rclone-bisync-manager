@@ -17,6 +17,7 @@ import unicodedata
 from collections import Counter
 
 from rclone_bisync_manager.config import is_filter
+from rclone_bisync_manager.env_helpers import in_force
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import cause, first_error
 
@@ -191,7 +192,7 @@ def copy_down(remote_path, local_path, names, options, folder, earlier, run):
     kept = _for_copy(without_filters(options))
     # A name in an old encoding comes out of the listing with a mark in place of the odd byte. rclone finds
     # no file of that name and says nothing, so such files are asked for by pattern.
-    if 'download_hash' in options or 'ignore_times' in options:
+    if in_force(options, 'download_hash') or in_force(options, 'ignore_times'):
         # Such a resync replaces files that neither size, date nor a checksum of the remote tells apart. So they are
         # compared by their content, as the resync does, and all that is not proven equal is kept.
         equal = _equal(remote_path, local_path, [n for n in names if BAD_BYTE not in n], kept, run)
@@ -236,10 +237,14 @@ def _copy(flag, lines, remote_path, local_path, options, kept, folder, earlier, 
         args = ['rclone', 'copy', remote_path, folder, flag, f.name, '--no-update-dir-modtime',
                 '--backup-dir', earlier] + option_args(kept)
         args += ['--compare-dest', local_path] if local_path else ['--ignore-times']
+        # A variable that makes this copy leave out more than the resync does is switched off for it: one copy too many
+        # costs nothing, settle drops it.
+        args += [f"--{name.replace('_', '-')}=false" for name in ('size_only', 'ignore_size', 'ignore_existing', 'update')
+                 if name not in kept and in_force({}, name)]
         # Equal size and time count as equal here. Where the job compares checksums, a resync also
         # replaces files that differ in nothing else.
-        compare = str(options.get('compare') or '')
-        by_checksum = local_path and ('checksum' in compare or 'checksum' in options)
+        compare = str(in_force(options, 'compare') or '')
+        by_checksum = local_path and ('checksum' in compare or in_force(options, 'checksum'))
         for extra in ([], ['--checksum']) if by_checksum else ([],):
             result = run(args + extra)
             if result.returncode not in OK_CODES:

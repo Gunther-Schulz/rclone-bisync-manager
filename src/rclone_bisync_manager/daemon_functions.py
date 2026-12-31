@@ -708,15 +708,19 @@ def preview_job(key, resync=False):
     ctx = build_sync_context(key, _daemon_config)
     local = os.path.join(ctx.local_base_path, ctx.job.local)
     options = options_for('resync', ctx, ctx.job)
+    there = f"{ctx.job.rclone_remote}:{ctx.job.remote}"
+    said = _recorded(key) or {}
+    if said.get("remote") not in (None, there):     # the job's folders were changed since: that run was about others
+        said = {}
     answer = {
-        "local": local, "remote": f"{ctx.job.rclone_remote}:{ctx.job.remote}",
+        "local": local, "remote": there,
         "mounted_at": mounted_at(local), "missing_drive": missing_drive(local),
         "resync_mode": options.get("resync_mode") or RESYNC_DEFAULT_MODE,
         "reason": owed_reason(job_state), "chosen": get_sync_state_store().sync_state.chosen(
             key, f"{ctx.job.rclone_remote}:{ctx.job.remote}", local),
         "state": "new" if job_state["last_good"] is None else "well" if job_state["sync_status"] == "COMPLETED"
                  and job_state["resync_status"] == "COMPLETED" else "trouble",
-        "kind": kind_of((_recorded(key) or {}).get("message")), "said": (_recorded(key) or {}).get("message"), "conf": options.get("config"),
+        "kind": kind_of(said.get("message")), "said": said.get("message"), "conf": options.get("config"),
         "backup": (options.get("backup_dir2") if options.get("backup_dir1") else None) or backup_folder(key, local, ctx),
     }
     empty, found = None, f"{key} is syncing at the moment"

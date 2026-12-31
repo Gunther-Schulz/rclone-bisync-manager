@@ -54,6 +54,11 @@ _STAMP = re.compile(r"^(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)? )?(?:(?:ERROR
 _COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
+def plain_text(output):
+    """rclone's words without its colour codes."""
+    return _COLOR.sub("", output)
+
+
 def _errors(output):
     lines = [_COLOR.sub("", line).strip() for line in (output or "").splitlines()]
     return [line for line in lines if re.search(r"(?:ERROR|CRITICAL)\s*: |: Failed to |^Failed to ", line)]
