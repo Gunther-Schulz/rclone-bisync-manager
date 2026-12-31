@@ -2256,6 +2256,41 @@ for _how in ("run", "daemon"):
     CASES[f"marker-silent-server-stop-{_how}"] = lambda w, h=_how: marker_silent_server(w, h)
 
 
+def under_run_media(w):
+    """The job's folder lies on a stick that a desktop mounted: /run is a mount of its own, as on most systems."""
+    base = "/run/media/me"
+    w.base = w.cfg["local_base_path"] = base
+    w.local = f"{base}/STICK/photos"; w.job["local"] = "STICK/photos"
+    os.makedirs(w.local)
+
+
+@case
+def drive_run_media_marker(w):
+    """State lost and the stick taken out: no command makes a folder or the file on the system disk."""
+    under_run_media(w); marker(w); w.seed()
+    shutil.rmtree(w.env["XDG_CACHE_HOME"]); shutil.rmtree(w.env["XDG_STATE_HOME"], ignore_errors=True)
+    shutil.move(f"{w.base}/STICK", f"{ROOT}/stick"); w.daemon(); w.ask(); title, text, _ = card(w); print(title, "|", text)
+    w.expect("No drive is mounted at /run/media/me/STICK" in text and "mkdir" not in text and "touch" not in text, "no command for here"); w.stop()
+
+
+@case
+def drive_run_media_resync(w):
+    """The stick is taken out and a resync is asked for: refused, in the window and by hand, and nothing is written."""
+    under_run_media(w); w.seed(); w.daemon(); w.ask(); shutil.move(f"{w.base}/STICK", f"{ROOT}/stick")
+    said = tray(w, "request_run('job', resync=True)"); w.idle()
+    w.expect(said["status"] != "success" and "No drive is mounted" in said.get("message", ""), "refused")
+    w.stop(); w.sync("--resync")
+    w.expect(not os.path.exists(w.local), "nothing is written on the system disk")
+
+
+@case
+def drive_run_media_plain_folder(w):
+    """A folder there that holds files and is no drive: a resync can be asked for."""
+    under_run_media(w); w.seed(); w.daemon(); w.ask()
+    w.expect(tray(w, "request_run('job', resync=True)")["status"] == "success", "taken"); w.idle()
+    w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "and done"); w.stop()
+
+
 for _side in ("here", "there"):
     for _how in ("empty", "gone"):
         CASES[f"marker-drive-away-{_side}-{_how}"] = lambda w, s=_side, h=_how: marker_drive_away(w, s, h)
