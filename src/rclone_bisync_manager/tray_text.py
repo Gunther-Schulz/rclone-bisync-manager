@@ -57,7 +57,6 @@ class Job:
     missed: str = ""
     dry: bool = False           # dry_run: nothing is really synced
     commands: str = ""          # for a terminal, to copy as they are
-    commands: str = ""          # for a terminal, to copy as they are
 
 
 def shorten(name, most=40):

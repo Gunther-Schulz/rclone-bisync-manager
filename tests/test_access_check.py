@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rclone_bisync_manager import resync_plan, sync, tray_text
+from rclone_bisync_manager import preview, resync_plan, sync, tray_text
 from rclone_bisync_manager import status_protocol as sp
 from rclone_bisync_manager.reasons import kind_of
 from rclone_bisync_manager.subprocess_executor import check_access_marker
@@ -327,3 +327,63 @@ def test_the_look_before_a_resync_switches_the_variable_off():
 
     resync_plan.make("r:data", "/b/x", {}, ["a"], ["b"], run, "newer")
     assert "--check-access=false" in ran[0]
+
+
+def mounted(monkeypatch, *points, holds=()):
+    """A computer where just these folders are mount points, and these hold files."""
+    monkeypatch.setattr(preview.os.path, "ismount", lambda folder: folder in ("/", *points))
+    monkeypatch.setattr(preview, "_holds_something", lambda folder: folder in holds)
+
+
+@pytest.mark.parametrize("points, path, drive", [
+    (("/run",), "/run/media/me/STICK/photos", "/run/media/me/STICK"),                    # /run is a mount on most systems
+    (("/run", "/run/media/me"), "/run/media/me/STICK", "/run/media/me/STICK"),
+    (("/run", "/run/media/me/STICK"), "/run/media/me/STICK/photos", None),
+    (("/media",), "/media/STICK/photos", "/media/STICK"),
+    (("/media", "/media/STICK"), "/media/STICK/photos", None)])
+def test_a_mount_above_the_drives_place_says_nothing_about_the_drive(monkeypatch, points, path, drive):
+    mounted(monkeypatch, *points)
+    assert preview.missing_drive(path, "/nonexistent") == drive
+
+
+def test_a_folder_with_files_there_is_no_drive(monkeypatch):
+    mounted(monkeypatch, "/run", holds=("/run/media/me/plain",))
+    assert preview.missing_drive("/run/media/me/plain/photos", "/nonexistent") is None
+    mounted(monkeypatch, holds=("/media/plain",))            # no mount in between: as it always was
+    assert preview.missing_drive("/media/plain/photos", "/nonexistent") == "/media/plain"
+
+
+def test_a_drive_in_fstab_below_a_mounted_one_is_missed(monkeypatch, tmp_path):
+    (tmp_path / "fstab").write_text("UUID=1 /mnt/data/usb ext4 noauto 0 0\n")
+    mounted(monkeypatch, "/mnt/data")
+    assert preview.missing_drive("/mnt/data/usb/photos", str(tmp_path / "fstab")) == "/mnt/data/usb"
+
+
+def test_the_card_names_the_variable_where_the_config_asks_for_nothing(monkeypatch):
+    looks(monkeypatch, None, "no_file")
+    monkeypatch.setenv("RCLONE_CHECK_ACCESS", "true")
+    ctx = context()
+    ctx.job.rclone_options = {}
+    message = str(refused(ctx))
+    assert "The variable RCLONE_CHECK_ACCESS asks" in message and "config" not in message
+
+
+def test_only_options_of_a_storage_are_named(monkeypatch):
+    looks(monkeypatch, None, "no_file")
+    ctx = context()
+    ctx.job.rclone_options = {"check_access": None, "http_proxy": "x", "cache_dir": "/c", "kdrive_drive_id": "1"}
+    message = str(refused(ctx))
+    assert "(kdrive_drive_id)" in message
+
+
+@pytest.mark.parametrize("due, dropped", [("COMPLETED", True), ("FAILED", False)])
+def test_a_resync_that_was_only_asked_for_is_said_to_be_dropped(monkeypatch, due, dropped):
+    def stop(*a, **k):
+        raise sync.SyncError(sync.STOPPED)
+    monkeypatch.setattr(sync, "run_rclone_command", stop)
+    ctx = context(had=True)
+    ctx.force_resync = True
+    ctx.state_store.sync_state.resync_status["x"] = due
+    with pytest.raises(sync.SyncError) as e:
+        sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", ctx)
+    assert ("is dropped" in str(e.value)) is dropped and kind_of(str(e.value)) == "stopped"

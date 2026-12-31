@@ -1,8 +1,10 @@
 import logging
 import copy
+import json
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 import traceback
 from datetime import datetime
@@ -12,7 +14,7 @@ from rclone_bisync_manager.subprocess_executor import (
     rclone_problem,
     verify_required_tools,
 )
-from rclone_bisync_manager.config import crossing_filters, filter_variables, is_filter, options_for
+from rclone_bisync_manager.config import crossing_filters, filter_variables, options_for
 from rclone_bisync_manager import came_back, locks, runs, standstill, tray_link
 from rclone_bisync_manager.env_helpers import in_force, rclone_env
 from rclone_bisync_manager.exceptions import SyncError
@@ -434,9 +436,19 @@ def check_marker(key, local_path, remote_path, name, context):
     args = option_args({k: v for k, v in without_filters(options).items() if k not in NOT_FOR_COPY})
     hiding = filter_variables()
     env = {k: v for k, v in rclone_env().items() if k not in hiding}
+
+    def look(command):
+        try:
+            return run_rclone_command(command, context, env)
+        except SyncError as e:
+            due = read_status(key, context=context).get("resync_status") in RESYNC_PENDING_STATES
+            if STOPPED in str(e) and context.force_resync and not due:
+                raise SyncError(f"{STOPPED} The resync you asked for is dropped: ask for it again if you still want it.")
+            raise
+
     lacking = []
     for side, path in (("local", local_path), ("remote", remote_path)):
-        state, said = check_access_marker(path, name, args, lambda command: run_rclone_command(command, context, env))
+        state, said = check_access_marker(path, name, args, look)
         if state is None:
             continue
         if state == "unreadable":
@@ -448,7 +460,8 @@ def check_marker(key, local_path, remote_path, name, context):
     if not lacking:
         return
     config = options.get("config") or os.environ.get("RCLONE_CONFIG")
-    message, commands = marker_message(key, lacking, local_path, remote_path, name, config, options, context)
+    in_config = any(o.get("check_access", False) is not False for o in (options, options_for('resync', context, context.job)))
+    message, commands = marker_message(key, lacking, local_path, remote_path, name, config, options, context, in_config)
     log_error(message + ("\nIn a terminal:\n" + commands if commands else ""))
     tell_once(key, f"Sync of {key}: failed", message + ("\nThe window and the log have the commands." if commands else ""))
     error = SyncError(message)
@@ -474,15 +487,18 @@ def shell_word(text):
     return "'" + re.sub(r"['\\]", lambda m: "'\\" + m[0] + "'", text) + "'"
 
 
-# What rclone's options begin with that belong to one kind of storage; some of them say where on it the files are.
-STORAGE_OPTIONS = tuple(f"{kind}_" for kind in (
-    "alias azureblob azurefiles b2 box cache chunker combine compress crypt drive dropbox fichier filefabric filelu ftp gcs gofile "
-    "gphotos hdfs hidrive http imagekit internetarchive jottacloud koofr linkbox mailru mega netstorage onedrive opendrive oos pcloud "
-    "pikpak pixeldrain premiumizeme protondrive putio qingstor quatrix s3 seafile sftp sharefile sia smb storj sugarsync swift "
-    "ulozto union uptobox webdav yandex zoho cloudinary iclouddrive").split())
+def storage_options():
+    """The names of rclone's options that belong to one kind of storage, as rclone itself lists them; some of them
+    say where on it the files are. Empty if rclone cannot be asked."""
+    try:
+        said = subprocess.run(["rclone", "config", "providers"], capture_output=True, text=True, timeout=30, env=rclone_env())
+        return {f"{kind['Prefix']}_{option['Name']}" for kind in json.loads(said.stdout) if kind["Prefix"] != "local"
+                for option in kind["Options"]}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return set()
 
 
-def marker_message(key, lacking, local_path, remote_path, name, config, options, context):
+def marker_message(key, lacking, local_path, remote_path, name, config, options, context, in_config=True):
     """What is missing where, and the commands that make it: (message, commands)."""
     from rclone_bisync_manager.preview import missing_drive
 
@@ -516,15 +532,16 @@ def marker_message(key, lacking, local_path, remote_path, name, config, options,
     then = ("This job has synced before: if the file was there then, find out why it is gone before you put it back."
             if synced else
             "If both folders are the right ones, make what is missing and press Try again. Without this check: take "
-            "check_access out of the config file.")
-    moving = sorted(k for k in options if k.startswith(STORAGE_OPTIONS) and not is_filter(k))
-    if remote_command and moving and not in_the_way:
+            + ("check_access out of the config file." if in_config else
+               "RCLONE_CHECK_ACCESS out of the environment this program is started in, and start it again."))
+    moving = sorted(set(options) & storage_options()) if remote_command else []
+    if moving and not in_the_way:
         then += (f"\nThe job has rclone options for its kind of storage ({', '.join(moving)}), which the command for "
                  f"{remote_path} leaves out. Where one of them says where the files are, add it to the command, or make "
                  f"the file in the cloud's own web page.")
     message = " ".join([f"Access check failed for {key}.", *first, *said]) + (
-        f" The config asks for that file in both folders before each run (check_access), so that a drive that is away "
-        f"is noticed. Nothing was changed.\n{then}")
+        f" {'The config' if in_config else 'The variable RCLONE_CHECK_ACCESS'} asks for that file in both folders before each "
+        f"run{' (check_access)' if in_config else ''}, so that a drive that is away is noticed. Nothing was changed.\n{then}")
     return message, "" if in_the_way else "\n".join(commands)
 
 
