@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0b9] - Beta (2026-12-31)
+
 ### Fixed
 
 - **With `check_access`, a server or drive that was away was reported as "the check file is missing"**, with the advice to take the check out, and the job was not tried again before its next planned time. It is now told as without the check: the other side cannot be reached (and tried again after 5, 15 and 60 minutes), the login is refused, or the folder is empty or away.
@@ -293,7 +295,8 @@ First beta release. Suitable for production use with backups; please report bugs
 
 - **0.2.0a1** and prior: Alpha releases; initial daemon, tray, scheduler, and rclone bisync integration.
 
-[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b8...HEAD
+[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b9...HEAD
+[0.4.0b9]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b8...v0.4.0b9
 [0.4.0b8]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b7...v0.4.0b8
 [0.4.0b7]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b6...v0.4.0b7
 [0.4.0b6]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b5...v0.4.0b6
