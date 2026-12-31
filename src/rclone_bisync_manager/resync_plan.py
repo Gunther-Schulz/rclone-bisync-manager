@@ -17,8 +17,9 @@ WINNERS = ("newer", "older", "larger", "smaller", "path1", "path2")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _TO = re.compile(r"- Path[12]\s+Resync is copying files to\s+- Path([12])\s*$")
 _COPY = re.compile(r"(?:NOTICE|INFO)\s*: (.*): Skipped copy as --dry-run is set")
-# How much rclone says is set here, so that its answer can be read; and nothing is to be sent anywhere.
-_NOT_HERE = {"dry_run", "force", "workdir", "log_level", "quiet", "verbose", "use_json_log", "resync", "resync_mode", "color",
+# How much rclone says is set here, so that its answer can be read; and nothing is to be sent anywhere. Without check_access:
+# where the file of it is missing, rclone would name no file at all.
+_NOT_HERE = {"check_access", "dry_run", "force", "workdir", "log_level", "quiet", "verbose", "use_json_log", "resync", "resync_mode", "color",
              "stats", "progress", "interactive", "syslog", "syslog_facility", "log_systemd", "log_format", "log_file", "stats_one_line", "backup_dir1", "backup_dir2"}
 
 
