@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0b8] - Beta (2026-12-31)
+
 **Known, not repaired in this version:** on a remote served by rclone itself over SFTP (`rclone serve sftp`), a file with a tab or a line break in its name that was changed on both sides loses the remote's version, without a copy; if both versions have the same size, nothing says so. An ordinary sync does it as well as a resync, and 0.4.0b7 does the same. The cause lies in rclone; with OpenSSH's SFTP server every version was kept. Rename such files.
 
 ### Fixed
@@ -276,7 +278,8 @@ First beta release. Suitable for production use with backups; please report bugs
 
 - **0.2.0a1** and prior: Alpha releases; initial daemon, tray, scheduler, and rclone bisync integration.
 
-[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b7...HEAD
+[Unreleased]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b8...HEAD
+[0.4.0b8]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b7...v0.4.0b8
 [0.4.0b7]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b6...v0.4.0b7
 [0.4.0b6]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b5...v0.4.0b6
 [0.4.0b5]: https://github.com/Gunther-Schulz/rclone-bisync-manager/compare/v0.4.0b4...v0.4.0b5
