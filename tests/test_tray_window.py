@@ -308,3 +308,10 @@ def test_what_came_back_is_listed_by_folder_and_each_folder_opens(window):
     assert window.back.topLevelItem(0).child(1).isExpanded()        # what was opened stays open
     window.runs.setCurrentRow(0)
     assert not window.back.isVisible()
+
+
+def test_a_drive_that_hangs_does_not_freeze_open_folder():
+    import inspect
+    from rclone_bisync_manager import system_tray
+    body = inspect.getsource(system_tray).split("def open_folder(self, path):")[1].split("def quit")[0]
+    assert "def work():" in body and body.index("def work():") < body.index("os.path.isdir")

@@ -650,9 +650,11 @@ def run(args):
 
         def open_folder(self, path):
             """Only a folder: what has taken its place under that name is not opened, which for a file could start it."""
-            if not os.path.isdir(path):
-                return self.say(f"There is no folder {path} now.")
-            self.open(path)
+            def work():     # also the look: a drive that hangs must not freeze the window
+                problem = open_path(path) if os.path.isdir(path) else f"There is no folder {path} now."
+                if problem:
+                    self.say(problem)
+            self.background(work)
 
         def quit(self):
             self.notes.close()
