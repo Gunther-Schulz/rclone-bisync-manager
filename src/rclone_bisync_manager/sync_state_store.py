@@ -222,13 +222,14 @@ class SyncStateStore:
         else:
             self.sync_errors = {}
 
-    def update_sync_error(self, local_path, sync_type, error_code, message):
+    def update_sync_error(self, local_path, sync_type, error_code, message, commands=None):
         self.sync_errors[local_path] = {
             "sync_type": sync_type,
             "error_code": error_code,
             "message": message,
             "remote": self.remotes.get(local_path),
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now().isoformat(),
+            **({"commands": commands} if commands else {}),     # for the window to show and copy
         }
         self._save_sync_errors()
 

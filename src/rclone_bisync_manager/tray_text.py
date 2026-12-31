@@ -56,6 +56,8 @@ class Job:
     deleted: int = 0            # by a run of the last day
     missed: str = ""
     dry: bool = False           # dry_run: nothing is really synced
+    commands: str = ""          # for a terminal, to copy as they are
+    commands: str = ""          # for a terminal, to copy as they are
 
 
 def shorten(name, most=40):
@@ -283,7 +285,10 @@ def _at_rest(key, job, status, now):
                 view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
                 view.actions = [("resync", "Show the files and choose…")]
             if kind == "marker":
-                view.text = re.sub(r"^Access check failed for .*?\. (?=The folder |There is |\S)", "", view.text, count=1)
+                view.text = view.text.removeprefix(f"Access check failed for {key}. ")
+                view.commands = error.get("commands", "")
+                if view.commands:
+                    view.text += f"\nIn a terminal:\n{view.commands}"
             if kind == "lock":
                 _lock_card(view, error.get("lock") or {}, pause, now)
             if kind == "deletions":

@@ -14,6 +14,8 @@ from rclone_bisync_manager.subprocess_executor import check_access_marker
 from rclone_bisync_manager.sync import resolve_access_check
 from rclone_bisync_manager.sync_state_store import SyncState
 
+TELL_ONCE = sync.tell_once
+
 
 class FakeJob:
     def __init__(self, rclone_options=None, bisync_options=None, resync_options=None):
@@ -77,9 +79,8 @@ def test_custom_marker_filename_is_honored(marker_name):
     assert filename == "MY_MARKER"
 
 
-def lsf(monkeypatch, returncode, stdout="", stderr=""):
-    monkeypatch.setattr("rclone_bisync_manager.subprocess_executor.subprocess.run",
-                        lambda *a, **k: SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr))
+def lsf(returncode, stdout="", stderr=""):
+    return lambda command: SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
 @pytest.mark.parametrize("returncode, stdout, state", [
@@ -90,14 +91,13 @@ def lsf(monkeypatch, returncode, stdout="", stderr=""):
     (0, "", "empty"),
     (3, "", "no_folder"),
     (1, "", "unreadable")])
-def test_what_the_look_finds(monkeypatch, returncode, stdout, state):
-    lsf(monkeypatch, returncode, stdout)
-    assert check_access_marker("remote:data", "RCLONE_TEST")[0] == state
+def test_what_the_look_finds(returncode, stdout, state):
+    assert check_access_marker("remote:data", "RCLONE_TEST", [], lsf(returncode, stdout))[0] == state
 
 
-def test_rclones_words_come_with_an_unreadable_side(monkeypatch):
-    lsf(monkeypatch, 1, stderr="dial tcp: connection refused\n")
-    assert check_access_marker("remote:gone", "RCLONE_TEST") == ("unreadable", "dial tcp: connection refused")
+def test_rclones_words_come_with_an_unreadable_side():
+    run = lsf(1, stderr="dial tcp: connection refused\n")
+    assert check_access_marker("remote:gone", "RCLONE_TEST", [], run) == ("unreadable", "dial tcp: connection refused")
 
 
 def context(remote="data", had=False, config=None):
@@ -109,48 +109,66 @@ def context(remote="data", had=False, config=None):
     return SimpleNamespace(job=SimpleNamespace(local="x", rclone_remote="r", remote=remote, rclone_options=options,
                                                bisync_options={}, resync_options={}),
                            rclone_options={}, bisync_options={}, resync_options={}, exclusion_rules_file=None,
-                           force_resync=False, state_store=SimpleNamespace(sync_state=state))
+                           force_resync=False, dry_run=False, recorder=None,
+                           state_store=SimpleNamespace(sync_state=state, save=lambda: None))
 
 
-def looks(monkeypatch, here, there, must_have=False):
-    monkeypatch.setattr(sync, "check_access_marker", lambda path, *a: (there if ":" in path else here, ""))
+def looks(monkeypatch, here, there, must_have=False, said=""):
+    monkeypatch.setattr(sync, "check_access_marker", lambda path, *a: (there, said) if path.startswith("r:") else (here, said))
     monkeypatch.setattr(sync, "_must_have_files", lambda *a: must_have)
+    monkeypatch.setattr(sync, "tell_once", lambda *a: None)
     monkeypatch.delenv("RCLONE_CONFIG", raising=False)
 
 
-def test_a_side_that_cannot_be_looked_at_is_left_to_the_run(monkeypatch):
-    for here, there in (("no_file", "unreadable"), (None, "unreadable"), ("unreadable", None)):
-        looks(monkeypatch, here, there)
-        sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", context())
+AWAY_WORDS = "2026/12/31 10:00:00 CRITICAL: Failed to lsf: dial tcp 127.0.0.1:1: connect: connection refused"
 
 
-def test_an_unreadable_side_stops_a_job_that_has_the_check_for_one_kind_of_run_only(monkeypatch):
-    looks(monkeypatch, "no_file", "unreadable")
-    ctx = context()
-    ctx.job.rclone_options, ctx.job.resync_options = {}, {"check_access": None}     # no bisync would be checked
+def stopped(ctx, local="/b/x", remote="r:data"):
     with pytest.raises(sync.SyncError) as e:
-        sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", ctx)
-    assert "could not be looked at" in str(e.value)
+        sync.check_marker("x", local, remote, "RCLONE_TEST", ctx)
+    return e.value
+
+
+@pytest.mark.parametrize("here, there", [("no_file", "unreadable"), (None, "unreadable"), ("unreadable", None),
+                                         ("no_folder", "unreadable")])
+def test_a_side_that_is_away_stops_the_look_and_is_told_as_away(monkeypatch, here, there):
+    """No rclone run follows, with or without --check-access, and nothing is made for a folder that is not there."""
+    looks(monkeypatch, here, there, said=AWAY_WORDS)
+    ctx = context()
+    message = str(stopped(ctx))
+    assert kind_of(message) == "network" and "check_access" not in message
+    assert ctx.at_resync      # the first sync was due: it stays due, and is tried again like one rclone gave up
+    assert ctx.state_store.sync_state.resync_status["x"] == "FAILED"
+
+
+def test_an_away_side_of_a_job_in_use_owes_nothing(monkeypatch):
+    looks(monkeypatch, None, "unreadable", said=AWAY_WORDS)
+    ctx = context(had=True)
+    ctx.state_store.sync_state.resync_status["x"] = "COMPLETED"
+    stopped(ctx)
+    assert ctx.state_store.sync_state.resync_status["x"] == "COMPLETED" and not getattr(ctx, "at_resync", False)
+    ctx.force_resync = True       # a resync that was asked for is not forgotten
+    stopped(ctx)
+    assert ctx.state_store.sync_state.resync_status["x"] == "FAILED" and ctx.at_resync
 
 
 @pytest.mark.parametrize("state", ["empty", "no_folder"])
-def test_an_empty_side_of_a_job_that_had_files_is_left_to_the_run(monkeypatch, state):
+def test_an_empty_side_of_a_job_that_had_files_stops_the_look(monkeypatch, state):
     looks(monkeypatch, state, None, must_have=True)
-    sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", context())
+    message = str(stopped(context()))
+    assert kind_of(message) == "empty" and "/b/x is empty or missing" in message
     looks(monkeypatch, state, None, must_have=False)        # a new job: nothing is made before the file is there
-    with pytest.raises(sync.SyncError):
-        sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", context())
+    assert kind_of(str(stopped(context()))) == "marker"
 
 
 def refused(ctx, local="/b/x", remote="r:data"):
-    with pytest.raises(sync.SyncError) as e:
-        sync.check_marker("x", local, remote, "RCLONE_TEST", ctx)
-    assert kind_of(str(e.value)) == "marker"
-    return str(e.value)
+    error = stopped(ctx, local, remote)
+    assert kind_of(str(error)) == "marker"
+    return error
 
 
-def commands(message):
-    return message.split(sync.IN_A_TERMINAL)[1].split("\n")
+def commands(error):
+    return error.commands.split("\n") if error.commands else []
 
 
 def test_the_commands_are_for_the_side_that_lacks_the_file(monkeypatch):
@@ -162,16 +180,41 @@ def test_the_commands_are_for_the_side_that_lacks_the_file(monkeypatch):
     assert commands(refused(context(config="/c d/r.conf"), remote="r:")) == ["rclone touch --config '/c d/r.conf' r:RCLONE_TEST"]
 
 
+@pytest.mark.parametrize("state", ["empty", "no_folder"])
+def test_a_folder_that_is_empty_or_gone_is_asked_about_first(monkeypatch, state):
+    """With the state lost, this is how a drive that is away looks."""
+    looks(monkeypatch, state, None)
+    message = str(refused(context()))
+    assert message.startswith("Access check failed for x. Does a drive or share belong at /b/x that is not mounted now?")
+
+
+def test_nothing_is_made_where_a_drive_is_not_mounted(monkeypatch):
+    looks(monkeypatch, "no_folder", "no_file")
+    monkeypatch.setattr("rclone_bisync_manager.preview.missing_drive", lambda path: "/media/usb")
+    error = refused(context())
+    assert str(error).startswith("Access check failed for x. No drive is mounted at /media/usb")
+    assert commands(error) == ["rclone touch r:data/RCLONE_TEST"]
+
+
+def test_options_that_say_where_on_the_storage_are_named(monkeypatch):
+    looks(monkeypatch, None, "no_file")
+    ctx = context()
+    ctx.job.rclone_options = {"check_access": None, "drive_shared_with_me": None, "drive_root_folder_id": "secret-id"}
+    message = str(refused(ctx))
+    assert "drive_root_folder_id, drive_shared_with_me" in message and "secret-id" not in message
+    assert "for its kind of storage" not in str(refused(context()))
+
+
 def test_a_job_that_has_synced_is_told_to_find_out_first(monkeypatch):
     looks(monkeypatch, None, "no_file")
-    assert "find out why it is gone" in refused(context(had=True))
-    assert "find out why it is gone" not in refused(context())
+    assert "find out why it is gone" in str(refused(context(had=True)))
+    assert "find out why it is gone" not in str(refused(context()))
 
 
 def test_a_folder_of_that_name_gets_no_command(monkeypatch):
     looks(monkeypatch, "a_folder", None)
-    message = refused(context())
-    assert "is a folder" in message and sync.IN_A_TERMINAL not in message
+    error = refused(context())
+    assert "is a folder" in str(error) and not error.commands
 
 
 NASTY = ["plain/RCLONE_TEST", "a b/Ärger's Plan", 'quo"te $HOME `x` !', "back\\slash \\\\ two", "end\\", "'", "~x;&|*?()"]
@@ -188,31 +231,76 @@ def test_a_quoted_word_is_read_as_it_is(shell):
 
 def test_the_notification_leaves_the_commands_to_the_window(monkeypatch):
     told = []
+    looks(monkeypatch, None, "no_file")
+    monkeypatch.setattr(sync, "tell_once", TELL_ONCE)
     monkeypatch.setattr(sync, "notify_user", lambda title, body, key: told.append((title, body)))
     monkeypatch.setattr(sync, "_shutting_down", lambda: False)
-    looks(monkeypatch, None, "no_file")
     sync.TOLD.pop("x", None)
-    sync.tell_once("x", "Sync of x: failed", refused(context()))
+    refused(context())
     title, body = told[0]
     assert title == "x: the check file is missing" and body.startswith("There is no file RCLONE_TEST in r:data.")
     assert "rclone touch" not in body and "The window and the log have the commands." in body
 
 
+def window(key, error, local="/b/x"):
+    said = {"kind": kind_of(str(error)), "message": str(error), "side": "remote", "timestamp": datetime.now().isoformat(),
+            **({"commands": error.commands} if error.commands else {})}
+    return tray_text.job_view(key, {sp.JOB_ERROR: said, sp.SYNC_STATUS: "FAILED", sp.LOCAL: local, sp.REMOTE: "r:data"}, {})
+
+
 def test_the_window_shows_the_commands(monkeypatch):
     looks(monkeypatch, None, "no_file")
-    message = refused(context())
-    error = {"kind": kind_of(message), "message": message, "side": "remote", "timestamp": datetime.now().isoformat()}
-    view = tray_text.job_view("x", {sp.JOB_ERROR: error, sp.SYNC_STATUS: "FAILED", sp.LOCAL: "/b/x", sp.REMOTE: "r:data"}, {})
-    assert view.title == "Waiting: the check file is missing"
-    assert view.text.startswith("There is no file RCLONE_TEST in r:data.") and view.text.endswith("rclone touch r:data/RCLONE_TEST")
+    view = window("x", refused(context()))
+    assert view.title == "Waiting: the check file is missing" and view.commands == "rclone touch r:data/RCLONE_TEST"
+    assert view.text.startswith("There is no file RCLONE_TEST in r:data.") and view.text.endswith("\nIn a terminal:\n" + view.commands)
+
+
+@pytest.mark.parametrize("key", ["my job. The folder of a. b", "a\nb. c"])
+def test_no_rest_of_the_jobs_name_stays_in_front(monkeypatch, key):
+    looks(monkeypatch, None, "no_file")
+    with pytest.raises(sync.SyncError) as e:
+        sync.check_marker(key, "/b/x", "r:data", "RCLONE_TEST", context())
+    assert window(key, e.value).text.startswith("There is no file")
+
+
+def test_a_folder_name_that_reads_like_the_window_does_not_spoil_the_commands(monkeypatch):
+    looks(monkeypatch, "no_file", None)
+    local = "/b/x\nIn a terminal:\necho HI"
+    view = window("x", refused(context(), local=local), local)
+    assert view.commands == f"mkdir -p {sync.shell_word(local)}\ntouch {sync.shell_word(local + '/RCLONE_TEST')}"
+
+
+@pytest.mark.parametrize("general, job, on", [
+    ({"resync_options": {"check_access": False}, "rclone_options": {"check_access": None}}, {}, True),     # the bisync has it
+    ({"resync_options": {"check_access": None}}, {}, True),
+    ({"rclone_options": {"check_access": None}}, {"rclone_options": {"check_access": False}}, False)])
+def test_the_look_is_taken_where_any_run_of_the_job_has_the_check(marker_name, general, job, on):
+    assert resolve_access_check(FakeContext(**general, job=FakeJob(**job)))[0] is on
+
+
+def test_rclones_variables_count_as_rclone_reads_them(marker_name, monkeypatch):
+    monkeypatch.setenv("RCLONE_CHECK_ACCESS", "true")
+    monkeypatch.setenv("RCLONE_CHECK_FILENAME", "OTHER")
+    assert resolve_access_check(FakeContext()) == (True, "OTHER")
+    assert resolve_access_check(FakeContext({"check_filename": "MINE"})) == (True, "MINE")
+    monkeypatch.setenv("RCLONE_CHECK_ACCESS", "false")
+    assert resolve_access_check(FakeContext())[0] is False
+
+
+def test_the_look_can_be_stopped_like_every_listing_of_a_run(monkeypatch):
+    ran = []
+    monkeypatch.setattr(sync, "run_rclone_command",
+                        lambda command, ctx, env=None: ran.append(command[:2]) or SimpleNamespace(returncode=0, stdout="RCLONE_TEST\n", stderr=""))
+    sync.check_marker("x", "/b/x", "r:data", "RCLONE_TEST", context())
+    assert ran == [["rclone", "lsf"], ["rclone", "lsf"]]
 
 
 FAILED_CHECK = "2026/12/31 09:25:55 ERROR : Access test failed: Path1 count {}, Path2 count {} - RCLONE_TEST\n"
 
 
 @pytest.mark.parametrize("counts, more, words", [
-    ((0, 0), "", "a filter of this job leaves it out"),
-    ((1, 0), "", "only on the remote"),
+    ((0, 0), "", "Or the file is not there"),
+    ((1, 0), "", "or it is not there (any more)"),
     ((2, 1), "2026/12/31 09:25:55 ERROR : -          Access test failed: Path1 file not found in Path2 - sub/RCLONE_TEST\n",
      "sub/RCLONE_TEST")])
 def test_rclones_own_check_is_told_in_plain_words(counts, more, words):
@@ -223,3 +311,19 @@ def test_rclones_own_check_is_told_in_plain_words(counts, more, words):
 def test_the_look_before_a_resync_is_without_the_check():
     """With it rclone names no file where the check file is missing."""
     assert "check_access" in resync_plan._NOT_HERE
+
+
+def test_the_card_says_that_a_resync_follows():
+    said = FAILED_CHECK.format(0, 0) + "ERROR : Bisync aborted. Must run --resync to recover.\n"
+    assert "asks for a resync" in sync.explain(said) and "asks for a resync" not in sync.explain(FAILED_CHECK.format(0, 0))
+
+
+def test_the_look_before_a_resync_switches_the_variable_off():
+    ran = []
+
+    def run(command):
+        ran.append(command)
+        return SimpleNamespace(returncode=0, stderr="Resync is copying files to - Path1", stdout="[]")
+
+    resync_plan.make("r:data", "/b/x", {}, ["a"], ["b"], run, "newer")
+    assert "--check-access=false" in ran[0]

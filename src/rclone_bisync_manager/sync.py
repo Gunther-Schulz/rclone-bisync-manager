@@ -12,9 +12,9 @@ from rclone_bisync_manager.subprocess_executor import (
     rclone_problem,
     verify_required_tools,
 )
-from rclone_bisync_manager.config import crossing_filters, filter_variables, options_for
+from rclone_bisync_manager.config import crossing_filters, filter_variables, is_filter, options_for
 from rclone_bisync_manager import came_back, locks, runs, standstill, tray_link
-from rclone_bisync_manager.env_helpers import rclone_env
+from rclone_bisync_manager.env_helpers import in_force, rclone_env
 from rclone_bisync_manager.exceptions import SyncError
 from rclone_bisync_manager.reasons import BY_HAND, cause, describe, first_error, kind_of, no_space, plain, plain_text
 from rclone_bisync_manager.utils import note_changed_filters, rules_file_problem
@@ -162,9 +162,6 @@ SHORT = {       # the title of a notification
 def tell_once(key, title, body):
     SAID.add(key)
     body = body.split(" The lock file is ")[0]      # the window needs the path, the user does not
-    if IN_A_TERMINAL in body:
-        log_message(f"{title} -- {body}", logging.WARNING)
-        body = body.split(IN_A_TERMINAL)[0] + "\nThe window and the log have the commands."
     if _shutting_down():
         log_message(f"{title} -- {body}", logging.WARNING)      # stopped on request; the next run goes on
         return
@@ -231,11 +228,11 @@ def _unseen(remote, local, name, text):
     """rclone's own check of the file of --check-access failed, though the look before the run saw it in both folders."""
     start = f"{UNSEEN}: "
     if not remote and not local:
-        return (f"{start}it sees no file {name} on either side, so a filter of this job leaves it out (exclude, include, "
-                f"min_size, min_age or a filters file). Take the file out of that filter.")
+        return (f"{start}it sees no file {name} on either side. Either a filter of this job leaves it out (exclude, include, "
+                f"min_size, min_age or a filters file): then take the file out of that filter. Or the file is not there (any more).")
     if not remote or not local:
         return (f"{start}it sees {name} only {'on this computer' if local else 'on the remote'}. A filter of this job may "
-                f"leave it out on the other side, by its size or age; or it has just been removed there.")
+                f"leave it out on the other side, by its size or age; or it is not there (any more).")
     others = sorted(set(re.findall(r"Access test failed: Path[12] file not found in Path[12]\S*\s+-\s+(.+)", text)))
     return (f"{start}it counts every file named {name}, also those in subfolders, and they are not the same on the two sides"
             f"{f' ({_some(others)})' if others else ''}. Put each of them in the same place on both sides, or rename "
@@ -248,7 +245,9 @@ def explain(output):
     text = plain_text(output or "")
     unseen = re.search(r"Access test failed: Path1 count (\d+), Path2 count (\d+) - (.+)", text)
     if unseen:
-        return _unseen(int(unseen[1]), int(unseen[2]), unseen[3].strip(), text)
+        then = (" rclone asks for a resync after this: the next run does it, and files that were deleted on one side since the "
+                "last good sync come back." if "Must run --resync" in text else "")
+        return _unseen(int(unseen[1]), int(unseen[2]), unseen[3].strip(), text) + then
     if "Checksum not equal in listing" in text:
         names = sorted(set(re.findall(r"Checksum not equal in listing\..*? - (.+)$", text, re.M)))
         return (f"{_n(names) if names else 'Files'} {'differs' if len(names) == 1 else 'differ'} between the two sides {SAME_DATE}"
@@ -411,57 +410,61 @@ def resolve_access_check(context):
     about. Deletions stay guarded by bisync's --max-delete (50% by default).
 
     A YAML `null` value means "pass the bare flag", so absent is the only "off"
-    besides an explicit `false`.
+    besides an explicit `false`. rclone's variables count where the option does not say otherwise (in_force).
+
+    On if the bisync or the resync of the job has it: a resync without it is followed by a bisync with it, and
+    a job must not start without the file only because one of the two kinds of run does not ask for it.
     """
     from rclone_bisync_manager.config import get_config
 
-    merged = {
-        **context.rclone_options,
-        **context.bisync_options,
-        **context.resync_options,
-        **context.job.rclone_options,
-        **context.job.bisync_options,
-        **context.job.resync_options,
-    }
-    enabled = "check_access" in merged and merged["check_access"] is not False
-    marker_file = merged.get("check_filename") or get_config().rclone_test_file_name
-    return enabled, marker_file
-
-
-# What follows in a message is for the window and the log; a notification stops before it.
-IN_A_TERMINAL = "\nIn a terminal:\n"
+    general = (context.rclone_options, context.bisync_options, context.resync_options)
+    own = (context.job.rclone_options, context.job.bisync_options, context.job.resync_options)
+    enabled = any(in_force({**general[0], **general[i], **own[0], **own[i]}, "check_access") is not False for i in (1, 2))
+    named = in_force({**general[0], **general[1], **general[2], **own[0], **own[1], **own[2]}, "check_filename")
+    return enabled, named if isinstance(named, str) and named else get_config().rclone_test_file_name
 
 
 def check_marker(key, local_path, remote_path, name, context):
     """Stop before anything is created or compared where the file of --check-access is missing.
 
     A side that cannot be looked at, and a side that is empty or gone although the job had files there, are
-    not told here: the run goes on and finds them as it does without check_access, with the same words and
-    tries. rclone gets --check-access all the same, so nothing is synced without the file."""
+    told as they are without check_access, with the same words and tries. No rclone run follows: one without
+    --check-access, or one that finds the file gone just then, must not come after this look."""
     options = options_for('bisync', context, context.job)
     args = option_args({k: v for k, v in without_filters(options).items() if k not in NOT_FOR_COPY})
     hiding = filter_variables()
     env = {k: v for k, v in rclone_env().items() if k not in hiding}
     lacking = []
     for side, path in (("local", local_path), ("remote", remote_path)):
-        state, said = check_access_marker(path, name, args, env)
+        state, said = check_access_marker(path, name, args, lambda command: run_rclone_command(command, context, env))
         if state is None:
             continue
         if state == "unreadable":
-            log_message(f"{path} could not be looked at for {name}: {first_error(said)}")
-            # The run is left to find that only where rclone gets --check-access for it, as a bisync and as a resync.
-            if all(o.get("check_access", False) is not False for o in (options, options_for('resync', context, context.job))):
-                return
-            raise SyncError(f"{path} could not be looked at. {cause(said) or first_error(said)}")
+            _as_the_run_that_was_due(key, context, local_path, remote_path)
+            raise SyncError(cause(said) or f"{path} could not be looked at. {first_error(said)}")
         if state in ("empty", "no_folder") and _must_have_files(key, side, context):
-            return
+            refuse_missing_side(key, path)
         lacking.append((side, path, state))
     if not lacking:
         return
-    message = marker_message(key, lacking, local_path, remote_path, name,
-                             options.get("config") or os.environ.get("RCLONE_CONFIG"), context)
-    log_error(message)
-    raise SyncError(message)
+    config = options.get("config") or os.environ.get("RCLONE_CONFIG")
+    message, commands = marker_message(key, lacking, local_path, remote_path, name, config, options, context)
+    log_error(message + ("\nIn a terminal:\n" + commands if commands else ""))
+    tell_once(key, f"Sync of {key}: failed", message + ("\nThe window and the log have the commands." if commands else ""))
+    error = SyncError(message)
+    error.commands = commands
+    raise error
+
+
+def _as_the_run_that_was_due(key, context, local_path, remote_path):
+    """The other side is away before the run could begin. A resync that was due stays due, also one that was asked
+    for, and its failure is recorded as one of a resync, so that it is tried again like one that rclone gave up."""
+    if not (context.force_resync or read_status(key, context=context).get("resync_status") in RESYNC_PENDING_STATES):
+        return
+    if not context.dry_run:
+        _begin_resync(key, context, context.state_store or get_sync_state_store(), remote_path, local_path)
+        write_status(key, resync_status="FAILED", context=context)
+    context.at_resync = True
 
 
 def shell_word(text):
@@ -471,10 +474,25 @@ def shell_word(text):
     return "'" + re.sub(r"['\\]", lambda m: "'\\" + m[0] + "'", text) + "'"
 
 
-def marker_message(key, lacking, local_path, remote_path, name, config, context):
-    """What is missing where, and the commands that make it."""
-    said, commands, in_the_way = [], [], False
+# What rclone's options begin with that belong to one kind of storage; some of them say where on it the files are.
+STORAGE_OPTIONS = tuple(f"{kind}_" for kind in (
+    "alias azureblob azurefiles b2 box cache chunker combine compress crypt drive dropbox fichier filefabric filelu ftp gcs gofile "
+    "gphotos hdfs hidrive http imagekit internetarchive jottacloud koofr linkbox mailru mega netstorage onedrive opendrive oos pcloud "
+    "pikpak pixeldrain premiumizeme protondrive putio qingstor quatrix s3 seafile sftp sharefile sia smb storj sugarsync swift "
+    "ulozto union uptobox webdav yandex zoho cloudinary iclouddrive").split())
+
+
+def marker_message(key, lacking, local_path, remote_path, name, config, options, context):
+    """What is missing where, and the commands that make it: (message, commands)."""
+    from rclone_bisync_manager.preview import missing_drive
+
+    first, said, commands, in_the_way, emptied, remote_command = [], [], [], False, [], False
     for side, path, state in lacking:
+        drive = missing_drive(path) if side == "local" else None
+        if drive:       # what is made there now lands on the wrong disk
+            first.append(f"No drive is mounted at {drive}, so {path} is not the real folder. Mount the drive and press Try again.")
+        elif state in ("empty", "no_folder"):
+            emptied.append(path)
         if state == "no_folder":
             said.append(f"The folder {path} is not there, so there is no file {name} in it.")
         elif state == "a_folder":
@@ -482,12 +500,16 @@ def marker_message(key, lacking, local_path, remote_path, name, config, context)
             in_the_way = True
         else:
             said.append(f"There is no file {name} in {path}.")
-        if side == "local":
-            commands += [f"mkdir -p {shell_word(path)}", f"touch {shell_word(os.path.join(path, name))}"]
-        else:
+        if side == "remote":
+            remote_command = True
             gap = "" if path.endswith((":", "/")) else "/"
             option = f"--config {shell_word(str(config))} " if config else ""
             commands.append(f"rclone touch {option}{shell_word(path + gap + name)}")
+        elif not drive:
+            commands += [f"mkdir -p {shell_word(path)}", f"touch {shell_word(os.path.join(path, name))}"]
+    if emptied:
+        first.append(f"Does a drive or share belong at {' or at '.join(emptied)} that is not mounted now? Then mount it and "
+                     f"press Try again, and make nothing there.")
     store = context.state_store or get_sync_state_store()
     synced = store.sync_state.get_job_state(key)["last_good"] is not None \
         and store.sync_state.folders.get(key) in (None, [remote_path, local_path])
@@ -495,9 +517,15 @@ def marker_message(key, lacking, local_path, remote_path, name, config, context)
             if synced else
             "If both folders are the right ones, make what is missing and press Try again. Without this check: take "
             "check_access out of the config file.")
-    return (f"Access check failed for {key}. {' '.join(said)} The config asks for that file in both folders before each "
-            f"run (check_access), so that a drive that is away is noticed. Nothing was changed.\n{then}"
-            + ("" if in_the_way else IN_A_TERMINAL + "\n".join(commands)))
+    moving = sorted(k for k in options if k.startswith(STORAGE_OPTIONS) and not is_filter(k))
+    if remote_command and moving and not in_the_way:
+        then += (f"\nThe job has rclone options for its kind of storage ({', '.join(moving)}), which the command for "
+                 f"{remote_path} leaves out. Where one of them says where the files are, add it to the command, or make "
+                 f"the file in the cloud's own web page.")
+    message = " ".join([f"Access check failed for {key}.", *first, *said]) + (
+        f" The config asks for that file in both folders before each run (check_access), so that a drive that is away "
+        f"is noticed. Nothing was changed.\n{then}")
+    return message, "" if in_the_way else "\n".join(commands)
 
 
 def perform_sync_operations(key, context=None):
@@ -519,7 +547,8 @@ def perform_sync_operations(key, context=None):
         tell_failure(key, e)
         # rclone's own code and reason, where this run has recorded them, say more.
         now = _recorded_error(context)
-        record_failure(key, context, None if now is not None and now is not earlier else in_words(e))
+        record_failure(key, context, None if now is not None and now is not earlier else in_words(e),
+                       getattr(e, "commands", None))
         raise
     except KeyboardInterrupt:       # by hand in a terminal
         record_failure(key, context, STOPPED)
@@ -565,7 +594,7 @@ def _shutting_down():
     return daemon_module.daemon_state is not None and daemon_module.daemon_state.shutting_down
 
 
-def record_failure(key, context, message):
+def record_failure(key, context, message, commands=None):
     """A run that never reached rclone leaves the last good result standing; show the failure instead."""
     if context is None or context.dry_run or _shutting_down():
         return
@@ -576,7 +605,8 @@ def record_failure(key, context, message):
                 store.sync_state.sync_status[key] = "FAILED"
             if message:
                 store.update_sync_error(os.path.join(context.local_base_path, context.job.local),
-                                        "Resync" if getattr(context, "at_resync", False) else "Sync", -1, message)
+                                        "Resync" if getattr(context, "at_resync", False) else "Sync", -1, message,
+                                        *([commands] if commands else []))
             store.save()
     except OSError as e:
         log_error(f"Could not save the state of {key}: {e}")
@@ -1341,11 +1371,11 @@ def get_rclone_args(operation_type, context):
     return args
 
 
-def run_rclone_command(rclone_args, context):
+def run_rclone_command(rclone_args, context, env=None):
     """Run rclone. A bisync that refuses because of the lock of a run that has ended for certain is started once more."""
     real = rclone_args[1:2] == ["bisync"] and "--dry-run" not in rclone_args
     start = get_log_file_position(context) if real else 0
-    result = _run_rclone(rclone_args, context)
+    result = _run_rclone(rclone_args, context, env)
     if real and result.returncode not in (0, 9) and locks.clear_if_ended(context.job_key, run_output(result, context, start),
                                                                                 rclone_args[2:4]):
         result = _run_rclone(rclone_args, context)
@@ -1355,7 +1385,7 @@ def run_rclone_command(rclone_args, context):
 STOPPED = "You stopped this run. The job goes on at its next run."
 
 
-def _run_rclone(rclone_args, context):
+def _run_rclone(rclone_args, context, env=None):
     if getattr(context, "job_key", None) in STOP_ASKED:
         raise SyncError(STOPPED)
     if _shutting_down():
@@ -1363,10 +1393,10 @@ def _run_rclone(rclone_args, context):
         SAID.add(context.job_key)
         raise SyncError("the daemon is shutting down")
     recorder = getattr(context, "recorder", None) if rclone_args[1:2] == ["bisync"] else None
-    listening = {}
+    listening = {} if env is None else {"env": env}
     if recorder is not None:
         rclone_args = rclone_args + recorder.before(rclone_args)
-        listening = {"listen": recorder.hear}
+        listening["listen"] = recorder.hear
     if rclone_args[1:2] == ["bisync"] and "--dry-run" not in rclone_args:
         listening["started"] = lambda pid: locks.note(context.job_key, pid, rclone_args)
     result = execute_rclone_command(

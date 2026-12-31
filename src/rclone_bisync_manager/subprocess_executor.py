@@ -44,7 +44,7 @@ def _listen(proc, listen):
 
 
 def _run_tracked(command: List[str], timeout: Optional[float] = None,
-                 cpulimit_percent: Optional[int] = None, listen=None, started=None) -> subprocess.CompletedProcess:
+                 cpulimit_percent: Optional[int] = None, listen=None, started=None, env=None) -> subprocess.CompletedProcess:
     """Run a command as a tracked child in its own process group.
 
     Its own session means terminate_current_child() can signal the whole group.
@@ -61,7 +61,7 @@ def _run_tracked(command: List[str], timeout: Optional[float] = None,
         encoding="utf-8",
         errors="replace",
         start_new_session=True,
-        env=rclone_env(),
+        env=rclone_env() if env is None else env,
     )
     with _current_child_lock:
         _current_child = proc
@@ -396,29 +396,25 @@ def execute_rclone_command(
     return _run_tracked(rclone_args, timeout=timeout, **following)
 
 
-def check_access_marker(path: str, test_file_name: str, options=(), env=None) -> Tuple[Optional[str], str]:
+def check_access_marker(path: str, test_file_name: str, options, run) -> Tuple[Optional[str], str]:
     """Look for the access-check file of rclone's --check-access in the top of path, before a run.
 
     Args:
         path: Local path, or remote in "remote:path" form
         test_file_name: Marker filename rclone expects (--check-filename)
         options: the job's options for rclone, without filters: one that hides the file is rclone's to report
-        env: the environment for rclone
+        run: runs an rclone command as those of a sync are run, so that it can be stopped
 
     Returns:
         (None, "") if the file is there. Else one of "unreadable" (with rclone's words: a server that is away,
         a refused login ...), "no_folder", "empty" (the folder holds nothing at all), "a_folder" (there is a
         folder of that name) or "no_file".
     """
-    try:
-        result = subprocess.run(["rclone", "lsf", path, *options], capture_output=True, text=True, errors="replace",
-                                env=env, check=False)
-    except OSError as e:
-        return "unreadable", str(e)
+    result = run(["rclone", "lsf", path, *options])
     if result.returncode == 3:      # directory not found
         return "no_folder", ""
     if result.returncode != 0:
-        return "unreadable", result.stderr.strip()
+        return "unreadable", (result.stderr or "").strip()
 
     # One entry per line, folders with a trailing slash. Whole entries only: RCLONE_TESTING.txt is not it.
     entries = result.stdout.split("\n")

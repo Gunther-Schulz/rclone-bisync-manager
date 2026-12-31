@@ -126,8 +126,7 @@ class Card(QFrame):
             head.addWidget(when, 0, top)
         grid.addLayout(head, 0, 1)
         if job.text:
-            commands = job.text.partition("In a terminal:\n")[2]       # for the check file: there to be copied
-            grid.addWidget(label(tray_text.breakable(job.text), select=bool(commands)), 1, 1)
+            grid.addWidget(label(tray_text.breakable(job.text), select=bool(job.commands)), 1, 1)
         if trouble:
             grid.addWidget(when, 2, 1)
         if job.local:
@@ -135,8 +134,8 @@ class Card(QFrame):
         row = QHBoxLayout()
         for action, text in job.actions:
             row.addWidget(button(text, lambda a=action: app.act(job.key, a)))
-        if job.text and commands:       # as they are: what is shown has places to break at in it
-            row.addWidget(button("Copy commands", lambda: QGuiApplication.clipboard().setText(commands)))
+        if job.commands:        # as they are: what is shown has places to break at in it
+            row.addWidget(button("Copy commands", lambda: QGuiApplication.clipboard().setText(job.commands)))
         row.addStretch()
         row.addWidget(button("Log", lambda: app.window.show_log(job.key)))
         more = QToolButton()

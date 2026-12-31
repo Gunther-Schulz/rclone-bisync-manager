@@ -44,6 +44,9 @@ def test_kinds_of_a_run_that_did_not_start(tmp_path, monkeypatch):
     ctx.job.rclone_options = ctx.job.bisync_options = ctx.job.resync_options = {}
     ctx.rclone_options = ctx.bisync_options = ctx.resync_options = {}
     ctx.state_store = SimpleNamespace(sync_state=SyncState())
+    ctx.force_resync, ctx.dry_run = False, False
+    monkeypatch.setattr(sync, "tell_once", lambda *a: None)
+    monkeypatch.setattr(sync, "_must_have_files", lambda *a: False)
     with pytest.raises(sync.SyncError) as e:
         sync._perform("x", ctx)
     assert kind_of(str(e.value)) == "marker"

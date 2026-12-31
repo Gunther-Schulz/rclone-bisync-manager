@@ -33,7 +33,7 @@ def make(remote, local, options, here, there, run, default_mode):
     asked = wanted if wanted not in ("path1", "path2", "none") else default_mode
     with tempfile.TemporaryDirectory(prefix="rclone-bisync-look-") as folder:
         result = run(["rclone", "bisync", remote, local, "--resync", "--dry-run", "--workdir", folder, "--resync-mode", asked,
-                      "--log-level", "INFO", "--color", "NEVER", "--stats", "0",
+                      "--log-level", "INFO", "--color", "NEVER", "--stats", "0", "--check-access=false",     # also against RCLONE_CHECK_ACCESS
                       *option_args({k: v for k, v in options.items() if k not in _NOT_HERE})])
     said = _ANSI.sub("", (result.stderr or "") + (result.stdout or ""))
     if result.returncode not in (0, 9):
