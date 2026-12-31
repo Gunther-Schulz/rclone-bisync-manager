@@ -386,8 +386,9 @@ rclone_options:
   check_access: null # null means "pass the bare --check-access flag"
 ```
 
-Then create the marker on both sides, or every sync for that job will fail (with a message
-telling you exactly this).
+Then create the marker on both sides, or every sync for that job will fail. The window (and
+the log) then says on which side it is missing and gives the commands to copy. A side that
+cannot be reached is not taken for a missing file: the job is tried again as without the check.
 
 **Local:**
 
@@ -401,10 +402,10 @@ touch /mnt/data/MySync/RCLONE_TEST
 rclone touch "myremote:backup/MySync/RCLONE_TEST"
 ```
 
-If the backend doesn’t support empty files:
+If the backend doesn’t support empty files (only the name counts, not what is in it):
 
 ```bash
-echo -n "" | rclone rcat "myremote:backup/MySync/RCLONE_TEST"
+echo check | rclone rcat "myremote:backup/MySync/RCLONE_TEST"
 ```
 
 To use a different filename, set `check_filename` alongside `check_access`; the manager will

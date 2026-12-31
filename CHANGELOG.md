@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **With `check_access`, a server or drive that was away was reported as "the check file is missing"**, with the advice to take the check out, and the job was not tried again before its next planned time. It is now told as without the check: the other side cannot be reached (and tried again after 5, 15 and 60 minutes), the login is refused, or the folder is empty or away.
+- **The resync question of a job whose check file was missing could not name a file**; where there were files on both sides it showed only rclone's refusal. It names them now.
+- A folder of the check file's name no longer counts as the file. Where rclone's own check fails although the file is on both sides (a filter leaves it out, or there are more files of that name in subfolders), the job now says so instead of "rclone broke off".
+
+### Changed
+
+- **Where the check file is missing, the window and the log say on which side and give the commands that make it**, ready to copy into a terminal (bash or fish; a button *Copy commands* does it), with `--config` if the job has one. The notification stays short. For a job that has synced before it says first to find out why the file is gone. The program itself never makes or restores it.
+
 ## [0.4.0b8] - Beta (2026-12-31)
 
 **Known, not repaired in this version:** on a remote served by rclone itself over SFTP (`rclone serve sftp`), a file with a tab or a line break in its name that was changed on both sides loses the remote's version, without a copy; if both versions have the same size, nothing says so. An ordinary sync does it as well as a resync, and 0.4.0b7 does the same. The cause lies in rclone; with OpenSSH's SFTP server every version was kept. Rename such files.
