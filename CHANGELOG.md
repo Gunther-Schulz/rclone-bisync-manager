@@ -11,11 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **With `check_access`, a server or drive that was away was reported as "the check file is missing"**, with the advice to take the check out, and the job was not tried again before its next planned time. It is now told as without the check: the other side cannot be reached (and tried again after 5, 15 and 60 minutes), the login is refused, or the folder is empty or away.
 - **The resync question of a job whose check file was missing could not name a file**; where there were files on both sides it showed only rclone's refusal. It names them now.
-- A folder of the check file's name no longer counts as the file. Where rclone's own check fails although the file is on both sides (a filter leaves it out, or there are more files of that name in subfolders), the job now says so instead of "rclone broke off".
+- A folder of the check file's name no longer counts as the file. Where rclone's own check fails although the file is on both sides (a filter leaves it out, or there are more files of that name in subfolders), the job now says so instead of "rclone broke off", and that rclone asks for a resync after it.
+
+- **With `check_access`, four more ways to a run without the check file or to a lost wish are closed** (all but the last are also in 0.4.0b8 or older): no first sync goes without the file where `check_access` is `false` under `resync_options` only; `RCLONE_CHECK_ACCESS` and `RCLONE_CHECK_FILENAME` count as rclone reads them; a folder that is empty for a while is not synced with `resilient: false` either, which made rclone ask for a resync that brought deleted files back; and the look before a run at a server that says nothing can be stopped, by *Stop* and by `daemon stop`.
 
 ### Changed
 
-- **Where the check file is missing, the window and the log say on which side and give the commands that make it**, ready to copy into a terminal (bash or fish; a button *Copy commands* does it), with `--config` if the job has one. The notification stays short. For a job that has synced before it says first to find out why the file is gone. The program itself never makes or restores it.
+- **Where the check file is missing, the window and the log say on which side and give the commands that make it**, ready to copy into a terminal (bash or fish; a button *Copy commands* does it), with `--config` if the job has one. The notification stays short. For a job that has synced before it says to find out first why the file is gone. Where a folder is empty or gone it asks first whether a drive is not mounted, and gives no command for a drive that is known to be away. Where the job has rclone options for its kind of storage, it says that the command for the remote leaves them out. The program itself never makes or restores it.
 
 ## [0.4.0b8] - Beta (2026-12-31)
 
