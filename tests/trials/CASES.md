@@ -128,4 +128,6 @@ What each one expects stands in its description in `trials.py`.
 | marker-emptied-not-resilient | `resilient: false`, folder empty for a while: told as away, no resync, the deletion made meanwhile holds |
 | marker-wanted-off-for-resync, -variable, -variable-name | `check_access` false for resyncs only, `RCLONE_CHECK_ACCESS`, `RCLONE_CHECK_FILENAME`: no first run without the file |
 | marker-silent-server-stop-run, -daemon | a server that says nothing: *Stop* and `daemon stop` end the look |
-| drive-run-media-marker, -resync, -plain-folder | `/run` a mount of its own: a stick that is out is noticed (no command for here, no resync); a folder with files there is no drive |
+| drive-run-media-marker, -resync | `/run` a mount of its own: a stick that is out is noticed (no command for here, no resync) |
+| drive-stick-out-folder-left, -files-left | something lies in the place of a stick that is out: no resync, nothing written here, the newer file on the remote stays |
+| drive-mounted-card-fill, -media-fill | a drive mounted at `/run/media/NAME` or `/media`: its folder, emptied on purpose, can be filled |

@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **rclone's variables `RCLONE_CHECK_ACCESS` and `RCLONE_CHECK_FILENAME` were not heeded when the file was looked for before a run.** They now are.
 - **With `check_access` and `resilient: false`, a folder that was empty for a while made rclone ask for a resync**, which brings deleted files back. The job now says that the folder is empty or away and waits.
 - **A server that took the connection and said nothing could not be given up on:** *Stop* did nothing and `daemon stop` left rclone behind (0.4.0b8 has this too). Both now end it.
-- **A drive under `/run/media` that was not mounted was not noticed** on most systems, so a resync could be asked for and would have written onto the system disk (0.4.0b8 and older have this fault). It is noticed now. A folder there that holds files and is no drive is left as it is.
+- **A drive under `/run/media` that was not mounted was not noticed** on most systems, so a resync you ask for would have written onto the system disk (0.4.0b8 and older have this fault). Such a resync is refused now.
 
 ### Changed
 

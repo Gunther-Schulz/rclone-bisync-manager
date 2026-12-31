@@ -2283,12 +2283,38 @@ def drive_run_media_resync(w):
     w.expect(not os.path.exists(w.local), "nothing is written on the system disk")
 
 
-@case
-def drive_run_media_plain_folder(w):
-    """A folder there that holds files and is no drive: a resync can be asked for."""
-    under_run_media(w); w.seed(); w.daemon(); w.ask()
-    w.expect(tray(w, "request_run('job', resync=True)")["status"] == "success", "taken"); w.idle()
-    w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"}, "and done"); w.stop()
+def drive_stick_out_something_left(w, what):
+    """The stick is out and something lies in its place on the system disk: a resync that is asked for writes nothing
+    there, and what is newer on the remote stays."""
+    under_run_media(w); w.seed(); w.daemon(); w.ask(); shutil.move(f"{w.base}/STICK", f"{ROOT}/stick"); os.makedirs(w.local)
+    if what == "files":
+        w.put(w.local, "f05", "f05 first", 5); w.put(w.local, "note", "written while the stick was out", 60)
+    w.want("f05 newer on the remote", w.put(w.remote, "f05", "f05 NEWER", 300)); before = w.names(w.local)
+    said = tray(w, "request_run('job', resync=True)"); w.idle()
+    w.expect(said["status"] != "success" and "No drive is mounted" in said.get("message", ""), "refused")
+    w.stop(); w.sync("--resync")
+    w.expect(w.names(w.local) == before, "nothing is written here")
+    w.expect("NEWER" in w.read(f"{w.remote}/f05"), "the newer file on the remote stays")
+
+
+for _what in ("folder", "files"):
+    CASES[f"drive-stick-out-{_what}-left"] = lambda w, x=_what: drive_stick_out_something_left(w, x)
+
+
+def drive_mounted_higher(w, base):
+    """A drive that is mounted where a desktop mounts none (a card at /run/media/NAME, a disk at /media): its folder,
+    emptied on purpose, can be filled again."""
+    w.base = w.cfg["local_base_path"] = base; w.local = f"{base}/job"
+    w.expect(os.path.ismount(base), "the drive is mounted"); os.makedirs(w.local); w.seed(); w.daemon(); w.ask()
+    shutil.rmtree(w.local); os.makedirs(w.local); w.ask()
+    p = tray(w, "request_preview('job', resync=True)")
+    w.expect(not p.get("missing_drive"), "no drive is missed")
+    w.expect(tray(w, f"request_run('job', resync=True, looked={p.get('look')!r})")["status"] == "success", "taken"); w.idle()
+    w.expect(len(w.names(w.local)) == 11, "filled"); w.stop()
+
+
+CASES["drive-mounted-card-fill"] = lambda w: drive_mounted_higher(w, "/run/media/card")
+CASES["drive-mounted-media-fill"] = lambda w: drive_mounted_higher(w, "/media")
 
 
 for _side in ("here", "there"):

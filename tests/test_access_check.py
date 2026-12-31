@@ -330,28 +330,26 @@ def test_the_look_before_a_resync_switches_the_variable_off():
     assert "--check-access=false" in ran[0]
 
 
-def mounted(monkeypatch, *points, holds=()):
-    """A computer where just these folders are mount points, and these hold files."""
+def mounted(monkeypatch, *points):
+    """A computer where just these folders are mount points."""
     monkeypatch.setattr(preview.os.path, "ismount", lambda folder: folder in ("/", *points))
-    monkeypatch.setattr(preview, "_holds_something", lambda folder: folder in holds)
 
 
 @pytest.mark.parametrize("points, path, drive", [
     (("/run",), "/run/media/me/STICK/photos", "/run/media/me/STICK"),                    # /run is a mount on most systems
-    (("/run", "/run/media/me"), "/run/media/me/STICK", "/run/media/me/STICK"),
+    (("/run", "/run/media"), "/run/media/me/STICK", "/run/media/me/STICK"),
     (("/run", "/run/media/me/STICK"), "/run/media/me/STICK/photos", None),
-    (("/media",), "/media/STICK/photos", "/media/STICK"),
-    (("/media", "/media/STICK"), "/media/STICK/photos", None)])
-def test_a_mount_above_the_drives_place_says_nothing_about_the_drive(monkeypatch, points, path, drive):
+    (("/run",), "/run/media/me/plain/photos", "/run/media/me/plain"),                    # nothing tells a folder from a drive that is out
+    # a drive mounted higher than a desktop's usual place, the job's folder on it empty or not there
+    (("/run", "/run/media/card"), "/run/media/card/job", None),
+    (("/run", "/run/media/me"), "/run/media/me/job", None),
+    (("/media",), "/media/job", None),
+    (("/media",), "/media/STICK/photos", None),
+    (("/run", "/media"), "/media/job/new", None),
+    ((), "/media/STICK/photos", "/media/STICK")])
+def test_only_a_mount_at_run_says_nothing_about_the_drive(monkeypatch, points, path, drive):
     mounted(monkeypatch, *points)
     assert preview.missing_drive(path, "/nonexistent") == drive
-
-
-def test_a_folder_with_files_there_is_no_drive(monkeypatch):
-    mounted(monkeypatch, "/run", holds=("/run/media/me/plain",))
-    assert preview.missing_drive("/run/media/me/plain/photos", "/nonexistent") is None
-    mounted(monkeypatch, holds=("/media/plain",))            # no mount in between: as it always was
-    assert preview.missing_drive("/media/plain/photos", "/nonexistent") == "/media/plain"
 
 
 def test_a_drive_in_fstab_below_a_mounted_one_is_missed(monkeypatch, tmp_path):

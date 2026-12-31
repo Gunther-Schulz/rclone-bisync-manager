@@ -99,34 +99,18 @@ def missing_drive(path, fstab="/etc/fstab"):
         points = {os.path.realpath(p[1].replace("\\040", " ")) for p in lines if len(p) > 1 and p[1].startswith("/")}
     except OSError:
         points = set()
-    drive = None        # the folder a drive would be mounted at by a desktop
+    for folder in above[:-1]:
+        # /run is a mount of its own on most systems, and /run/media can be one: neither is a drive, or says anything
+        # about one below it. Every other mount counts as the drive.
+        if os.path.ismount(folder) and folder not in ("/run", "/run/media"):
+            return None
+        if folder in points and not os.path.ismount(folder):
+            return folder
     for place, depth in (("/run/media", 2), ("/media", 1)):
         inside = [f for f in above if f.startswith(place + "/")]
         if inside:
-            drive = inside[max(0, len(inside) - depth)]
-            break
-    hidden = False      # /run, say, is a mount of its own on most systems: that says nothing about a drive below it
-    for folder in above[:-1]:
-        if os.path.ismount(folder):
-            if not (drive and drive.startswith(folder + "/")):
-                return None
-            hidden = True
-            break
-        if folder in points:
-            return folder
-    # Seen only past such a mount, a folder with files in it is one that somebody uses as it is, not the empty place
-    # of a drive: a desktop takes the folder away with the drive.
-    if drive and hidden and _holds_something(drive):
-        return None
-    return drive
-
-
-def _holds_something(folder):
-    try:
-        with os.scandir(folder) as entries:
-            return any(e.name != "lost+found" for e in entries)
-    except OSError:
-        return False
+            return inside[max(0, len(inside) - depth)]
+    return None
 
 
 def mounted_at(path):
