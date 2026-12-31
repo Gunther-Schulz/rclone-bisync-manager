@@ -24,7 +24,7 @@ from rclone_bisync_manager.resync_backup import (
     printable, save_hidden_local, settle, without_filters,
 )
 from rclone_bisync_manager.utils import ensure_local_directory
-from rclone_bisync_manager.reasons import CHOICE
+from rclone_bisync_manager.reasons import CHOICE, SAME_DATE
 from rclone_bisync_manager import resync_plan
 from rclone_bisync_manager.sync_state_store import STATE_LOCK, get_sync_state_store
 
@@ -151,7 +151,7 @@ STOP_ASKED = set()
 
 SHORT = {       # the title of a notification
     "deletions": "many files are gone", "lock": "an earlier run may still be at work", "empty": "a side is empty or away",
-    "base": "the base folder is away", "choice": "choose which version stays", "all_changed": "every file was changed",
+    "base": "the base folder is away", "choice": "choose which version stays", "same_date": "choose which version stays", "all_changed": "every file was changed",
     "record": "needs a resync", "full": "a disk is full", "no_remote": "its cloud is not set up", "login": "the login is refused",
     "password": "rclone's config is encrypted", "network": "the other side cannot be reached", "server": "the other side has a problem",
 }
@@ -209,7 +209,10 @@ def in_words(error):
 def without_window(key, reason):
     """The way in a terminal, for the log only: a notification must not hand out a command that lifts a limit."""
     job = shlex.quote(key)
-    if kind_of(reason) == "deletions":
+    if kind_of(reason) == "same_date":
+        log_message(f"Without the window: set `resync_mode: path2` (this computer wins) or `path1` (the remote wins) in the resync_options of {key}, "
+                    f"then `rclone-bisync-manager sync {job} --resync`.")
+    elif kind_of(reason) == "deletions":
         log_message(f"Without the window: put the files back; or `rclone-bisync-manager sync {job} --resync` copies them back; or "
                     f"`rclone-bisync-manager sync {job} --force-bisync` deletes them on the other side too, WITHOUT any limit.")
     elif "Every file was changed" in (reason or "") or "record of the last sync is damaged" in (reason or ""):
@@ -220,6 +223,11 @@ def explain(output):
     """What is the matter and what to do, for the aborts rclone reports with a misleading exit code
     (its "1" means a wrong option as well as these). None where rclone's words say nothing known."""
     text = output or ""
+    if "Checksum not equal in listing" in text:
+        names = sorted(set(re.findall(r"Checksum not equal in listing\..*? - (.+?)(?:\x1b\[[0-9;]*m)?$", text, re.M)))
+        return (f"{_n(names) if names else 'Files'} {'differs' if len(names) == 1 else 'differ'} between the two sides {SAME_DATE}"
+                f"{f' ({_some(names)})' if names else ''}, so rclone cannot tell which version is newer, and stops at every try. "
+                f"Those files were left as they are. Choose in the window which version stays.")
     if "too many deletes" in text:
         found = re.search(r"too many deletes \(([^)]*)\)", text)
         side = re.search(r"too many deletes .*? on Path([12])", text)
@@ -1098,7 +1106,7 @@ def _brought_back(context):
         return _copied_words(context)
     except Exception as e:      # the resync is done, whatever can be said about it
         log_error(f"What the resync copied cannot be put into words: {e}")
-        return "What was missing on one of them was copied from the other. Which files, cannot be told here."
+        return "What was on one side only was copied to the other. Which files, cannot be told here."
 
 
 def _copied_words(context):
@@ -1113,7 +1121,7 @@ def _copied_words(context):
             counts = recorder.words.counts
     kept = not (getattr(recorder, "unheld", False) or getattr(recorder, "broken", False))
     back = " ".join(in_words(found, f"{context.job.rclone_remote}:{context.job.remote}", kept=kept)) if found else ""
-    plain = f"What was missing on one of them was copied from the other. {back}".rstrip()
+    plain = f"A resync copies what is on one side only to the other. {back}".rstrip()      # also where nothing was
     if counts is None:
         return plain
     here, there = counts.get("new local", 0), counts.get("new remote", 0)

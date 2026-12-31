@@ -5,7 +5,9 @@ import os
 import re
 
 CHOICE = "waits for your choice"
+SAME_DATE = "although size and date are the same"      # other content: rclone's resync stops at it, every time
 KINDS = (
+    ("same_date", SAME_DATE),
     ("choice", CHOICE),
     ("deletions", "more than one run may delete"),
     ("deletions", "than max_delete allows"),        # recorded by an older version

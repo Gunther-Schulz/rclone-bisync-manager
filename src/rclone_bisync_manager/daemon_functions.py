@@ -716,7 +716,7 @@ def preview_job(key, resync=False):
             key, f"{ctx.job.rclone_remote}:{ctx.job.remote}", local),
         "state": "new" if job_state["last_good"] is None else "well" if job_state["sync_status"] == "COMPLETED"
                  and job_state["resync_status"] == "COMPLETED" else "trouble",
-        "kind": kind_of((_recorded(key) or {}).get("message")), "conf": options.get("config"),
+        "kind": kind_of((_recorded(key) or {}).get("message")), "said": (_recorded(key) or {}).get("message"), "conf": options.get("config"),
         "backup": (options.get("backup_dir2") if options.get("backup_dir1") else None) or backup_folder(key, local, ctx),
     }
     empty, found = None, f"{key} is syncing at the moment"

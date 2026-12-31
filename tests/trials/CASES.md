@@ -106,6 +106,7 @@ What each one expects stands in its description in `trials.py`.
 | dry-run-by-hand | `-d` with sync and with a daemon changes nothing; add-sync refuses it |
 | came-back-sftp, -webdav | after a planned resync just the files that came back are named: deleted, renamed, changed meanwhile, on either side; with and without file times; none after a resync that was asked for |
 | came-back-env-size-only, -compare | a variable of rclone's takes the file times out of its lists: a file changed to the same size is not called unchanged |
+| same-size-and-date-first, -resync | other content under the same size and date, `compare` with checksum: the job says so, the window offers the choice, the other version is kept |
 | came-back-folders | a folder with folders below it comes back: one line with its number, the names under it |
 | came-back-record-gone, -old, -alias | no record of the last sync, or one that is not this job's: says that nobody can tell |
 | came-back-odd-names | links, names that rclone's lists quote or that are no UTF-8, a renamed folder of 1,500 files of one size: named, and in no time |

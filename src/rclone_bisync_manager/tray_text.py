@@ -22,6 +22,7 @@ _KINDS = {      # kind: (state, title in the window, short title in the menu)
     "rules": ("wait", "Waiting: the exclusion file is missing", "exclusion file missing"),
     "old_rclone": ("bad", "Stopped: rclone is too old", "rclone is too old"),
     "choice": ("wait", "Waiting: choose which version stays", "waits for your choice"),
+    "same_date": ("wait", "Waiting: choose which version stays", "waits for your choice"),
     "stopped": ("wait", "Stopped by you", "stopped by you"),
     "all_changed": ("bad", "Stopped: every file was changed", "every file was changed"),
     "record": ("bad", "Stopped: rclone's record is damaged", "needs a resync"),
@@ -272,6 +273,8 @@ def _at_rest(key, job, status, now):
                 view.actions.insert(0, ("config", "Open config file"))
             if kind == "login" and error.get("account"):
                 view.actions.insert(0, ("login", "Log in again…"))
+            if kind == "same_date":
+                view.actions = [("resync", "Show the choice…")]
             if kind == "choice":
                 view.text = (f"{WHY[why] + ' ' if why else ''}Files differ on the two sides, and {job.get(sp.REMOTE)} keeps no dates of "
                              f"files, so nobody can tell which version is newer. Nothing was changed, and this job is not synced until "
@@ -844,6 +847,8 @@ def resync_question(key, p, purpose="resync"):
                         "other side) and backup_dir2 (on this computer) in the resync_options of the job, both outside "
                         "the synced folders.")
     local, remote, plan = p["local"], p["remote"], p.get("plan")
+    if purpose == "resync" and p.get("kind") == "same_date":
+        return _same_date_question(key, p)
     lines = []
     if purpose == "resync" and p.get("kind") == "empty":
         lines.append("One side is empty or away. This resync would fill it.")
@@ -919,6 +924,21 @@ def resync_question(key, p, purpose="resync"):
         else:
             lines.append(f"Where the program has to do a resync without asking, it keeps {dict(by + sides).get(plan['mode'], 'the version the config chooses')}.")
     q.text = "\n\n".join(lines)
+    return q
+
+
+def _same_date_question(key, p):
+    """rclone's dry run sees no difference between such files, so the choice is offered by what the last run said."""
+    plan, remote = p.get("plan"), p["remote"]
+    lines = [p.get("said", "").removeprefix("stopped. ").replace(" Choose in the window which version stays.", "")]
+    if plan:
+        lines += [x for x in _count_lines(p, plan) if "Both sides are the same" not in x]
+    lines.append(f"Nothing is deleted. The side you choose wins for every file that differs, and each replaced version is kept in {p['backup']}.")
+    sides = [("path2", "the version on this computer"), ("path1", f"the version on {remote}")]
+    q = Question(f"Resync {key}?", "\n\n".join(lines), "Resync", names=_names(p), request={"resync": True, "looked": p.get("look")})
+    q.choices = [(m, text, q.names) for m, text in sides]
+    q.ask = "Where a file differs, keep:"
+    q.chosen = p.get("chosen") if p.get("chosen") in ("path1", "path2") else None
     return q
 
 

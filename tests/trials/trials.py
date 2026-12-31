@@ -1974,6 +1974,34 @@ def came_back_folders(w):
 
 for _how, _set in (("size-only", ("RCLONE_SIZE_ONLY", "true")), ("compare", ("RCLONE_COMPARE", "size"))):
     CASES[f"came-back-env-{_how}"] = lambda w, s=_set: came_back_env(w, *s)
+def same_size_and_date(w, when):
+    """Other content under the same name, size and date, with `compare` as in the example: rclone's resync stops at it, every time. The
+    job says which files, and the window offers the choice that gets out; the other version is kept."""
+    w.cfg["rclone_options"]["compare"] = "size,modtime,checksum"
+    names = ("same one", "sub/same two")
+    for n in names: w.put(w.remote, n, "content B", 50)
+    if when == "first":
+        w.put(w.remote, "f01", "f01", 1)
+    else:
+        w.seed()
+    for n in names: w.put(w.local, n, "content A", 50)
+    if when == "resync":
+        w.job["rclone_options"] = {"exclude": ["*.other"]}
+    w.sync(); w.sync()
+    w.daemon(); w.ask(); title, text, actions = card(w); told = w.read(f"{ROOT}/notify.log")
+    w.expect("choose which version stays" in title and "same one" in text and "size and date" in text and actions == ["resync"], f"says why, and offers the choice: {title} | {text} | {actions}")
+    w.expect("choose which version stays" in told and "Checksum not equal" not in told, "and the notification too")
+    q = tray(w, "(lambda p: (lambda q: [q.text, q.chosen, [c[0] for c in q.choices], p['look']])(__import__('rclone_bisync_manager.tray_text', fromlist=['x']).resync_question('job', p)))(request_preview('job', resync=True))")
+    w.expect(q[1] is None and q[2] == ["path2", "path1"] and "same one" in q[0] and "Both sides are the same" not in q[0], f"asked: {q[:3]}")
+    w.expect(all(w.read(f"{w.local}/{n}").startswith("content A") and w.read(f"{w.remote}/{n}").startswith("content B") for n in names), "nothing touched before the choice")
+    tray(w, f"request_run('job', resync=True, mode='path2', looked={q[3]!r})"); w.idle()
+    kept = [w.read(os.path.join(r, f)) for r, _d, fs in os.walk(ROOT) if "backups" in r for f in fs]
+    w.expect(w.state() == {"sync": "COMPLETED", "resync": "COMPLETED"} and all(w.read(f"{w.remote}/{n}").startswith("content A") for n in names)
+             and sum(k.startswith("content B") for k in kept) == 2, f"out of it, the other versions kept: {w.state()} {len(kept)}")
+    w.stop()
+
+
+for _how in ("first", "resync"): CASES[f"same-size-and-date-{_how}"] = lambda w, h=_how: same_size_and_date(w, h)
 for _how in ("sftp", "webdav"): CASES[f"came-back-{_how}"] = lambda w, h=_how: came_back(w, h)
 for _how in ("gone", "old", "alias"): CASES[f"came-back-record-{_how}"] = lambda w, h=_how: came_back_nobody_knows(w, h)
 for _how in ("before", "after"): CASES[f"came-back-cut-{_how}"] = lambda w, h=_how: came_back_cut_off(w, h)

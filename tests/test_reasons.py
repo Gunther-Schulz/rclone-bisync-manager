@@ -73,3 +73,9 @@ def test_a_mistyped_address_and_a_wrong_password_say_what_to_correct():
     said = plain(cause("ERROR : dial tcp 10.0.0.1:22: connect: connection refused"))
     assert said == "The other side cannot be reached. Is the network away?"
     assert "rclone config" in plain(cause("CRITICAL: couldn't connect SSH: ssh: handshake failed: ssh: unable to authenticate"))
+
+
+def test_other_content_under_the_same_size_and_date_is_said_with_the_way_out():
+    said = sync.explain("2026/12/31 01:33:22 ERROR : -          Checksum not equal in listing. Path1: 5b, Path2: d5 - sub/same two\n"
+                        "2026/12/31 01:33:22 ERROR : Bisync critical error: path1 and path2 are out of sync, run --resync to recover\n")
+    assert kind_of(said) == "same_date" and "(sub/same two)" in said and "1 file differs" in said
