@@ -396,35 +396,37 @@ def execute_rclone_command(
     return _run_tracked(rclone_args, timeout=timeout, **following)
 
 
-def check_access_marker(path: str, test_file_name: str) -> Optional[str]:
-    """Check that rclone can reach path and that it holds the access-check marker.
-
-    Only meaningful when the user enabled rclone's --check-access; we run it as a
-    pre-flight so a missing marker fails fast with a fix, rather than after rclone
-    has spun up a transfer.
+def check_access_marker(path: str, test_file_name: str, options=(), env=None) -> Tuple[Optional[str], str]:
+    """Look for the access-check file of rclone's --check-access in the top of path, before a run.
 
     Args:
         path: Local path, or remote in "remote:path" form
         test_file_name: Marker filename rclone expects (--check-filename)
+        options: the job's options for rclone, without filters: one that hides the file is rclone's to report
+        env: the environment for rclone
 
     Returns:
-        None if the path is usable, otherwise a reason naming the fix.
+        (None, "") if the file is there. Else one of "unreadable" (with rclone's words: a server that is away,
+        a refused login ...), "no_folder", "empty" (the folder holds nothing at all), "a_folder" (there is a
+        folder of that name) or "no_file".
     """
-    success, stdout, stderr = check_command_output(["rclone", "lsf", path])
+    try:
+        result = subprocess.run(["rclone", "lsf", path, *options], capture_output=True, text=True, errors="replace",
+                                env=env, check=False)
+    except OSError as e:
+        return "unreadable", str(e)
+    if result.returncode == 3:      # directory not found
+        return "no_folder", ""
+    if result.returncode != 0:
+        return "unreadable", result.stderr.strip()
 
-    if not success:
-        detail = stderr.strip() or "rclone lsf failed"
-        return f"{path} is not reachable by rclone ({detail})"
-
-    # lsf lists one entry per line, directories with a trailing slash. Match whole
-    # entries: a substring test would let RCLONE_TESTING.txt satisfy the check.
-    entries = {line.rstrip("/") for line in stdout.splitlines()}
-    if test_file_name not in entries:
-        return (
-            f"There is no file {test_file_name} in {path}."
-        )
-
-    return None
+    # One entry per line, folders with a trailing slash. Whole entries only: RCLONE_TESTING.txt is not it.
+    entries = result.stdout.split("\n")
+    if test_file_name in entries:
+        return None, ""
+    if test_file_name + "/" in entries:
+        return "a_folder", ""
+    return ("no_file" if any(entries) else "empty"), ""
 
 
 def verify_required_tools(tools: List[str]) -> None:

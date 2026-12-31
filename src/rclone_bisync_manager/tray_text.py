@@ -19,6 +19,7 @@ _KINDS = {      # kind: (state, title in the window, short title in the menu)
     "lock": ("bad", "Stopped: an earlier run may still be at work", "locked"),
     "base": ("wait", "Waiting: the base folder is away", "base folder is away"),
     "marker": ("wait", "Waiting: the check file is missing", "check file is missing"),
+    "marker_unseen": ("bad", "Stopped: the check for the file failed", "the check for the file failed"),
     "rules": ("wait", "Waiting: the exclusion file is missing", "exclusion file missing"),
     "old_rclone": ("bad", "Stopped: rclone is too old", "rclone is too old"),
     "choice": ("wait", "Waiting: choose which version stays", "waits for your choice"),
@@ -282,10 +283,7 @@ def _at_rest(key, job, status, now):
                 view.when = ", ".join(x for x in (f"last good run {good}" if good else "", plan) if x)
                 view.actions = [("resync", "Show the files and choose…")]
             if kind == "marker":
-                view.text = (f"The config asks for a check before each run (check_access): a certain file has to lie on both sides, so that a "
-                             f"drive that is away is noticed. It is missing on one of them, or that side cannot be read. Nothing was changed.\n"
-                             f"If both folders are the right ones, put an empty file of that name there; or take check_access out of the "
-                             f"config.\n{_said(error)}")
+                view.text = re.sub(r"^Access check failed for .*?\. (?=The folder |There is |\S)", "", view.text, count=1)
             if kind == "lock":
                 _lock_card(view, error.get("lock") or {}, pause, now)
             if kind == "deletions":

@@ -5,6 +5,7 @@ import os
 import re
 
 CHOICE = "waits for your choice"
+UNSEEN = "rclone's access check (check_access) did not pass"
 SAME_DATE = "although size and date are the same"      # other content: rclone's resync stops at it, every time
 KINDS = (
     ("same_date", SAME_DATE),
@@ -15,6 +16,7 @@ KINDS = (
     ("empty", "but this job had files there"),
     ("base", "(local_base_path) is not there"),
     ("marker", "Access check failed"),
+    ("marker_unseen", UNSEEN),
     ("rules", "what it excludes would be synced too"),
     ("old_rclone", "is too old: version"),
     ("stopped", "You stopped this run"),

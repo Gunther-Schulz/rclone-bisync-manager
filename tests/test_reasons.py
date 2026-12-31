@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from rclone_bisync_manager import sync
+from rclone_bisync_manager.sync_state_store import SyncState
 from rclone_bisync_manager.reasons import kind_of, local_side_is_empty
 
 
@@ -39,7 +40,10 @@ def test_kinds_of_a_run_that_did_not_start(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "twin_job", lambda *a: None)
     monkeypatch.setattr(sync, "rules_file_problem", lambda f: None)
     monkeypatch.setattr(sync, "resolve_access_check", lambda c: (True, "RCLONE_TEST"))
-    monkeypatch.setattr(sync, "check_access_marker", lambda p, f: "no marker")
+    monkeypatch.setattr(sync, "check_access_marker", lambda p, f, *a: ("no_file", ""))
+    ctx.job.rclone_options = ctx.job.bisync_options = ctx.job.resync_options = {}
+    ctx.rclone_options = ctx.bisync_options = ctx.resync_options = {}
+    ctx.state_store = SimpleNamespace(sync_state=SyncState())
     with pytest.raises(sync.SyncError) as e:
         sync._perform("x", ctx)
     assert kind_of(str(e.value)) == "marker"

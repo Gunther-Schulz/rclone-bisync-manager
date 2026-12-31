@@ -327,3 +327,16 @@ def test_a_side_can_be_picked_in_a_question_without_names(window, monkeypatch):
     for radio in window.question.findChildren(QRadioButton):
         radio.click()
     assert not raised and q.request["mode"] == "path2"
+
+
+def test_the_commands_for_the_check_file_can_be_copied_as_they_are(qt):
+    from PySide6.QtWidgets import QPushButton, QWidget
+
+    from rclone_bisync_manager import tray_window
+
+    commands = "mkdir -p '/home/u/a very/long_folder_name_that_gets_places_to_break_at'\ntouch /home/u/x/RCLONE_TEST"
+    job = tray_text.Job("x", "wait", "Waiting", "waiting", "There is no file.\nIn a terminal:\n" + commands, "", [], "/b/x", "", "nas:x", "")
+    app = SimpleNamespace(asked={}, window=QWidget(), act=lambda *a: None, open_config=None, open=None)
+    card = tray_window.Card(app, job)
+    next(b for b in card.findChildren(QPushButton) if b.text() == "Copy commands").click()
+    assert qt.clipboard().text() == commands
